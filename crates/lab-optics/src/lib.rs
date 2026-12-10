@@ -265,13 +265,16 @@ pub fn trace(sources: &[Source], ports: &[Port]) -> Trace {
     trace_with(sources, ports, &|_, _, _, _| None)
 }
 
+/// `block(origin, unit_dir, max_dist, own)`: see [`trace_with`].
+type BlockFn<'a> = dyn Fn(DVec3, DVec3, f64, &[Option<NodeId>]) -> Option<(NodeId, f64)> + 'a;
+
 /// Traces every source through `ports`, stopping early when `block(origin, unit_dir, max_dist, own)`
 /// returns a closer blocking part `(node, distance_mm)`. `own` holds the optic nodes the segment
 /// starts from and ends on; their mounts (ancestor chains) must not count as blockers.
 pub fn trace_with(
     sources: &[Source],
     ports: &[Port],
-    block: &dyn Fn(DVec3, DVec3, f64, &[Option<NodeId>]) -> Option<(NodeId, f64)>,
+    block: &BlockFn,
 ) -> Trace {
     let mut segments = Vec::new();
     for s in sources {
@@ -477,7 +480,7 @@ pub fn trace_document(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) ->
 pub fn trace_document_with(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
-    block: &dyn Fn(DVec3, DVec3, f64, &[Option<NodeId>]) -> Option<(NodeId, f64)>,
+    block: &BlockFn,
 ) -> Trace {
     let (sources, ports) = scene(doc, part);
     trace_with(&sources, &ports, block)

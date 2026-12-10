@@ -7,9 +7,9 @@ use lab_core::Document;
 use lab_core::part::{Geometry, PartDef};
 use lab_file::{EmbeddedFile, atomic_write};
 
-/// `parts/<id with ':' and '/' → '_'>.toml`.
+/// `parts/<id as a safe file name>.toml` (`:` and `/` become `_`, as before).
 fn toml_name(id: &str) -> String {
-    format!("parts/{}.toml", id.replace([':', '/', '\\'], "_"))
+    format!("parts/{}.toml", lab_import::sanitize_file_name(id))
 }
 
 /// `file` with a short hash of the part id before `.toml`: a name two ids cannot share.
@@ -83,19 +83,21 @@ pub fn unpack(catalog: &Catalog, extras: &[EmbeddedFile]) -> (usize, Vec<String>
             }
             continue;
         }
-        let mut file = extra.name.trim_start_matches("parts/").to_string();
         let dir = user.join("parts").join("embedded");
-        let _ = std::fs::create_dir_all(&dir);
-        // Never overwrite the file of a different part that happens to share the name.
-        let other = std::fs::read_to_string(dir.join(&file)).ok().and_then(|t| toml::from_str::<PartDef>(&t).ok());
-        if other.is_some_and(|o| o.id != def.id) {
-            file = with_hash(&file, &def.id);
-        }
-        if atomic_write(&dir.join(&file), &extra.data).is_ok() {
+        if write_part_file(&dir, extra.name.trim_start_matches("parts/"), &def.id, &extra.data) {
             added += 1;
         }
     }
     (added, skipped)
+}
+
+/// Writes `data` as `dir/file`. Never overwrites the file of a different part that happens to
+/// share the name: that part goes to a hash-suffixed name instead.
+fn write_part_file(dir: &std::path::Path, file: &str, id: &str, data: &[u8]) -> bool {
+    let _ = std::fs::create_dir_all(dir);
+    let other = std::fs::read_to_string(dir.join(file)).ok().and_then(|t| toml::from_str::<PartDef>(&t).ok());
+    let file = if other.is_some_and(|o| o.id != id) { with_hash(file, id) } else { file.to_string() };
+    atomic_write(&dir.join(file), data).is_ok()
 }
 
 #[cfg(test)]
@@ -112,5 +114,30 @@ mod tests {
         assert!(b.starts_with("parts/user_A_B-") && b.ends_with(".toml") && b != a);
         assert!(c != a && c != b);
         assert_eq!(entry_name("user:other", &mut used), "parts/user_other.toml");
+    }
+
+    #[test]
+    fn unsafe_ids_become_safe_entry_names() {
+        let mut used = HashSet::new();
+        assert_eq!(entry_name("user:a\"b*c?", &mut used), "parts/user_a_b_c_.toml");
+        assert_eq!(toml_name("thorlabs:KM100/M"), "parts/thorlabs_KM100_M.toml");
+    }
+
+    #[test]
+    fn unpack_never_overwrites_another_parts_file() {
+        let dir = std::env::temp_dir().join(format!("labsetup-embed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toml = |id: &str| {
+            format!("id = \"{id}\"\nname = \"x\"\ncategory = \"c\"\n[geometry]\nkind = \"parametric\"\ngenerator = \"riser\"\n")
+        };
+        assert!(write_part_file(&dir, "user_a.toml", "user:a", toml("user:a").as_bytes()));
+        // Same id again: replaced in place.
+        assert!(write_part_file(&dir, "user_a.toml", "user:a", toml("user:a").as_bytes()));
+        // A different id with the same file name: goes to a hashed name, the first stays.
+        assert!(write_part_file(&dir, "user_a.toml", "user/a", toml("user/a").as_bytes()));
+        let first = std::fs::read_to_string(dir.join("user_a.toml")).unwrap();
+        assert!(first.contains("user:a"), "{first}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

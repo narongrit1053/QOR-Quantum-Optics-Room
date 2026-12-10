@@ -114,15 +114,20 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// `%LOCALAPPDATA%\LabSetup\thumbs\<vendor>_<part, / → _>.<ext>` for an item with an image.
-fn thumb_path(item: &BookItem) -> Option<PathBuf> {
+/// `<vendor>_<part>.<ext>` as a safe file name, for an item with an image.
+fn thumb_name(item: &BookItem) -> Option<String> {
     let url = item.image.as_deref()?;
     let ext = url.split('?').next()?.rsplit('.').next()?.to_lowercase();
     if !["jpg", "jpeg", "png", "webp"].contains(&ext.as_str()) {
         return None;
     }
+    Some(format!("{}.{ext}", lab_import::sanitize_file_name(&format!("{}_{}", item.vendor, item.part))))
+}
+
+/// `%LOCALAPPDATA%\LabSetup\thumbs\<thumb_name>`.
+fn thumb_path(item: &BookItem) -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("LabSetup").join("thumbs");
-    Some(dir.join(format!("{}_{}.{ext}", item.vendor, item.part).replace(['/', '\\'], "_")))
+    Some(dir.join(thumb_name(item)?))
 }
 
 /// The cached thumbnail, or an empty image (the placeholder shows through) while missing or failed.
@@ -192,7 +197,8 @@ fn fetch_thumbs(ui: slint::Weak<AppWindow>, items: &[BookItem]) {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .map_err(|e| e.to_string())
-            .and_then(|_| crate::import_url::curl(&[&url], None))
+            .and_then(|_| crate::import_url::require_https(&url))
+            .and_then(|_| crate::import_url::curl(&["--", &url], None))
             .and_then(|bytes| std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string()));
         if let Err(error) = done {
             eprintln!("thumbnail {part}: {error}");
@@ -654,6 +660,26 @@ mod tests {
             "C" => Some(false),
             _ => None,
         }
+    }
+
+    #[test]
+    fn thumbnail_names_are_safe_file_names() {
+        let item = |vendor: &str, part: &str, image: &str| BookItem {
+            vendor: vendor.into(),
+            part: part.into(),
+            name: String::new(),
+            description: String::new(),
+            category: Vec::new(),
+            url: String::new(),
+            cad_pdf: None,
+            step: None,
+            image: Some(image.into()),
+        };
+        let name = thumb_name(&item("v\"x", r"a*b?c:d/..\e", "https://h/p.png?x=1")).unwrap();
+        assert!(!name.contains(['"', '*', '?', ':', '/', '\\']) && !name.contains(".."), "{name}");
+        assert!(name.ends_with(".png"));
+        assert_eq!(thumb_name(&item("thorlabs", "KM100/M", "https://h/p.JPG")).unwrap(), "thorlabs_KM100_M.jpg");
+        assert!(thumb_name(&item("v", "p", "https://h/p.exe")).is_none());
     }
 
     fn s(v: &[&str]) -> Vec<String> {
