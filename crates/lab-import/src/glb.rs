@@ -142,13 +142,22 @@ impl Glb {
     /// (data slice start, element stride, count, componentType) of an accessor.
     fn view(&self, a: usize, elem: usize) -> Result<(usize, usize, usize, u64), String> {
         let acc = &self.json["accessors"][a];
-        let count = acc["count"].as_u64().ok_or("accessor without count")? as usize;
+        let count = usize::try_from(acc["count"].as_u64().ok_or("accessor without count")?).map_err(|_| "accessor count is too large")?;
         let ty = acc["componentType"].as_u64().unwrap_or(0);
         let bv = &self.json["bufferViews"][idx(&acc["bufferView"])?];
-        let start = bv["byteOffset"].as_u64().unwrap_or(0) as usize + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let stride = bv["byteStride"].as_u64().map_or(elem, |s| s as usize);
-        let end = if count == 0 { start } else { start + stride * (count - 1) + elem };
-        if end > self.bin.len() {
+        let num = |v: &Value| usize::try_from(v.as_u64().unwrap_or(0)).map_err(|_| "accessor offset is too large".to_string());
+        let start = num(&bv["byteOffset"])?.checked_add(num(&acc["byteOffset"])?).ok_or("accessor offset is too large")?;
+        let stride = if bv["byteStride"].is_null() { elem } else { num(&bv["byteStride"])? };
+        if stride < elem {
+            return Err("accessor stride is smaller than its element".into());
+        }
+        // stride >= elem >= 1, so a count that fits here is also no larger than the buffer.
+        let end = if count == 0 {
+            Some(start)
+        } else {
+            stride.checked_mul(count - 1).and_then(|n| n.checked_add(start)).and_then(|n| n.checked_add(elem))
+        };
+        if end.is_none_or(|end| end > self.bin.len()) {
             return Err("accessor runs past the binary chunk".into());
         }
         Ok((start, stride, count, ty))
@@ -255,4 +264,32 @@ pub fn write(materials: &[Material], lods: &[Vec<(usize, TriMesh)>]) -> Vec<u8> 
     out.extend(b"BIN\0");
     out.extend(bin);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glb(view: Value, accessor: Value) -> Glb {
+        Glb { json: json!({ "accessors": [accessor], "bufferViews": [view] }), bin: vec![0; 36] }
+    }
+
+    #[test]
+    fn crafted_accessors_are_errors_not_panics() {
+        let acc = |count: u64| json!({ "bufferView": 0, "count": count, "componentType": 5126 });
+        // Sane: three vec3 in 36 bytes.
+        assert!(glb(json!({}), acc(3)).vec3(0).is_ok());
+        // Stride 0 with a huge count used to pass the bounds check and then allocate or panic.
+        assert!(glb(json!({ "byteStride": 0 }), acc(u32::MAX as u64)).vec3(0).is_err());
+        // Stride smaller than the element.
+        assert!(glb(json!({ "byteStride": 4 }), acc(3)).vec3(0).is_err());
+        // Arithmetic overflow in offset, stride and count.
+        assert!(glb(json!({ "byteOffset": u64::MAX }), acc(1)).vec3(0).is_err());
+        assert!(glb(json!({ "byteOffset": u64::MAX / 2 }), json!({ "bufferView": 0, "byteOffset": u64::MAX / 2, "count": 1, "componentType": 5126 })).vec3(0).is_err());
+        assert!(glb(json!({ "byteStride": u64::MAX }), acc(3)).vec3(0).is_err());
+        assert!(glb(json!({}), acc(u64::MAX)).vec3(0).is_err());
+        // Index accessors share the check.
+        let idx = json!({ "bufferView": 0, "count": 1u64 << 40, "componentType": 5125 });
+        assert!(glb(json!({ "byteStride": 0 }), idx).indices(0).is_err());
+    }
 }
