@@ -15,7 +15,7 @@ use bevy::{
 };
 
 use crate::camera::{OrbitCamera, TopPane};
-use crate::host::{EventSender, PendingRequests, RedrawState};
+use crate::host::{EventSender, MsaaSamples, PendingRequests, RedrawState};
 use crate::{FrameRequest, ViewportEvent};
 
 /// Frames rendered before the capture.
@@ -62,6 +62,7 @@ pub(crate) fn step(
     mut redraw: ResMut<RedrawState>,
     events: Res<EventSender>,
     mut capturing: ResMut<Capturing>,
+    msaa: Res<MsaaSamples>,
     main: Query<MainCamera, (With<OrbitCamera>, Without<TopPane>)>,
     thumbs: Query<(), With<crate::thumbnail::ThumbCamera>>,
 ) {
@@ -87,7 +88,7 @@ pub(crate) fn step(
                 Camera { order: -20, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
                 RenderTarget::Image(image.clone().into()),
                 projection.clone(),
-                Msaa::Sample4,
+                msaa.msaa(),
                 *transform,
                 ExportCamera,
                 crate::camera::main_view_layers(),

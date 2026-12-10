@@ -18,7 +18,7 @@ use lab_catalog::Catalog;
 use lab_core::model::Attach;
 use lab_core::part::{Geometry, ParamValue};
 
-use crate::edit::{EditError, node_mate, node_yaw};
+use crate::edit::{EditError, node_mate, node_yaw, pose_refusal};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneRowData {
@@ -892,6 +892,7 @@ pub fn node_view(
     }
 
     let mated = matches!(node.attach, Attach::Mate { .. });
+    let held = pose_refusal(node).is_some();
     let length = |id: &str, label: &str, value: f64, enabled: bool| EditFieldData {
         id: id.into(),
         label: label.into(),
@@ -913,15 +914,15 @@ pub fn node_view(
             enabled: true,
             invalid: false,
         },
-        length("node.x", "X", node.position.x, !mated),
-        length("node.y", "Y", node.position.y, !mated),
-        length("node.z", "Height", node.position.z, !mated),
+        length("node.x", "X", node.position.x, !mated && !held),
+        length("node.y", "Y", node.position.y, !mated && !held),
+        length("node.z", "Height", node.position.z, !mated && !held),
         EditFieldData {
             id: "node.rotation".into(),
             label: "Rotation".into(),
             value: format_angle_deg(rotation),
             unit: "°".into(),
-            enabled: true,
+            enabled: !held,
             invalid: false,
         },
     ];

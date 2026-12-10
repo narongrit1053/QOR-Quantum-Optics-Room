@@ -372,7 +372,7 @@ fn spec_of(args: &StackArgs, slide: f64) -> lab_viewport::StackSpec {
 }
 
 fn no_chain() -> LiveError {
-    err(ErrorCode::NotFound, "a stack part or connector is not in the catalog")
+    err(ErrorCode::NotFound, "a stack part or connector is not in the catalog, or two stack parts do not fit (thread or bore mismatch)")
 }
 
 /// Height of the top optic axis above the root part's origin, with the post slid by `spec.slide`.
@@ -477,6 +477,11 @@ fn place_bundle(args: &PlaceBundleArgs, ctx: &Ctx) -> Result<(Command, String, O
         let missing: Vec<&str> = bundle.nodes.iter().filter(|n| !keep(n)).map(|n| n.part.as_str()).collect();
         return Err(err(ErrorCode::NotFound, format!("bundle {} uses parts not in the catalog: {}", bundle.name, missing.join(", "))));
     }
+    let holes = match parent {
+        Parent::Platform(p) => (ctx.holes)(p),
+        _ => None,
+    };
+    crate::bundle::free_missing_holes(&mut nodes, holes.as_deref());
     if let Some(angle) = args.rotate_z.filter(|a| a.abs() > 1e-9) {
         crate::bundle::turn_roots(&mut nodes, position, angle);
     }
@@ -917,6 +922,29 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         assert!(matches!(nodes[0].attach, Attach::Hole { .. }));
         assert_eq!(r.label, "Agent: stack Test mount at C14");
         assert_eq!(r.select, Some(SelectionTarget::Node(NodeId(first))));
+    }
+
+    #[test]
+    fn stack_refuses_a_post_whose_thread_does_not_fit_the_mount() {
+        use lab_core::part::{ConnectorKind, Gender};
+        let mut w = stack_world();
+        let mut defs: Vec<PartDef> = w.catalog.all().into_iter().cloned().collect();
+        let tap = defs.iter_mut().find(|d| d.id == "test:mount").unwrap().connectors.iter_mut().find(|c| c.name == "base_tap").unwrap();
+        tap.kind = ConnectorKind::Thread { spec: "M4".into(), gender: Gender::Female };
+        w.catalog = Catalog::from_defs(defs);
+        let mut args = stack_args(None, Some(5.0));
+        args.platform = w.table.0;
+        assert!(w.run(WriteRequest::Stack(args)).is_err());
+    }
+
+    #[test]
+    fn solver_never_pairs_km100_with_a_metric_post() {
+        let catalog = catalog();
+        let km100 = catalog.get("thorlabs:KM100").unwrap();
+        for h in [50.0, 75.0, 100.0] {
+            let s = lab_mates::solver::solve_stack(km100, h, &catalog.in_category("posts")).unwrap();
+            assert!(!s.post.ends_with("/M"), "{s:?}");
+        }
     }
 
     #[test]

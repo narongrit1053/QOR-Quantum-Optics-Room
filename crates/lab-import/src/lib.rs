@@ -198,14 +198,26 @@ pub fn read_glb(path: &Path, lod: usize) -> Result<Vec<([f32; 4], TriMesh)>, Imp
         .collect())
 }
 
+/// A safe single file name for `name`: Windows-illegal characters (`\ / : * ? " < > |`) and control
+/// characters become `_`, `..` collapses to `.`, trailing dots and spaces go, and an empty result
+/// becomes `download`. Never contains a path separator, so it cannot leave its folder.
+pub fn sanitize_file_name(name: &str) -> String {
+    let mut s: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    while s.contains("..") {
+        s = s.replace("..", ".");
+    }
+    let s = s.trim_end_matches(['.', ' ']);
+    if s.is_empty() { "download".to_string() } else { s.to_string() }
+}
+
 /// Writes `def` over the user-library file that already defines its id (anywhere under
-/// `<library>/parts/`), else to `<library>/parts/imported/<id with ':' and '/' replaced by '_'>.toml`
+/// `<library>/parts/`), else to `<library>/parts/imported/<id as a safe file name>.toml`
 /// (write to `.tmp`, then rename). Returns the path.
 pub fn write_part(library: &Path, def: &PartDef) -> std::io::Result<PathBuf> {
     let dir = library.join("parts").join("imported");
     std::fs::create_dir_all(&dir)?;
     let path = find_part_file(&library.join("parts"), &def.id)
-        .unwrap_or_else(|| dir.join(format!("{}.toml", def.id.replace([':', '/'], "_"))));
+        .unwrap_or_else(|| dir.join(format!("{}.toml", sanitize_file_name(&def.id))));
     let text = toml::to_string(def).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text)?;
@@ -376,6 +388,20 @@ impl Drop for TempDir {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_names_are_sanitized() {
+        use super::sanitize_file_name as s;
+        assert_eq!(s("thorlabs:LA1509-A"), "thorlabs_LA1509-A");
+        assert_eq!(s(r#"Ø1" a*b?<c>|d"#), "Ø1_ a_b__c__d");
+        assert_eq!(s(r"..\..\evil.step"), "._._evil.step");
+        assert_eq!(s("a/../b"), "a_._b");
+        assert_eq!(s("x\u{1}y\n"), "x_y_");
+        assert_eq!(s("name. . "), "name");
+        assert_eq!(s("..."), "download");
+        assert_eq!(s(""), "download");
+        assert!(!s(r"C:\a/b..\c").contains(['/', '\\', ':']));
+    }
+
     use super::*;
     use lab_core::part::{ConnectorDef, ConnectorKind, Frame, Geometry};
 

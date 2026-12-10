@@ -40,6 +40,15 @@ pub fn classify(url: &str) -> Result<UrlSource, String> {
     Err(NOT_SUPPORTED.into())
 }
 
+/// Downloads only over `https://`.
+pub(crate) fn require_https(url: &str) -> Result<(), String> {
+    if url.trim().get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        Ok(())
+    } else {
+        Err(format!("Only https:// links can be downloaded, not {url}"))
+    }
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -116,12 +125,12 @@ pub fn download(url: &str) -> Result<PathBuf, String> {
                 Some(&query),
             )?;
             let step = step_url_from_graphql(&String::from_utf8_lossy(&json), &part)?;
-            (step, format!("{}.step", part.replace('/', "_")))
+            (step, format!("{}.step", lab_import::sanitize_file_name(&part)))
         }
         UrlSource::Direct(u) => {
             let path = u.split(['?', '#']).next().unwrap_or("");
             let name = percent_decode(path.rsplit('/').next().unwrap_or("download.step"));
-            let name: String = name.chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
+            let name = lab_import::sanitize_file_name(&name);
             (u, name)
         }
     };
@@ -129,20 +138,21 @@ pub fn download(url: &str) -> Result<PathBuf, String> {
 }
 
 /// Downloads catalog part `part`'s STEP file to `%LOCALAPPDATA%\LabSetup\downloads\<part>.step`
-/// ('/' written as '_').
+/// (unsafe file-name characters written as '_').
 pub fn download_step(part: &str, step_url: &str) -> Result<PathBuf, String> {
-    save_step(&format!("{}.step", part.replace('/', "_")), step_url)
+    save_step(&format!("{}.step", lab_import::sanitize_file_name(part)), step_url)
 }
 
 /// Downloads `step_url` into the downloads folder as `file_name` and checks it is a STEP file.
 fn save_step(file_name: &str, step_url: &str) -> Result<PathBuf, String> {
+    require_https(step_url)?;
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(|d| PathBuf::from(d).join("LabSetup").join("downloads"))
         .ok_or("%LOCALAPPDATA% is not set.")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = dir.join(file_name);
     let target = path.to_string_lossy().into_owned();
-    curl(&["-o", &target, step_url], None)?;
+    curl(&["-o", &target, "--", step_url], None)?;
     let head = std::fs::read(&path).unwrap_or_default();
     if head.len() < 1024 || !head.starts_with(b"ISO-10303-21") {
         let _ = std::fs::remove_file(&path);
@@ -154,6 +164,15 @@ fn save_step(file_name: &str, step_url: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_need_https() {
+        assert!(require_https("https://media.thorlabs.com/x.step").is_ok());
+        assert!(require_https("HTTPS://x/y.step").is_ok());
+        for bad in ["http://x/y.step", "ftp://x/y.step", "-o evil", "file:///c:/x", "", "https:/x"] {
+            assert!(require_https(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn import_url_classify() {

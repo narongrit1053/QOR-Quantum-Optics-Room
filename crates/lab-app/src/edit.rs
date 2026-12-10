@@ -1520,6 +1520,18 @@ pub fn node_yaw(node: &Node) -> f64 {
     node.rotation.to_euler(EulerRot::ZYX).0
 }
 
+/// Why the inspector may not type a pose into `node`: grounded parts stay put, and joints and
+/// constraints own the pose of the parts they hold.
+pub(crate) fn pose_refusal(node: &Node) -> Option<&'static str> {
+    if node.locked {
+        Some("This part is grounded. Unground it to move it.")
+    } else if matches!(node.attach, Attach::Joint(_) | Attach::Constrained { .. }) {
+        Some("A jointed or constrained part is moved through its joint or constraints.")
+    } else {
+        None
+    }
+}
+
 /// A committed node inspector field: `node.name`, `node.x|y|z`, `node.rotation`, `node.slide`
 /// or `node.param.<name>`.
 pub fn node_field_edit(cx: &EditContext, catalog: &Catalog, field: &str, text: &str) -> Result<EditOutcome, EditError> {
@@ -1551,6 +1563,9 @@ pub fn node_field_edit(cx: &EditContext, catalog: &Catalog, field: &str, text: &
             Command::SetNote { id, note: t.to_string() }
         }
         "node.x" | "node.y" | "node.z" => {
+            if let Some(why) = pose_refusal(node) {
+                return Err(EditError::Invalid(why.into()));
+            }
             if matches!(node.attach, Attach::Mate { .. }) {
                 return Err(EditError::Invalid("A mated part moves with its slide and rotation.".into()));
             }
@@ -1573,6 +1588,9 @@ pub fn node_field_edit(cx: &EditContext, catalog: &Catalog, field: &str, text: &
             set_attach(attach, position, node.rotation)
         }
         "node.rotation" => {
+            if let Some(why) = pose_refusal(node) {
+                return Err(EditError::Invalid(why.into()));
+            }
             let angle = parse_angle_deg(t)?;
             match &node.attach {
                 Attach::Mate { self_conn, parent_conn, slide, twist } => {
@@ -2158,6 +2176,37 @@ mod tests {
         assert!((rotation.to_euler(EulerRot::ZYX).0.to_degrees() - 45.0).abs() < 1e-9);
         assert_eq!(position, DVec3::new(100.0, 50.0, 0.0));
         assert_eq!(node_field_edit(&cx, &catalog, "node.rotation", "0"), Ok(EditOutcome::Nothing));
+    }
+
+    #[test]
+    fn locked_and_jointed_nodes_refuse_typed_poses() {
+        let mut doc = test_doc();
+        doc.nodes.push(Node { select_lock: false,
+            note: String::new(),
+            id: NodeId(101),
+            name: "Post".into(),
+            parent: lab_core::Parent::Platform(PlatformId(1)),
+            attach: lab_core::Attach::Free,
+            params: Default::default(),
+            locked: true,
+            part: "t:none".into(),
+            shape: lab_core::model::Shape::Box { size: DVec3::ONE },
+            finish: lab_core::model::Finish::Stainless,
+            position: DVec3::new(100.0, 50.0, 0.0),
+            rotation: DQuat::IDENTITY,
+            pickable: true,
+        });
+        let catalog = Catalog::from_defs(Vec::new());
+        let check = |doc: &Document| {
+            let cx = EditContext { doc, selection: Some(SelectionTarget::Node(NodeId(101))), units: LengthUnit::Millimetre };
+            for (field, text) in [("node.x", "5"), ("node.y", "5"), ("node.z", "5"), ("node.rotation", "45")] {
+                assert!(matches!(node_field_edit(&cx, &catalog, field, text), Err(EditError::Invalid(_))), "{field}");
+            }
+        };
+        check(&doc);
+        doc.nodes[0].locked = false;
+        doc.nodes[0].attach = lab_core::Attach::Constrained { constraints: Vec::new() };
+        check(&doc);
     }
 
     #[test]

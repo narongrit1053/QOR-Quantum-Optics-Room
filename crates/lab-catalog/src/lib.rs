@@ -149,10 +149,15 @@ impl Catalog {
         if groups.is_empty() {
             groups.push("");
         }
-        let tokens: Vec<Vec<&str>> = groups
+        let mut tokens: Vec<Vec<&str>> = groups
             .iter()
             .map(|g| g.split(|c: char| c.is_whitespace() || c == '+').filter(|t| !t.is_empty()).collect())
             .collect();
+        // A group with no tokens (`lens, +`) would match everything; drop it, and if none is left act as an empty query.
+        tokens.retain(|ts| !ts.is_empty());
+        if tokens.is_empty() {
+            tokens.push(Vec::new());
+        }
         let has = |e: &Entry, t: &str| e.words.iter().any(|w| w.starts_with(t));
         let token_hit = |e: &Entry, t: &str| {
             has(e, t) || {
@@ -320,6 +325,12 @@ mod tests {
             assert_eq!(cat.search(q, 10).len(), 1, "query {q:?}");
         }
         assert!(cat.search("mount+lens", 10).is_empty());
+        // A group made only of `+` is dropped: `lens, +` is just `lens`; `+` alone is an empty query.
+        assert!(cat.search("lens, +", 10).is_empty());
+        assert!(cat.search("lens,+", 10).is_empty());
+        for q in ["+", "km1, +", " + , + "] {
+            assert_eq!(cat.search(q, 10).len(), 1, "query {q:?}");
+        }
     }
 
     #[test]

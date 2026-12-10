@@ -324,6 +324,18 @@ pub(crate) struct Shadows(pub bool, pub bool);
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct MsaaSamples(pub u32);
 
+impl MsaaSamples {
+    /// The camera setting for this sample count.
+    pub(crate) fn msaa(self) -> Msaa {
+        match self.0 {
+            8 => Msaa::Sample8,
+            4 => Msaa::Sample4,
+            2 => Msaa::Sample2,
+            _ => Msaa::Off,
+        }
+    }
+}
+
 /// The highest sample count ≤ `wanted` that the adapter supports for the colour and depth
 /// formats Bevy renders with. Unsupported counts are a validation error that stops rendering.
 fn supported_msaa(adapter: &wgpu::Adapter, wanted: u32) -> u32 {

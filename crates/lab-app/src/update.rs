@@ -158,7 +158,7 @@ pub fn show_update(ui: &AppWindow) {
 }
 
 fn download_path(version: &str) -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("LabSetup").join("downloads").join(format!("LabSetup-{version}.msi")))
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("LabSetup").join("downloads").join(format!("LabSetup-{}.msi", lab_import::sanitize_file_name(version))))
 }
 
 /// Downloads the pending release's MSI, starts it, and asks the window to close (which offers
@@ -177,7 +177,8 @@ pub fn install(ui: &AppWindow) {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .map_err(|e| e.to_string())
-            .and_then(|_| crate::import_url::curl(&["-o", &tmp.to_string_lossy(), &release.msi_url], None))
+            .and_then(|_| crate::import_url::require_https(&release.msi_url))
+            .and_then(|_| crate::import_url::curl(&["-o", &tmp.to_string_lossy(), "--", &release.msi_url], None))
             .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
         let _ = w.upgrade_in_event_loop(move |ui| {
             ui.set_changelog_busy(false);

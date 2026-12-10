@@ -791,6 +791,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 Err(error) => {
                     let text = match error {
                         crate::nudge::NudgeError::Locked => "Part is locked",
+                        crate::nudge::NudgeError::Jointed => "Part is jointed; move it through its joint",
                         crate::nudge::NudgeError::NoHole => "No hole there",
                         crate::nudge::NudgeError::MixedParents => "Can't move parts on different platforms together",
                     };

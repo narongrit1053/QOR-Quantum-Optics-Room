@@ -142,7 +142,7 @@ fn update(
                         clear_color: ClearColorConfig::Custom(Color::srgb(0.16, 0.17, 0.19)),
                         ..default()
                     },
-                    match msaa.0 { 8 => Msaa::Sample8, 4 => Msaa::Sample4, 2 => Msaa::Sample2, _ => Msaa::Off },
+                    msaa.msaa(),
                     RenderTarget::TextureView(BOX_VIEW),
                     Projection::Perspective(PerspectiveProjection { fov: FOV, near: 0.0005, far: 10.0, ..default() }),
                     orbit.transform(),

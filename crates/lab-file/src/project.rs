@@ -101,7 +101,8 @@ pub fn encode_archive(doc: &Document) -> Result<Vec<u8>, FileErrorKind> {
     Ok(zip::write_zip(&[ZipEntryOut { name: PROJECT_JSON, data: json.as_bytes() }]))
 }
 
-fn zip_error(error: ZipError, archive: &[u8]) -> FileErrorKind {
+/// `entry` is the archive entry that was being read (named in the duplicate-entry message).
+fn zip_error(error: ZipError, archive: &[u8], entry: &str) -> FileErrorKind {
     match error {
         ZipError::NotZip => FileErrorKind::NotAProject("it is not a zip archive".into()),
         ZipError::Truncated => FileErrorKind::Corrupt("the archive is cut short or its directory is damaged".into()),
@@ -115,7 +116,7 @@ fn zip_error(error: ZipError, archive: &[u8]) -> FileErrorKind {
             limit: PROJECT_JSON_MAX_BYTES,
         },
         ZipError::Missing => FileErrorKind::NotAProject(format!("the archive has no {PROJECT_JSON}")),
-        ZipError::Duplicate => FileErrorKind::Corrupt(format!("the archive has more than one {PROJECT_JSON}")),
+        ZipError::Duplicate => FileErrorKind::Corrupt(format!("the archive has more than one {entry}")),
     }
 }
 
@@ -129,7 +130,7 @@ fn parse_json(bytes: &[u8]) -> Result<(Document, LoadReport), FileErrorKind> {
 pub fn decode_bytes(bytes: &[u8]) -> Result<(Document, LoadReport), FileErrorKind> {
     if bytes.starts_with(b"PK\x03\x04") {
         let json =
-            zip::read_entry(bytes, PROJECT_JSON, PROJECT_JSON_MAX_BYTES as usize).map_err(|e| zip_error(e, bytes))?;
+            zip::read_entry(bytes, PROJECT_JSON, PROJECT_JSON_MAX_BYTES as usize).map_err(|e| zip_error(e, bytes, PROJECT_JSON))?;
         return parse_json(&json);
     }
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -204,14 +205,14 @@ fn read_extras(location: &ProjectLocation, bytes: &[u8]) -> Result<Vec<EmbeddedF
             if !bytes.starts_with(b"PK\x03\x04") {
                 return Ok(Vec::new());
             }
-            let names = zip::entry_names(bytes).map_err(|e| zip_error(e, bytes))?;
+            let names = zip::entry_names(bytes).map_err(|e| zip_error(e, bytes, PROJECT_JSON))?;
             for name in names.into_iter().filter(|n| is_extra_name(n)) {
                 let data = zip::read_entry(bytes, &name, EXTRA_MAX_BYTES as usize).map_err(|e| match e {
                     ZipError::TooLarge => FileErrorKind::TooLarge {
                         size: zip::declared_size(bytes, &name).unwrap_or(EXTRA_MAX_BYTES + 1),
                         limit: EXTRA_MAX_BYTES,
                     },
-                    other => zip_error(other, bytes),
+                    other => zip_error(other, bytes, &name),
                 })?;
                 add(name, data)?;
             }
@@ -336,4 +337,23 @@ fn write_folder_extras(folder: &Path, extras: &[&EmbeddedFile]) -> Result<(), Fi
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_embedded_entry_is_named_in_the_error() {
+        let doc = lab_core::sample::demo_document();
+        let json = doc.to_json().unwrap();
+        let bytes = zip::write_zip(&[
+            ZipEntryOut { name: PROJECT_JSON, data: json.as_bytes() },
+            ZipEntryOut { name: "parts/x.toml", data: b"a" },
+            ZipEntryOut { name: "parts/x.toml", data: b"b" },
+        ]);
+        let location = ProjectLocation { path: PathBuf::from("x.labsetup"), format: ProjectFormat::Archive };
+        let err = read_extras(&location, &bytes).expect_err("duplicate entry");
+        assert!(err.to_string().contains("parts/x.toml") || format!("{err:?}").contains("parts/x.toml"), "{err:?}");
+    }
 }

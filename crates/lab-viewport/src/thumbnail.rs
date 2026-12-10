@@ -19,7 +19,7 @@ use bevy::{
 use lab_catalog::Source;
 use lab_core::part::Geometry;
 
-use crate::host::{EventSender, PendingRequests, RedrawState};
+use crate::host::{EventSender, MsaaSamples, PendingRequests, RedrawState};
 use crate::scene::{MM, PartMeshes, finish_material, part_mesh, rotation_to_render, to_render};
 use crate::{CatalogRes, FrameRequest, SetPart, ViewportEvent};
 
@@ -88,6 +88,7 @@ fn step(
     boxes: Query<(&Aabb, &GlobalTransform, &RenderLayers)>,
     mut cameras: Query<&mut Transform, With<ThumbCamera>>,
     capturing: Res<crate::export::Capturing>,
+    msaa: Res<MsaaSamples>,
 ) {
     for request in &pending.0 {
         if let FrameRequest::RenderThumbnail(part, path, parts) = request {
@@ -99,7 +100,7 @@ fn step(
         && !capturing.0
         && let Some((part, path, parts)) = thumbs.queue.pop_front()
     {
-        match start(&mut commands, &mut spawner, &parts) {
+        match start(&mut commands, &mut spawner, &parts, msaa.msaa()) {
             Ok(job) => thumbs.current = Some(InFlight { part, path, frames: 0, shot: false, ..job }),
             Err(e) => {
                 warn!("no thumbnail for {part}: {e}");
@@ -163,7 +164,7 @@ fn step(
 }
 
 /// Spawns the parts, a camera and a light on [`LAYER`].
-fn start(commands: &mut Commands, s: &mut Spawner, parts: &[SetPart]) -> Result<InFlight, String> {
+fn start(commands: &mut Commands, s: &mut Spawner, parts: &[SetPart], msaa: Msaa) -> Result<InFlight, String> {
     let layer = RenderLayers::layer(LAYER);
     let root = commands.spawn((Transform::default(), Visibility::default(), layer.clone())).id();
     let mut glbs = Vec::new();
@@ -182,7 +183,7 @@ fn start(commands: &mut Commands, s: &mut Spawner, parts: &[SetPart]) -> Result<
             Camera { order: -10, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
             RenderTarget::Image(image.clone().into()),
             Projection::Perspective(PerspectiveProjection { fov: FOV, near: 0.001, far: 100.0, ..default() }),
-            Msaa::Sample4,
+            msaa,
             Transform::from_xyz(0.5, 0.4, 0.6).looking_at(Vec3::ZERO, Vec3::Y),
             ThumbCamera,
             layer.clone(),
