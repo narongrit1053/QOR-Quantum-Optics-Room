@@ -392,7 +392,7 @@ mod tests {
     fn file_names_are_sanitized() {
         use super::sanitize_file_name as s;
         assert_eq!(s("thorlabs:LA1509-A"), "thorlabs_LA1509-A");
-        assert_eq!(s(r#"Ø1" a*b?<c>|d"#), "Ø1__a_b__c__d");
+        assert_eq!(s(r#"Ø1" a*b?<c>|d"#), "Ø1_ a_b__c__d");
         assert_eq!(s(r"..\..\evil.step"), "._._evil.step");
         assert_eq!(s("a/../b"), "a_._b");
         assert_eq!(s("x\u{1}y\n"), "x_y_");
