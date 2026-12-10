@@ -59,7 +59,7 @@
     </div>
     <figure class="window hero-shot">
       <picture>
-        <source media="(max-width: 640px)" srcset="img/hero-v005-narrow.webp" width="1100" height="740">
+        <source media="(max-width: 640px)" srcset="img/hero-v005-narrow.webp" width="1084" height="732">
         <img src="img/hero-v005.webp" width="1920" height="1040" alt="LabSetup showing a polarization experiment on an optical table: a laser, two steering mirrors, a half-wave plate and a polarizing beamsplitter, with the beam path traced across the table and the scene tree on the left.">
       </picture>
     </figure>
@@ -87,7 +87,7 @@
         <p class="more"><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases">All releases on GitHub</a></p>
       </div>
       <figure class="window window-tall">
-        <img src="img/relationships.webp" width="300" height="808" loading="lazy" alt="The LabSetup inspector for a KM100CP-M mount: part number, a Product page link, position fields, its two constraints, and a Relationships tree from BE1-Step down to the selected mount.">
+        <img src="img/relationships.webp" width="298" height="974" loading="lazy" alt="The LabSetup inspector for a PH100/M post holder: part number, platform, what it is attached to, position and size fields, and the Set it belongs to, from mounting base through post holder and post up to the mirror mount.">
       </figure>
     </div>
   </section>
@@ -95,7 +95,7 @@
   <section id="features" class="features">
     <div class="wrap">
       <h2>What it does</h2>
-      <p class="lede">Everything below is in the download. The close-ups come from earlier builds; the parts of the window they show work the same way in v0.0.16.</p>
+      <p class="lede">Everything below is in the download. The screenshots are from v0.0.16 with its built-in parts.</p>
     </div>
 
     <article class="row wrap">
@@ -111,7 +111,7 @@
         <h3>Constraints and mating</h3>
         <p>Mate, flush, concentric and angle constraints between parts. Pick a face or an axis on each part; posts seat in holders, holders on bases, mounts on posts, and the chain stays together when you move it.</p>
       </div>
-      <figure class="window"><img src="img/constraints.webp" width="1000" height="625" loading="lazy" alt="The Constrain Components panel with Mate, Flush, Concentric and Angle, a preview box of the picked post, and the picked axis highlighted on a part on the table."></figure>
+      <figure class="window"><img src="img/constraints.webp" width="1000" height="625" loading="lazy" alt="The Constrain Components panel with Mate, Flush, Concentric and Angle, a preview box of the picked mirror mount, and the picked part highlighted on the table."></figure>
     </article>
 
     <article class="row wrap">
@@ -119,20 +119,20 @@
         <h3>Your vendor CAD</h3>
         <p>Import a STEP file, a Thorlabs item URL or a whole folder of STEP files into the library. Imported parts snap to table holes and mate like built-in ones.</p>
       </div>
-      <figure class="window"><img src="img/vendor-parts.webp" width="1040" height="650" loading="lazy" alt="Imported Thorlabs STEP parts standing on table holes next to built-in posts and mounts."></figure>
+      <figure class="window"><img src="img/vendor-parts.webp" width="1040" height="650" loading="lazy" alt="Two copies of a custom bracket imported from a STEP file, standing on table holes next to a built-in post and mirror mount."></figure>
     </article>
 
     <div class="wrap minor">
       <figure>
-        <img src="img/library-search.webp" width="656" height="410" loading="lazy" alt="The part library as a searchable grid filtered by type, vendor and units.">
+        <img src="img/library-search.webp" width="1540" height="962" loading="lazy" alt="The part library as a searchable grid, here searching for two things at once with &quot;post, km1&quot;.">
         <figcaption><strong>Part library.</strong> One searchable grid, filtered by type, vendor and metric or inch. Drag a part straight onto a table.</figcaption>
       </figure>
       <figure>
-        <img src="img/catalog.webp" width="512" height="320" loading="lazy" alt="The Catalog window listing parts from a user-supplied catalog file.">
+        <img src="img/catalog.webp" width="840" height="525" loading="lazy" alt="The Catalog window listing parts from a user-supplied catalog file.">
         <figcaption><strong>Bring your own catalog.</strong> LabSetup ships without vendor catalogs. Describe the parts you use in a small JSON file, drop it in <code>%APPDATA%\LabSetup\catalogs\</code>, then browse and import (<a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/blob/main/docs/CATALOG-FORMAT.md">format</a>).</figcaption>
       </figure>
       <figure>
-        <img src="img/custom-platform.webp" width="1260" height="788" loading="lazy" alt="A custom breadboard with filleted corners stacked on an optical table.">
+        <img src="img/custom-platform.webp" width="1352" height="845" loading="lazy" alt="A custom breadboard with rounded corners and a cut corner on an optical table, seen from the top, with its corner editor open.">
         <figcaption><strong>Custom platforms.</strong> Tables, breadboards and custom plates: edit the outline corner by corner with fillets, set the hole grid, stack a breadboard on a table.</figcaption>
       </figure>
       <figure>
@@ -165,7 +165,7 @@
         <li><a href="samples/hero-polarization-fiber.labsetup"><svg class="ico"><use href="#i-file"/></svg><span>hero-polarization-fiber.labsetup</span></a><span>Polarization and fiber-coupling table</span></li>
         <li><a href="samples/stack-builder.labsetup"><svg class="ico"><use href="#i-file"/></svg><span>stack-builder.labsetup</span></a><span>The same table plus a post stack at 100 mm</span></li>
         <li><a href="samples/custom-platforms.labsetup"><svg class="ico"><use href="#i-file"/></svg><span>custom-platforms.labsetup</span></a><span>L-shaped room, table and custom breadboard</span></li>
-        <li><a href="samples/vendor-parts.labsetup"><svg class="ico"><use href="#i-file"/></svg><span>vendor-parts.labsetup</span></a><span>A table with imported Thorlabs parts</span></li>
+        <li><a href="samples/vendor-parts.labsetup"><svg class="ico"><use href="#i-file"/></svg><span>vendor-parts.labsetup</span></a><span>A table with an imported STEP part (a custom bracket)</span></li>
       </ul>
     </div>
   </section>
