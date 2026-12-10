@@ -251,7 +251,7 @@ export component CatalogBook inherits Rectangle {
                     property <length> tile-h: 220px;
                     property <int> cols: max(1, floor(self.visible-width / self.tile-w));
                     vertical-stretch: 1;
-                    viewport-height: ceil(root.rows.length / self.cols) * self.tile-h;
+                    content-height: ceil(root.rows.length / self.cols) * self.tile-h;
                     for row[i] in root.rows: Tile {
                         x: mod(i, cols) * tile-w;
                         y: floor(i / cols) * tile-h;

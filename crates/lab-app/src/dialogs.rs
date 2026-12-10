@@ -27,8 +27,6 @@ use std::path::PathBuf;
 pub enum DialogKind {
     /// Choose an existing `.labsetup` archive or a project folder's `project.json`.
     Open,
-    /// Choose an existing `.step`/`.stp` file to import (POLA-59).
-    OpenStep,
     /// Choose one or more `.step`/`.stp` files (POLA-154); answers `ChosenMany`.
     OpenSteps,
     /// Choose a folder of STEP files by picking any file in it (POLA-163); answers the folder.
@@ -266,7 +264,6 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
     let base = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     let (filter, flags, default_ext, suggested) = match kind {
         DialogKind::Open => (wide(OPEN_FILTER), base | OFN_FILEMUSTEXIST, None, None),
-        DialogKind::OpenStep => (wide(STEP_FILTER), base | OFN_FILEMUSTEXIST, None, None),
         DialogKind::OpenSteps => (wide(STEP_FILTER), base | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT, None, None),
         DialogKind::OpenFolder => (wide(STEP_FILTER), base | OFN_FILEMUSTEXIST, None, None),
         DialogKind::SaveArchive { suggested } => {
@@ -313,7 +310,7 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
     // length of `buffer`.
     let chosen = unsafe {
         match kind {
-            DialogKind::Open | DialogKind::OpenStep | DialogKind::OpenSteps | DialogKind::OpenFolder => GetOpenFileNameW(&mut ofn),
+            DialogKind::Open | DialogKind::OpenSteps | DialogKind::OpenFolder => GetOpenFileNameW(&mut ofn),
             DialogKind::SaveArchive { .. } | DialogKind::SaveFolder { .. } | DialogKind::SaveCsv { .. } | DialogKind::SavePng { .. } => GetSaveFileNameW(&mut ofn),
         }
     };

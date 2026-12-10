@@ -426,7 +426,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
         }
         let Some(def) = part(&node.part).filter(|d| !d.optical_ports.is_empty()) else { continue };
         let Some(pose) = world_pose(doc, node.id) else { continue };
-        let focal_length = def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok());
+        let focal_length = def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| f.is_finite() && *f != 0.0);
         let beam_on = !matches!(node.params.get("beam_on"), Some(ParamValue::Flag(false)));
         for op in &def.optical_ports {
             let kind = PortKind::of(&op.kind, &def);
@@ -485,7 +485,7 @@ pub fn trace_document_with(
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
     use glam::DVec2;
     use lab_core::part::{Frame, Geometry, OpticalPort};
@@ -516,7 +516,7 @@ mod tests {
     }
 
     fn pbs_port(node: u64, y: f64) -> Port {
-        port(node, PortKind::Pbs, DVec3::new(0.0, y, 0.0), DVec3::new(0.7071, 0.7071, 0.0))
+        port(node, PortKind::Pbs, DVec3::new(0.0, y, 0.0), DVec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0))
     }
 
     fn src_pol(azimuth_deg: f64) -> Source {
@@ -991,7 +991,7 @@ mod tests {
     }
 
     fn periscope() -> Trace {
-        let lower = port(2, PortKind::Mirror, DVec3::new(0.0, 100.0, 0.0), DVec3::new(0.0, -0.7071, 0.7071));
+        let lower = port(2, PortKind::Mirror, DVec3::new(0.0, 100.0, 0.0), DVec3::new(0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2));
         let upper = port(3, PortKind::Mirror, DVec3::new(0.0, 100.0, 90.0), DVec3::new(-1.0, 0.0, 1.0));
         trace(&[source()], &[lower, upper])
     }

@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use lab_app::{EditError, EditOutcome};
 use lab_core::glam::DVec3;
-use lab_core::glam::DQuat;
 use lab_core::part::{Feature, Frame, Geometry, PartDef};
 use lab_core::units::{LengthUnit, format_angle_deg, format_length, parse_angle_deg, parse_length};
 use lab_core::{Attach, Command, Constraint, ConstraintKind, Node, Parent, SelectionTarget, compute_holes};
@@ -648,6 +647,8 @@ fn edit(a: &AppState, id: &str, change: impl FnOnce(&mut Vec<Constraint>, usize)
 
 #[cfg(test)]
 mod tests {
+    use lab_core::glam::DQuat;
+
     use super::*;
 
     #[test]
