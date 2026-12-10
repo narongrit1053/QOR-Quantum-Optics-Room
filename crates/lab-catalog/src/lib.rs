@@ -138,20 +138,37 @@ impl Catalog {
             .collect()
     }
 
-    /// Case-insensitive; every whitespace token must prefix-match a word of name, vendor, part
-    /// number, id, tags, category or connector kinds. Exact part-number match ranks first, then
-    /// name-prefix matches, then the `all()` order. Empty query = all().
+    /// Case-insensitive; commas separate alternatives (a part matches if any matches). Within an
+    /// alternative every token (split at whitespace or `+`) must prefix-match a word of name,
+    /// vendor, part number, id, tags, category or connector kinds; a token like `1"` that no word
+    /// starts with also matches when all its word pieces do. Exact part-number match ranks first,
+    /// then name-prefix matches, then the `all()` order. Empty query = all().
     pub fn search(&self, query: &str, limit: usize) -> Vec<&PartDef> {
         let query = query.trim().to_lowercase();
-        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut groups: Vec<&str> = query.split(',').map(str::trim).filter(|g| !g.is_empty()).collect();
+        if groups.is_empty() {
+            groups.push("");
+        }
+        let tokens: Vec<Vec<&str>> = groups
+            .iter()
+            .map(|g| g.split(|c: char| c.is_whitespace() || c == '+').filter(|t| !t.is_empty()).collect())
+            .collect();
+        let has = |e: &Entry, t: &str| e.words.iter().any(|w| w.starts_with(t));
+        let token_hit = |e: &Entry, t: &str| {
+            has(e, t) || {
+                let mut pieces = word_pieces(t).peekable();
+                pieces.peek().is_some() && pieces.all(|p| has(e, p))
+            }
+        };
         let mut hits: Vec<(u8, &PartDef)> = self
             .entries
             .iter()
-            .filter(|e| tokens.iter().all(|t| e.words.iter().any(|w| w.starts_with(t))))
+            .filter(|e| tokens.iter().any(|ts| ts.iter().all(|t| token_hit(e, t))))
             .map(|e| {
-                let rank = if !query.is_empty() && e.def.part_number.to_lowercase() == query {
+                let (part, name) = (e.def.part_number.to_lowercase(), e.def.name.to_lowercase());
+                let rank = if groups.iter().any(|g| !g.is_empty() && part == *g) {
                     0
-                } else if !query.is_empty() && e.def.name.to_lowercase().starts_with(&query) {
+                } else if groups.iter().any(|g| !g.is_empty() && name.starts_with(g)) {
                     1
                 } else {
                     2
@@ -189,14 +206,15 @@ fn words_of(def: &PartDef) -> Vec<String> {
     let mut words = BTreeSet::new();
     for field in fields {
         let field = field.to_lowercase();
-        for w in field.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '.')) {
-            if !w.is_empty() {
-                words.insert(w.to_owned());
-            }
-        }
+        words.extend(word_pieces(&field).map(str::to_owned));
         words.insert(field);
     }
     words.into_iter().collect()
+}
+
+/// Non-empty pieces of `s` split at anything but letters, digits, `-`, `.`.
+fn word_pieces(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '.')).filter(|w| !w.is_empty())
 }
 
 fn collect_toml(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -292,6 +310,16 @@ mod tests {
             assert_eq!(cat.search(q, 10).len(), 1, "query {q:?}");
         }
         assert!(cat.search("thorlabs lens", 10).is_empty());
+        // Commas: any alternative may match; empty alternatives are ignored.
+        for q in ["lens, km1", "thorlabs lens,kinematic", "km1,", ","] {
+            assert_eq!(cat.search(q, 10).len(), 1, "query {q:?}");
+        }
+        assert!(cat.search("lens, zzz", 10).is_empty());
+        // `+` narrows like a space; `ø1"` matches through its pieces.
+        for q in ["mount+ø1\"", "mount + ø1\"", "lens, kinematic+mirror"] {
+            assert_eq!(cat.search(q, 10).len(), 1, "query {q:?}");
+        }
+        assert!(cat.search("mount+lens", 10).is_empty());
     }
 
     #[test]
