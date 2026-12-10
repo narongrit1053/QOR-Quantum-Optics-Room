@@ -477,6 +477,11 @@ fn place_bundle(args: &PlaceBundleArgs, ctx: &Ctx) -> Result<(Command, String, O
         let missing: Vec<&str> = bundle.nodes.iter().filter(|n| !keep(n)).map(|n| n.part.as_str()).collect();
         return Err(err(ErrorCode::NotFound, format!("bundle {} uses parts not in the catalog: {}", bundle.name, missing.join(", "))));
     }
+    let holes = match parent {
+        Parent::Platform(p) => (ctx.holes)(p),
+        _ => None,
+    };
+    crate::bundle::free_missing_holes(&mut nodes, holes.as_deref());
     if let Some(angle) = args.rotate_z.filter(|a| a.abs() > 1e-9) {
         crate::bundle::turn_roots(&mut nodes, position, angle);
     }

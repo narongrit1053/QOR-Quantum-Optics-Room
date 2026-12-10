@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use lab_core::{Attach, Command, Document, Node, NodeId, Parent, compute_holes};
+use lab_core::{Attach, Command, Document, LatticeIndex, Node, NodeId, Parent, compute_holes};
 
 /// Fallback paste offset when the root's parent has no hole grid.
 const FREE_STEP: f64 = 25.0;
@@ -28,7 +28,8 @@ pub fn copy(doc: &Document, selection: &[NodeId]) -> Vec<Node> {
 }
 
 /// Fresh ids, parents remapped inside the list, roots moved one hole pitch in +X (`Hole { i + 1 }`,
-/// `Free` roots +pitch, 25 mm without a grid). Returns the command and the new root ids.
+/// `Free` roots +pitch, 25 mm without a grid; a root whose next hole does not exist becomes `Free`
+/// at the same pose). Returns the command and the new root ids.
 pub fn paste(doc: &Document, nodes: &[Node]) -> Option<(Command, Vec<NodeId>)> {
     let mut next = doc.next_free_id();
     let mut map: HashMap<NodeId, NodeId> = HashMap::new();
@@ -45,9 +46,11 @@ pub fn paste(doc: &Document, nodes: &[Node]) -> Option<(Command, Vec<NodeId>)> {
             Parent::Node(p) if doc.node(p).is_none() => continue,
             Parent::Platform(p) => {
                 let platform = doc.platform(p)?;
-                let pitch = compute_holes(platform).ok().map(|h| h.pitch.x).filter(|x| *x > 0.0).unwrap_or(FREE_STEP);
-                if let Attach::Hole { hole } = &mut node.attach {
-                    hole.i += 1;
+                let holes = compute_holes(platform).ok();
+                let pitch = holes.as_ref().map(|h| h.pitch.x).filter(|x| *x > 0.0).unwrap_or(FREE_STEP);
+                if let Attach::Hole { hole } = node.attach {
+                    let next = LatticeIndex { i: hole.i + 1, j: hole.j };
+                    node.attach = if holes.is_some_and(|h| h.contains(next)) { Attach::Hole { hole: next } } else { Attach::Free };
                 }
                 node.position.x += pitch;
                 roots.push(NodeId(next));
@@ -125,6 +128,38 @@ mod tests {
             let Parent::Node(p) = n.parent else { panic!() };
             assert!(nodes.iter().any(|m| m.id == p));
         }
+    }
+
+    #[test]
+    fn paste_at_the_last_column_does_not_point_at_a_missing_hole() {
+        let mut doc = lab_core::sample::demo_document();
+        let mut root = doc.nodes.iter().find(|n| matches!(n.parent, Parent::Platform(_))).unwrap().clone();
+        let Parent::Platform(plat) = root.parent else { unreachable!() };
+        let holes = compute_holes(doc.platform(plat).unwrap()).unwrap();
+        let last = holes.iter().max_by_key(|h| h.i).unwrap();
+        assert!(!holes.contains(LatticeIndex { i: last.i + 1, j: last.j }));
+        root.attach = Attach::Hole { hole: last };
+        root.id = NodeId(doc.allocate_id());
+        doc.nodes.push(root.clone());
+        let (Command::PlaceAssembly { nodes }, _) = paste(&doc, &[root.clone()]).unwrap() else { panic!() };
+        assert_eq!(nodes[0].attach, Attach::Free);
+        assert!(nodes[0].position.x > root.position.x, "same pose, shifted one pitch");
+    }
+
+    #[test]
+    fn bundle_roots_past_the_plate_are_freed() {
+        let doc = lab_core::sample::demo_document();
+        let template = doc.nodes.iter().find(|n| matches!(n.parent, Parent::Platform(_))).unwrap().clone();
+        let Parent::Platform(plat) = template.parent else { unreachable!() };
+        let holes = compute_holes(doc.platform(plat).unwrap()).unwrap();
+        let last = holes.iter().max_by_key(|h| h.i).unwrap();
+        let mut nodes = vec![
+            Node { attach: Attach::Hole { hole: last }, ..template.clone() },
+            Node { attach: Attach::Hole { hole: LatticeIndex { i: last.i + 1, j: last.j } }, ..template },
+        ];
+        lab_app::bundle::free_missing_holes(&mut nodes, Some(&holes));
+        assert_eq!(nodes[0].attach, Attach::Hole { hole: last });
+        assert_eq!(nodes[1].attach, Attach::Free);
     }
 
     #[test]

@@ -82,8 +82,13 @@ fn place_bundle(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModel
         let keep = |n: &Node| !matches!(n.shape, Shape::Part) || a.catalog.get(&n.part).is_some();
         let next = a.session.doc.next_free_id();
         // shortcut: saved rotations are kept, the drop's rotation is ignored.
-        let (nodes, skipped) =
+        let (mut nodes, skipped) =
             crate::clipboard::place_bundle(&bundle.nodes, next, request.parent, &request.attach, request.position, keep);
+        let holes = match request.parent {
+            Parent::Platform(p) => a.session.doc.platform(p).and_then(|p| lab_core::compute_holes(p).ok()),
+            _ => None,
+        };
+        lab_app::bundle::free_missing_holes(&mut nodes, holes.as_ref());
         if nodes.is_empty() {
             return;
         }

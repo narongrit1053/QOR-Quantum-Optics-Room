@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use lab_core::glam::{DQuat, DVec3};
-use lab_core::{Attach, Command, Group, GroupId, Node, NodeId, Parent};
+use lab_core::{Attach, Command, Group, GroupId, HoleSet, Node, NodeId, Parent};
 
 /// POLA-203: bundle nodes placed where the anchor was dropped (`parent`, `attach`, `position`):
 /// fresh ids from `next`, parents remapped, roots re-parented to `parent`; hole roots shift by the
@@ -56,6 +56,18 @@ pub fn place_bundle(
         out.push(node);
     }
     (out, skipped)
+}
+
+/// A placed root whose hole does not exist on its platform (off the plate, or in a cut-out) is
+/// kept at its pose but freed, so it never points at a missing hole.
+pub fn free_missing_holes(nodes: &mut [Node], holes: Option<&HoleSet>) {
+    for n in nodes {
+        if let Attach::Hole { hole } = n.attach
+            && !holes.is_some_and(|h| h.contains(hole))
+        {
+            n.attach = Attach::Free;
+        }
+    }
 }
 
 /// Turns the placed bundle's roots (nodes not under another placed node) by `angle_deg` about
