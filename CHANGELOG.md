@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.16
+
+- **Search for several things at once.** Separate keywords with a comma to find items that match any of them: `KM100, TR50` shows both. Works in the part library and the catalog book.
+- **Narrow a search with `+`.** Join keywords with a plus to find only items that contain all of them: `post+1"` shows posts for Ø1" optics. You can mix both: `post+1", mirror`.
+- **Fixed:** library searches for sizes with symbols, like `1"` or `ø1"`, found nothing.
+
 ## v0.0.15
 
 - **Beams are solid rays.** Every laser beam is drawn as a continuous ray, including IR and UV beams (which keep their false colour).
