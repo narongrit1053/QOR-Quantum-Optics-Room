@@ -242,23 +242,32 @@ impl CatalogDb {
         Self::recompute_winners_in(&self.conn)
     }
 
-    /// Rows (at most `limit`, ordered by part) and the total match count. Text of 3+ characters
-    /// uses the trigram index, shorter text a literal LIKE; neither treats the query as syntax.
+    /// Rows (at most `limit`, ordered by part) and the total match count. Commas separate
+    /// alternatives (a row matches if any matches); `+` joins terms an alternative must all
+    /// contain. Each term of 3+ characters uses the trigram index, shorter ones a literal LIKE;
+    /// neither treats the query as syntax.
     pub fn search(&self, query: &str, cat2: Option<&str>, limit: usize) -> (Vec<BookItem>, usize) {
-        let q = query.trim();
         let mut conds = vec!["winner = 1".to_owned()];
         let mut args: Vec<String> = Vec::new();
-        match q.chars().count() {
-            0 => {}
-            1..=2 => {
-                let esc = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-                conds.push("(part||char(10)||name||char(10)||description) LIKE ? ESCAPE '\\'".to_owned());
-                args.push(format!("%{esc}%"));
+        let mut any = Vec::new();
+        for group in query.split(',') {
+            let mut all = Vec::new();
+            for q in group.split('+').map(str::trim).filter(|q| !q.is_empty()) {
+                if q.chars().count() <= 2 {
+                    let esc = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+                    all.push("(part||char(10)||name||char(10)||description) LIKE ? ESCAPE '\\'");
+                    args.push(format!("%{esc}%"));
+                } else {
+                    all.push("rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)");
+                    args.push(format!("\"{}\"", q.replace('"', "\"\"")));
+                }
             }
-            _ => {
-                conds.push("rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)".to_owned());
-                args.push(format!("\"{}\"", q.replace('"', "\"\"")));
+            if !all.is_empty() {
+                any.push(format!("({})", all.join(" AND ")));
             }
+        }
+        if !any.is_empty() {
+            conds.push(format!("({})", any.join(" OR ")));
         }
         if let Some(c) = cat2 {
             conds.push("cat2 = ?".to_owned());
@@ -547,6 +556,28 @@ mod tests {
         assert_eq!(db.search("m", None, 500).1, 2);
         assert_eq!(db.search("%", None, 500).1, 0);
         assert_eq!(db.search("_", None, 500).1, 0);
+    }
+
+    #[test]
+    fn commas_match_any_keyword() {
+        let (_d, db) = synced("commas", &[("a.json", &book(&[("EX-A", "Mount"), ("EX-B", "Rod"), ("EX-C", "Mirror")]))]);
+        assert_eq!(db.search("rod, mirror", None, 500).1, 2);
+        assert_eq!(db.search("rod,ex-a", None, 500).1, 2); // no space after the comma
+        assert_eq!(db.search("ro, mirror", None, 500).1, 2); // short LIKE + FTS mix
+        assert_eq!(db.search("od, zzz", None, 500).1, 1); // short LIKE + no-hit FTS
+        assert_eq!(db.search(" , ", None, 500).1, 3);
+    }
+
+    #[test]
+    fn plus_requires_every_term() {
+        let rows = [("TR2", "Post, Ø1/2\""), ("RS1", "Post, Ø1\""), ("KM100", "Mirror Mount, Ø1\" Optics")];
+        let (_d, db) = synced("plus", &[("a.json", &book(&rows))]);
+        assert_eq!(db.search("post", None, 500).1, 2);
+        assert_eq!(db.search("post+1\"", None, 500).0.iter().map(|r| r.part.as_str()).collect::<Vec<_>>(), ["RS1"]);
+        assert_eq!(db.search("post + ø1\"", None, 500).1, 1);
+        assert_eq!(db.search("post+1\", mirror", None, 500).1, 2); // with commas
+        assert_eq!(db.search("post+zzz", None, 500).1, 0);
+        assert_eq!(db.search("+", None, 500).1, 3);
     }
 
     #[test]
