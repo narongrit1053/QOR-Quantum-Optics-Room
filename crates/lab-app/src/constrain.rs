@@ -44,6 +44,18 @@ struct Panel {
     meshes: HashMap<String, Rc<TriMesh>>,
 }
 
+impl Panel {
+    /// Picks Component 2. A different target drops the constraints loaded for the previous one
+    /// (they are local to that target's frame).
+    fn set_second(&mut self, target: SelectionTarget, feature: Option<Feature>) {
+        if self.slots[1].0 != Some(target) {
+            self.base = None;
+            self.row = -1;
+        }
+        self.slots[1] = (Some(target), feature);
+    }
+}
+
 thread_local! {
     static PANEL: RefCell<Panel> = RefCell::new(Panel::default());
 }
@@ -214,7 +226,7 @@ pub fn on_feature_point(
                 } else {
                     PANEL.with(|p| {
                         let mut p = p.borrow_mut();
-                        p.slots[1] = (Some(target), None);
+                        p.set_second(target, None);
                         p.next = 1;
                     });
                 }
@@ -227,7 +239,7 @@ pub fn on_feature_point(
                 };
                 PANEL.with(|p| {
                     let mut p = p.borrow_mut();
-                    p.slots[1] = (Some(target), Some(feature));
+                    p.set_second(target, Some(feature));
                     p.next = if p.slots[0].1.is_none() { 0 } else { 1 };
                 });
             }
@@ -637,6 +649,22 @@ fn edit(a: &AppState, id: &str, change: impl FnOnce(&mut Vec<Constraint>, usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_component_two_forgets_the_old_targets_constraints() {
+        use lab_core::NodeId;
+        let (b, c) = (SelectionTarget::Node(NodeId(2)), SelectionTarget::Node(NodeId(3)));
+        let mut p = Panel { base: Some(Vec::new()), row: 4, ..Panel::default() };
+        p.set_second(b, None);
+        assert!(p.base.is_none() && p.row == -1, "first pick of a target starts clean");
+        p.base = Some(Vec::new());
+        p.row = 0;
+        p.set_second(b, None);
+        assert!(p.base.is_some() && p.row == 0, "same target keeps its loaded constraints");
+        p.set_second(c, None);
+        assert!(p.base.is_none() && p.row == -1);
+        assert_eq!(p.slots[1].0, Some(c));
+    }
 
     #[test]
     fn snap_prefers_detected_hole_and_matching_plane() {
