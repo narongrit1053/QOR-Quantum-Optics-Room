@@ -17,6 +17,8 @@ pub enum Nudge {
 pub enum NudgeError {
     NoHole,
     Locked,
+    /// A jointed part is moved through its joint; a nudge would detach or desync it.
+    Jointed,
     MixedParents,
 }
 
@@ -43,6 +45,9 @@ pub fn nudge(doc: &Document, selection: &[NodeId], how: Nudge) -> Result<Option<
         let Some(node) = doc.node(id) else { continue };
         if node.locked {
             return Err(NudgeError::Locked);
+        }
+        if matches!(node.attach, Attach::Joint(_)) {
+            return Err(NudgeError::Jointed);
         }
         let (position, rotation) = (node.position, node.rotation);
         let command = match how {
@@ -164,6 +169,31 @@ mod tests {
         assert_eq!(id, NodeId(1));
         assert_eq!(to, LatticeIndex { i: hole.i + 1, j: hole.j });
         assert_eq!(position.truncate(), holes.position(to));
+    }
+
+    #[test]
+    fn jointed_part_is_refused_not_detached() {
+        use lab_core::model::{Joint, JointKind};
+        use lab_core::part::Frame;
+        let frame = Frame { origin: DVec3::ZERO, z: DVec3::Z, x: DVec3::X };
+        let joint = Joint {
+            kind: JointKind::Revolute,
+            child: frame,
+            parent: frame,
+            offset: DVec3::ZERO,
+            angle: 0.0,
+            flip: false,
+            values: [0.0; 3],
+            limits: Default::default(),
+            suppressed: false,
+            seq: 0,
+        };
+        let mut doc = Document::new("t");
+        doc.nodes.push(node(1, Parent::Room, Attach::Free));
+        doc.nodes.push(node(2, Parent::Node(NodeId(1)), Attach::Joint(joint)));
+        for how in [Nudge::Fine { dx: 1.0, dy: 0.0 }, Nudge::Step { dx: 1, dy: 0 }, Nudge::Turn { degrees: 5.0 }] {
+            assert_eq!(nudge(&doc, &[NodeId(2)], how).unwrap_err(), NudgeError::Jointed);
+        }
     }
 
     #[test]
