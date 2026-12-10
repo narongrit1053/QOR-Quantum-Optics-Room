@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.17
+
+- **Fixed: beams stopped at their own mirror mount.** A beam hitting a mirror on a kinematic mount (KM05, KM100, KM200) stopped just short of the mirror after opening a project or clicking *Recalculate*. A mirror's own mount, post and base no longer block its beam.
+- **Fixed: wrong post under a mount.** Stacking a post under a mount no longer pairs a metric (M4) post with an inch-thread (8-32) mount, so the parts list stays orderable.
+- **Fixed: search for `lens, +` showed the whole library.** A search with an empty keyword now ignores it.
+- **Fixed: saving a PNG or making thumbnails could hang** on graphics cards that don't support the fixed smoothing setting. Both now follow what your card supports.
+- **Safer downloads.** Downloads (STEP files, catalog pictures, updates) only accept secure `https://` links, and part names with characters Windows doesn't allow in file names (like `"` in inch sizes) no longer break saving.
+- **Locked and jointed parts stay put.** The side panel no longer moves a locked, jointed or constrained part, and the arrow keys no longer break a joint.
+- **Constrain panel:** switching the second part no longer keeps the previous part's constraints.
+- **Copy, paste and saved bundles near the edge of a table** no longer attach parts to holes that don't exist; they are placed free instead.
+- **Custom parts inside a project:** two parts with similar names no longer overwrite each other when you reopen the project.
+- **A damaged 3D model file** shows an error instead of crashing LabSetup.
+- A lens with zero focal length no longer breaks the beam calculation.
+
 ## v0.0.16
 
 - **Search for several things at once.** Separate keywords with a comma to find items that match any of them: `KM100, TR50` shows both. Works in the part library and the catalog book.
