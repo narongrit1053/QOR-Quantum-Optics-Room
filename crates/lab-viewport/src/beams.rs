@@ -15,9 +15,10 @@ use bevy::{
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility},
     prelude::*,
 };
-use lab_core::{NodeId, Shape};
+use lab_core::{Document, NodeId, Shape};
 use lab_optics::{Segment, Trace};
 
+use crate::collide::is_ancestor;
 use crate::glb::GlbLoading;
 use crate::host::{EventSender, PendingRequests, SettleFrames};
 use crate::isolate::{Isolated, apply_isolation, kept_platforms};
@@ -136,13 +137,14 @@ fn update_beams(
             })
             .collect();
         let ray_cast = RefCell::new(sets.p0());
-        let block = |origin: DVec3, unit_dir: DVec3, max_dist: f64| -> Option<(NodeId, f64)> {
+        let block = |origin: DVec3, unit_dir: DVec3, max_dist: f64, own: &[Option<NodeId>]| -> Option<(NodeId, f64)> {
             if blockers.is_empty() {
                 return None;
             }
             let dir = Dir3::new(normal_to_render(unit_dir)).ok()?;
             let ray = Ray3d::new(to_render(origin), dir);
-            let filter = |e: Entity| blockers.contains_key(&e);
+            // The mount/post/base of the optic a segment starts from or ends on never blocks it.
+            let filter = |e: Entity| blockers.get(&e).is_some_and(|&id| !is_own_mount(doc, own, id));
             let settings = MeshRayCastSettings::default()
                 .with_filter(&filter)
                 .with_visibility(RayCastVisibility::Any)
@@ -253,10 +255,51 @@ fn beam_color(nm: f64) -> Color {
     Color::srgb(r as f32, g as f32, b as f32)
 }
 
+/// True when `blocker` is the optic `own` itself or one of its ancestors (mount, post, holder, base).
+fn is_own_mount(doc: &Document, own: &[Option<NodeId>], blocker: NodeId) -> bool {
+    own.iter().flatten().any(|&o| o == blocker || is_ancestor(doc, blocker, o))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lab_core::NodeId;
+    use lab_core::{Attach, Finish, Node, NodeId, Parent};
+
+    fn node(doc: &mut Document, parent: Parent) -> NodeId {
+        let id = NodeId(doc.allocate_id());
+        doc.nodes.push(Node {
+            id,
+            name: String::new(),
+            part: String::new(),
+            parent,
+            attach: Attach::Free,
+            position: DVec3::ZERO,
+            rotation: Default::default(),
+            shape: Shape::Part,
+            finish: Finish::AnodizedBlack,
+            params: Default::default(),
+            pickable: true,
+            locked: false,
+            select_lock: false,
+            note: String::new(),
+        });
+        id
+    }
+
+    #[test]
+    fn own_mount_chain_never_blocks_its_optic() {
+        let mut doc = Document::new("t");
+        let base = node(&mut doc, Parent::Room);
+        let post = node(&mut doc, Parent::Node(base));
+        let mount = node(&mut doc, Parent::Node(post));
+        let mirror = node(&mut doc, Parent::Node(mount));
+        let other = node(&mut doc, Parent::Room);
+        let own = [Some(mirror), None];
+        assert!(is_own_mount(&doc, &own, mount));
+        assert!(is_own_mount(&doc, &own, base));
+        assert!(!is_own_mount(&doc, &own, other));
+        assert!(!is_own_mount(&doc, &[None, None], mount));
+    }
 
     #[test]
     fn focus_splits_at_the_waist() {

@@ -262,15 +262,16 @@ struct Ray {
 
 /// Traces every source through `ports`.
 pub fn trace(sources: &[Source], ports: &[Port]) -> Trace {
-    trace_with(sources, ports, &|_, _, _| None)
+    trace_with(sources, ports, &|_, _, _, _| None)
 }
 
-/// Traces every source through `ports`, stopping early when `block(origin, unit_dir, max_dist)`
-/// returns a closer blocking part `(node, distance_mm)`.
+/// Traces every source through `ports`, stopping early when `block(origin, unit_dir, max_dist, own)`
+/// returns a closer blocking part `(node, distance_mm)`. `own` holds the optic nodes the segment
+/// starts from and ends on; their mounts (ancestor chains) must not count as blockers.
 pub fn trace_with(
     sources: &[Source],
     ports: &[Port],
-    block: &dyn Fn(DVec3, DVec3, f64) -> Option<(NodeId, f64)>,
+    block: &dyn Fn(DVec3, DVec3, f64, &[Option<NodeId>]) -> Option<(NodeId, f64)>,
 ) -> Trace {
     let mut segments = Vec::new();
     for s in sources {
@@ -293,7 +294,8 @@ pub fn trace_with(
             let mut hit = nearest_hit(&ray, ports);
             let mut d = hit.map_or(MAX_SEGMENT_LENGTH, |(_, t)| t);
             let mut blocked = None;
-            if let Some((node, t)) = block(ray.origin, ray.dir, d)
+            let own = [hit.map(|(i, _)| ports[i].node), ray.from.map(|i| ports[i].node)];
+            if let Some((node, t)) = block(ray.origin, ray.dir, d, &own)
                 && t < d
             {
                 d = t;
@@ -468,14 +470,14 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
 
 /// [`scene`] + [`trace`].
 pub fn trace_document(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> Trace {
-    trace_document_with(doc, part, &|_, _, _| None)
+    trace_document_with(doc, part, &|_, _, _, _| None)
 }
 
 /// [`scene`] + [`trace_with`].
 pub fn trace_document_with(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
-    block: &dyn Fn(DVec3, DVec3, f64) -> Option<(NodeId, f64)>,
+    block: &dyn Fn(DVec3, DVec3, f64, &[Option<NodeId>]) -> Option<(NodeId, f64)>,
 ) -> Trace {
     let (sources, ports) = scene(doc, part);
     trace_with(&sources, &ports, block)
@@ -1014,11 +1016,24 @@ mod tests {
     #[test]
     fn unregistered_part_blocks_beam_before_mirror() {
         let m = port(2, PortKind::Mirror, DVec3::new(0.0, 200.0, 0.0), DVec3::new(1.0, -1.0, 0.0));
-        let t = trace_with(&[source()], &[m], &|_, _, _| Some((NodeId(99), 50.0)));
+        let t = trace_with(&[source()], &[m], &|_, _, _, _| Some((NodeId(99), 50.0)));
         assert_eq!(t.segments.len(), 1);
         let s = &t.segments[0];
         assert!(s.end.distance(DVec3::new(0.0, 50.0, 0.0)) < 1e-9, "{}", s.end);
         assert_eq!(s.hit, None);
         assert_eq!(s.blocked, Some(NodeId(99)));
+    }
+
+    #[test]
+    fn block_callback_gets_the_optics_the_segment_touches() {
+        let m = port(2, PortKind::Mirror, DVec3::new(0.0, 200.0, 0.0), DVec3::new(1.0, -1.0, 0.0));
+        let seen = std::cell::RefCell::new(Vec::new());
+        trace_with(&[source()], &[m], &|_, _, _, own| {
+            seen.borrow_mut().push(own.to_vec());
+            None
+        });
+        let seen = seen.into_inner();
+        assert_eq!(seen[0], vec![Some(NodeId(2)), None]);
+        assert!(seen[1].contains(&Some(NodeId(2))), "{seen:?}");
     }
 }

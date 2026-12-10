@@ -225,7 +225,7 @@ fn meshes_collide(
     false
 }
 
-fn is_ancestor(doc: &Document, ancestor: NodeId, mut id: NodeId) -> bool {
+pub(crate) fn is_ancestor(doc: &Document, ancestor: NodeId, mut id: NodeId) -> bool {
     for _ in 0..doc.nodes.len() {
         let Some(node) = doc.node(id) else { return false };
         match node.parent {
