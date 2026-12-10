@@ -1,6 +1,6 @@
 //! Parts and meshes embedded in a project file, so it opens on another machine (POLA-68).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use lab_catalog::{Catalog, Source, mesh_path, user_dir};
 use lab_core::Document;
@@ -12,19 +12,34 @@ fn toml_name(id: &str) -> String {
     format!("parts/{}.toml", id.replace([':', '/', '\\'], "_"))
 }
 
+/// `file` with a short hash of the part id before `.toml`: a name two ids cannot share.
+fn with_hash(file: &str, id: &str) -> String {
+    let stem = file.strip_suffix(".toml").unwrap_or(file);
+    format!("{stem}-{}.toml", &blake3::hash(id.as_bytes()).to_hex()[..8])
+}
+
+/// The archive entry for part `id`: `toml_name`, hashed when another id already took that name.
+fn entry_name(id: &str, used: &mut HashSet<String>) -> String {
+    let plain = toml_name(id);
+    let name = if used.contains(&plain) { with_hash(&plain, id) } else { plain };
+    used.insert(name.clone());
+    name
+}
+
 /// For every distinct `node.part` from the user library: its def as TOML and, for a mesh part,
 /// the GLB. Plus `thumbnail.png` if `thumbnail` is Some.
 pub fn collect(doc: &Document, catalog: &Catalog, thumbnail: Option<Vec<u8>>) -> Vec<EmbeddedFile> {
     let mut out = Vec::new();
     let ids: BTreeSet<&str> = doc.nodes.iter().map(|n| n.part.as_str()).collect();
     let mut meshes = BTreeSet::new();
+    let mut used = HashSet::new();
     for id in ids {
         if catalog.source(id) != Some(Source::User) {
             continue;
         }
         let Some(def) = catalog.get(id) else { continue };
         let Ok(text) = toml::to_string(def) else { continue };
-        out.push(EmbeddedFile { name: toml_name(id), data: text.into_bytes() });
+        out.push(EmbeddedFile { name: entry_name(id, &mut used), data: text.into_bytes() });
         if let Geometry::Mesh { asset } = &def.geometry
             && let Some(hex) = asset.strip_prefix("blake3:")
             && meshes.insert(hex.to_string())
@@ -68,12 +83,34 @@ pub fn unpack(catalog: &Catalog, extras: &[EmbeddedFile]) -> (usize, Vec<String>
             }
             continue;
         }
-        let file = extra.name.trim_start_matches("parts/");
+        let mut file = extra.name.trim_start_matches("parts/").to_string();
         let dir = user.join("parts").join("embedded");
         let _ = std::fs::create_dir_all(&dir);
-        if atomic_write(&dir.join(file), &extra.data).is_ok() {
+        // Never overwrite the file of a different part that happens to share the name.
+        let other = std::fs::read_to_string(dir.join(&file)).ok().and_then(|t| toml::from_str::<PartDef>(&t).ok());
+        if other.is_some_and(|o| o.id != def.id) {
+            file = with_hash(&file, &def.id);
+        }
+        if atomic_write(&dir.join(&file), &extra.data).is_ok() {
             added += 1;
         }
     }
     (added, skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_that_flatten_to_one_name_get_distinct_entries() {
+        let mut used = HashSet::new();
+        let a = entry_name("user:A/B", &mut used);
+        let b = entry_name("user:A_B", &mut used);
+        let c = entry_name(r"user:A\B", &mut used);
+        assert_eq!(a, "parts/user_A_B.toml");
+        assert!(b.starts_with("parts/user_A_B-") && b.ends_with(".toml") && b != a);
+        assert!(c != a && c != b);
+        assert_eq!(entry_name("user:other", &mut used), "parts/user_other.toml");
+    }
 }
