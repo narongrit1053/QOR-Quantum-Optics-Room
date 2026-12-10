@@ -45,6 +45,7 @@ pub fn solve_stack(mount: &PartDef, beam_height: f64, candidates: &[&PartDef]) -
         return Err(NoFit::MountHasNoTap);
     };
     let a = seat - tap;
+    let tap_kind = &mount.connector("base_tap").expect("checked above").kind;
     let of = |cat: &'static str| candidates.iter().copied().filter(move |p| p.category == cat);
     let bases: Vec<Option<&PartDef>> =
         std::iter::once(None).chain(of("posts/bases").filter(|b| b.connector("top").is_some()).map(Some)).collect();
@@ -57,7 +58,8 @@ pub fn solve_stack(mount: &PartDef, beam_height: f64, candidates: &[&PartDef]) -
         let h = bore.frame.origin.z;
         for post in of("posts/posts") {
             let (Some(bottom), Some(l)) = (post.connector("bottom"), top_z(post, "top")) else { continue };
-            if !compatible(&bottom.kind, &bore.kind) {
+            let Some(top) = post.connector("top") else { continue };
+            if !compatible(&bottom.kind, &bore.kind) || !compatible(&top.kind, tap_kind) {
                 continue;
             }
             for base in &bases {
@@ -144,6 +146,27 @@ mod tests {
 
     fn bore(gender: Gender, range: Option<[f64; 2]>) -> ConnectorKind {
         ConnectorKind::Bore { diameter: 12.0, gender, range }
+    }
+
+    #[test]
+    fn imperial_mount_never_gets_a_metric_post() {
+        use Gender::*;
+        let mount = def("thorlabs:KM100", "mounts/kinematic", vec![
+            conn("base_tap", thread("8-32", Female), 0.0, -1.0),
+            conn("optic_seat", ConnectorKind::OpticBore { diameter: 25.4, gender: Female }, 20.3, 1.0),
+        ]);
+        let post = |id: &str, spec: &str, l: f64| {
+            def(id, "posts/posts", vec![conn("bottom", bore(Male, None), 0.0, -1.0), conn("top", thread(spec, Male), l, 1.0)])
+        };
+        let metric = post("thorlabs:TR50/M", "M4", 50.0);
+        let imperial = post("thorlabs:TR2", "8-32", 50.8);
+        let ph = def("thorlabs:PH50", "posts/holders", vec![
+            conn("bottom", thread("M6", Female), 0.0, -1.0),
+            conn("bore", bore(Female, Some([-28.0, -2.0])), 30.0, 1.0),
+        ]);
+        assert!(solve_stack(&mount, 75.0, &[&metric, &ph]).is_err());
+        let s = solve_stack(&mount, 75.0, &[&metric, &imperial, &ph]).unwrap();
+        assert_eq!(s.post, "thorlabs:TR2");
     }
 
     #[test]

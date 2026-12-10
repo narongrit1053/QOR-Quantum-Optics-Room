@@ -22,7 +22,8 @@ use crate::scene::{PartMeshes, SceneIndex, from_render, part_mesh, rotation_to_r
 use crate::{CatalogRes, DragItem, FrameRequest, PartDrag, PlaceRequest, StackSpec, ViewportEvent};
 
 /// The parts above the root of `spec`, bottom to top: catalog id, how it mates to the part below,
-/// and its pose relative to that part. `None` when a part or a stack connector is missing.
+/// and its pose relative to that part. `None` when a part or a stack connector is missing, or two
+/// linked connectors do not fit (e.g. an M4 post under an 8-32 mount).
 pub fn stack_chain(catalog: &Catalog, spec: &StackSpec) -> Option<Vec<(String, Attach, DVec3, DQuat)>> {
     // (part, its connector, the connector of the part below, slide)
     let mut links: Vec<(&str, &str, &str, f64)> = Vec::new();
@@ -39,6 +40,9 @@ pub fn stack_chain(catalog: &Catalog, spec: &StackSpec) -> Option<Vec<(String, A
     for (part, own, parent, slide) in links {
         let child = catalog.get(part)?.connector(own)?;
         let parent_conn = catalog.get(below)?.connector(parent)?;
+        if !lab_mates::compatible(&child.kind, &parent_conn.kind) {
+            return None;
+        }
         let (position, rotation) = lab_mates::mate_pose(&parent_conn.frame, &child.frame, slide, 0.0);
         let attach = Attach::Mate { self_conn: own.into(), parent_conn: parent.into(), slide, twist: 0.0 };
         out.push((part.to_string(), attach, position, rotation));
