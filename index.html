@@ -17,7 +17,7 @@
 <meta property="og:image:height" content="650">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"LabSetup","description":"LabSetup is a free, offline Windows app for planning optical tables and quantum-optics lab setups in 3D and top view.","url":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/","applicationCategory":"DesignApplication","operatingSystem":"Windows 10, Windows 11","softwareVersion":"0.0.16","downloadUrl":"https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.16/LabSetup-0.0.16.msi","image":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/img/og.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"LabSetup","description":"LabSetup is a free, offline Windows app for planning optical tables and quantum-optics lab setups in 3D and top view.","url":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/","applicationCategory":"DesignApplication","operatingSystem":"Windows 10, Windows 11","softwareVersion":"0.0.17","downloadUrl":"https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.17/LabSetup-0.0.17.msi","image":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/img/og.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -40,7 +40,7 @@
       <a href="#features">Features</a>
       <a href="#samples">Samples</a>
     </nav>
-    <a class="btn btn-small" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.16/LabSetup-0.0.16.msi">Download</a>
+    <a class="btn btn-small" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.17/LabSetup-0.0.17.msi">Download</a>
   </div>
 </header>
 
@@ -50,8 +50,8 @@
       <h1>Plan the optical table before you build&nbsp;it.</h1>
       <p class="pitch">Lay out your quantum-optics experiment on a real hole grid, in 3D and top view, and watch the beam trace through every optic.</p>
       <div class="cta">
-        <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.16/LabSetup-0.0.16.msi">
-          <svg class="ico"><use href="#i-download"/></svg>Download v0.0.16
+        <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.17/LabSetup-0.0.17.msi">
+          <svg class="ico"><use href="#i-download"/></svg>Download v0.0.17
         </a>
         <p class="meta">Free · Windows 10/11 x64 · 56 MB installer · runs offline</p>
       </div>
@@ -69,20 +69,26 @@
   <section id="new" class="new">
     <div class="wrap new-grid">
       <div>
-        <h2>New in v0.0.16</h2>
-        <p class="lede">Released 10 December 2026. Find several parts in one search, or narrow a search down to exactly what you need.</p>
+        <h2>New in v0.0.17</h2>
+        <p class="lede">Released 10 December 2026. A bug-fix release: beams reach their mirrors, stacking picks parts that fit, and downloads are safer.</p>
         <ul class="changes">
+          <li><strong>Beams no longer stop at their own mirror mount.</strong> A beam hitting a mirror on a kinematic mount (KM05, KM100, KM200) used to stop just short of the mirror after opening a project or clicking <em>Recalculate</em>.</li>
+          <li><strong>The right post under a mount.</strong> Stacking no longer pairs a metric (M4) post with an inch-thread (8-32) mount, so the parts list stays orderable.</li>
+          <li><strong>Locked and jointed parts stay put.</strong> The side panel and the arrow keys no longer move a locked, jointed or constrained part out of place.</li>
+          <li><strong>Safer downloads.</strong> STEP files, catalog pictures and updates only download over <code>https://</code>, and part names with <code>&quot;</code> or other characters Windows doesn't allow no longer break saving.</li>
+          <li><strong>Fewer surprises.</strong> Searching <code>lens, +</code> no longer shows the whole library; saving a PNG no longer hangs on some graphics cards; pasted parts near a table edge are placed free instead of on holes that don't exist; custom parts with similar names no longer overwrite each other in a project; and a damaged 3D model shows an error instead of crashing.</li>
+        </ul>
+        <h3>New in v0.0.16</h3>
+        <ul class="changes changes-quiet">
           <li><strong>Search for several things at once.</strong> Separate keywords with a comma to find items that match any of them: <code>KM100, TR50</code> shows both. Works in the part library and the catalog book.</li>
           <li><strong>Narrow a search with <code>+</code>.</strong> Join keywords with a plus to find only items that contain all of them: <code>post+1&quot;</code> shows posts for &Oslash;1&quot; optics. Mix both: <code>post+1&quot;, mirror</code>.</li>
-          <li><strong>Sizes with symbols.</strong> Library searches for <code>1&quot;</code> or <code>&oslash;1&quot;</code> now find the matching parts.</li>
+          <li>Library searches for sizes like <code>1&quot;</code> or <code>&oslash;1&quot;</code> now find the matching parts.</li>
         </ul>
-        <h3>Since v0.0.9</h3>
+        <h3>New in v0.0.15</h3>
         <ul class="changes changes-quiet">
-          <li>Beams stop at the parts in their way, overlapping parts turn red, and every beam is drawn as a solid ray.</li>
-          <li>Connect the AI agents on your PC in one click; they build setups like a real lab, with real parts and constraints, and every step undoes with Ctrl+Z.</li>
-          <li>Select several parts, group them, and save a whole assembly as a bundle; agents can place your bundles too.</li>
-          <li>Check for updates and install them from Settings.</li>
-          <li>The installer puts <code>labsetup-cli</code> on your <code>PATH</code>.</li>
+          <li><strong>Beams are solid rays.</strong> Every laser beam is drawn as a continuous ray, including IR and UV beams (which keep their false colour).</li>
+          <li><strong>Parts block the beam.</strong> A beam stops where it hits a part that isn't an optic, at the part's real shape. <em>Recalculate</em> next to <em>Beams</em> re-checks this after your edits.</li>
+          <li><strong>Collision warning.</strong> Parts that overlap are tinted red, and a message names the first pair.</li>
         </ul>
         <p class="more"><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases">All releases on GitHub</a></p>
       </div>
@@ -172,22 +178,22 @@
 
   <section class="get">
     <div class="wrap get-inner">
-      <h2>Download LabSetup v0.0.16</h2>
+      <h2>Download LabSetup v0.0.17</h2>
       <ul class="reqs">
         <li><svg class="ico"><use href="#i-check"/></svg><span>Windows 10 or 11, 64-bit</span></li>
         <li><svg class="ico"><use href="#i-check"/></svg><span>A GPU with DirectX 12</span></li>
         <li><svg class="ico"><use href="#i-check"/></svg><span>Installer (<code>.msi</code>) with a Start-menu shortcut; later versions update from inside the app</span></li>
         <li><svg class="ico"><use href="#i-check"/></svg><span>Runs offline; projects are plain files on your disk</span></li>
       </ul>
-      <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.16/LabSetup-0.0.16.msi"><svg class="ico"><use href="#i-download"/></svg>Download v0.0.16 · 56 MB</a>
-      <p class="meta">Free download. Early preview build. Prefer no installer? Get the <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.16">portable zip</a>.</p>
+      <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.17/LabSetup-0.0.17.msi"><svg class="ico"><use href="#i-download"/></svg>Download v0.0.17 · 56 MB</a>
+      <p class="meta">Free download. Early preview build. Prefer no installer? Get the <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.17">portable zip</a>.</p>
     </div>
   </section>
 </main>
 
 <footer class="foot">
   <div class="wrap">
-    <p>LabSetup v0.0.16. Set in Geist (SIL Open Font License, <a href="fonts/OFL.txt">license</a>). Thorlabs is a trademark of Thorlabs, Inc.; LabSetup is not affiliated with Thorlabs.</p>
+    <p>LabSetup v0.0.17. Set in Geist (SIL Open Font License, <a href="fonts/OFL.txt">license</a>). Thorlabs is a trademark of Thorlabs, Inc.; LabSetup is not affiliated with Thorlabs.</p>
   </div>
 </footer>
 </body>
