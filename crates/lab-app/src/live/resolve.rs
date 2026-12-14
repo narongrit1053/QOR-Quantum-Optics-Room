@@ -35,8 +35,36 @@ pub struct Resolved {
 /// Node params of a laser that the inspector's Beam section edits (`beams.rs` PARAMS + on/off).
 pub const LASER_PARAMS: &[&str] =
     &["beam_wavelength_nm", "beam_waist_mm", "beam_m2", "beam_on", "beam_pol_angle_deg", "beam_pol_ellipticity_deg"];
-/// Angle params of waveplate and isolator parts.
-pub const OPTIC_PARAMS: &[&str] = &["wp_angle_deg", "iso_angle_deg"];
+/// Optic overrides of waveplates, isolators, lenses, splitters, polarizers, dichroics, AOMs and fibers.
+pub const OPTIC_PARAMS: &[&str] = &[
+    "wp_angle_deg",
+    "iso_angle_deg",
+    "focal_length_mm",
+    "bs_reflect",
+    "pol_angle_deg",
+    "dichroic_cutoff_nm",
+    "dichroic_reflect_above",
+    "aom_deflection_deg",
+    "aom_efficiency",
+    "linked_to",
+    "fiber_mfd_mm",
+];
+
+/// Whether `key` (one of [`OPTIC_PARAMS`]) applies to a part with these optical port kinds.
+fn optic_param_applies(key: &str, def: &PartDef) -> bool {
+    let has = |f: &dyn Fn(PortKind) -> bool| def.optical_ports.iter().any(|p| f(PortKind::of(&p.kind, def)));
+    match key {
+        "wp_angle_deg" => has(&|k| matches!(k, PortKind::Hwp | PortKind::Qwp)),
+        "iso_angle_deg" => has(&|k| k == PortKind::Isolator),
+        "focal_length_mm" => has(&|k| k == PortKind::Lens),
+        "bs_reflect" => has(&|k| k == PortKind::Bs),
+        "pol_angle_deg" => has(&|k| k == PortKind::Polarizer),
+        "dichroic_cutoff_nm" | "dichroic_reflect_above" => has(&|k| k == PortKind::Dichroic),
+        "aom_deflection_deg" | "aom_efficiency" => has(&|k| k == PortKind::Aom),
+        "linked_to" | "fiber_mfd_mm" => def.optical_ports.iter().any(|p| p.kind == "fiber"),
+        _ => false,
+    }
+}
 
 const PAINT: [u8; 3] = [210, 210, 205];
 
@@ -144,10 +172,7 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
                     matches!(&d.geometry, Geometry::Parametric { params, .. } if params.contains_key(k))
                         || (LASER_PARAMS.contains(&k)
                             && d.optical_ports.iter().any(|p| PortKind::of(&p.kind, d) == PortKind::Source))
-                        || (k == "wp_angle_deg"
-                            && d.optical_ports.iter().any(|p| matches!(PortKind::of(&p.kind, d), PortKind::Hwp | PortKind::Qwp)))
-                        || (k == "iso_angle_deg"
-                            && d.optical_ports.iter().any(|p| PortKind::of(&p.kind, d) == PortKind::Isolator))
+                        || optic_param_applies(k, d)
                 })
             };
             let mut merged = n.params.clone();
