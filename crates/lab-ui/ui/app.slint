@@ -422,6 +422,7 @@ export component AppWindow inherits Window {
     in property <[ChangelogLine]> changelog-lines;
     in property <string> changelog-button;
     in property <bool> changelog-busy;
+    in property <bool> changelog-about;
     in property <string> update-version;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
@@ -1849,6 +1850,7 @@ export component AppWindow inherits Window {
             lines: root.changelog-lines;
             button: root.changelog-button;
             busy: root.changelog-busy;
+            about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
         }

@@ -454,6 +454,10 @@ export component ProjectMenu inherits PopupWindow {
                 shortcut: "Ctrl+,";
                 clicked => { root.action("app.settings"); }
             }
+            MenuRow {
+                label: "About & Licenses…";
+                clicked => { root.action("help.about"); }
+            }
         }
     }
 }
