@@ -109,14 +109,6 @@ pub fn summarize(rows: &[BomRow], book: &StockBook) -> CostSummary {
     out
 }
 
-fn csv_field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", text.replace('"', "\"\""))
-    } else {
-        text.to_string()
-    }
-}
-
 /// RFC 4180 CSV of items with `to_order > 0`, grouped/sorted by vendor, part number and spec.
 pub fn to_order_csv(rows: &[BomRow], book: &StockBook) -> String {
     let mut order_rows: Vec<&BomRow> = rows
@@ -145,7 +137,7 @@ pub fn to_order_csv(rows: &[BomRow], book: &StockBook) -> String {
             &cost_s,
             r.url.as_str(),
         ]
-        .map(csv_field)
+        .map(crate::bom_rows::field)
         .join(",");
         out.push_str(&line);
         out.push_str("\r\n");
@@ -170,6 +162,15 @@ mod tests {
             url: if vendor == "Thorlabs" { format!("https://www.thorlabs.com/item/{part}") } else { String::new() },
             stock_key: format!("{vendor}:{part}"),
         }
+    }
+
+    #[test]
+    fn to_order_csv_guards_formula_cells() {
+        let mut book = StockBook::new();
+        book.insert("Evil:=1+1".into(), StockEntry { unit_price: Some(1.0), on_hand: 0 });
+        let csv = to_order_csv(&[row("Evil", "=1+1", "@SUM(A1)", 2)], &book);
+        assert!(csv.contains("'=1+1") && csv.contains("'@SUM(A1)"), "{csv}");
+        assert!(!csv.contains(",=1+1") && !csv.contains(",@SUM"), "{csv}");
     }
 
     #[test]

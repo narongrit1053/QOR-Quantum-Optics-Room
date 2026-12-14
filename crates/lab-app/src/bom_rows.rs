@@ -176,8 +176,11 @@ fn readable(id: &str) -> String {
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-fn field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_string() }
+/// One CSV field. A leading `=` `+` `-` `@`, tab or CR would run as a formula in a spreadsheet, so
+/// such a field gets a `'` in front; then it is quoted when it holds `,` `"` or a line break.
+pub(crate) fn field(text: &str) -> String {
+    let guarded = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{text}") } else { text.to_string() };
+    if guarded.contains([',', '"', '\n', '\r']) { format!("\"{}\"", guarded.replace('"', "\"\"")) } else { guarded }
 }
 
 /// RFC 4180: header `Vendor,Part number,Name,Labels,Spec,Quantity`, fields with `,` `"` or newlines
@@ -266,6 +269,11 @@ mod tests {
         assert!(r.iter().any(|r| r.vendor == "Generic" && r.name == "X"));
         let csv = to_csv(&r);
         assert!(csv.contains("\"Post, 1\"\"\""));
+        assert_eq!(field("=SUM(A1)"), "'=SUM(A1)");
+        assert_eq!(field("@cmd"), "'@cmd");
+        assert_eq!(field("\t-1"), "'\t-1");
+        assert_eq!(field("+1,5"), "\"'+1,5\"");
+        assert_eq!(field("Post"), "Post");
         assert!(csv.starts_with("\u{feff}Vendor,Part number,Name,Labels,Spec,Quantity\r\n"));
     }
 
