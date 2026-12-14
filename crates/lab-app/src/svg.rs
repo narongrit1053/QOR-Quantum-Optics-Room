@@ -120,8 +120,10 @@ fn nice_length(target: f64) -> f64 {
 /// The top view of `doc` and its beam `trace` as an SVG (mm, +X right, +Y up the page).
 pub fn top_view_svg(doc: &Document, catalog: &Catalog, trace: &Trace, options: SvgOptions) -> String {
     let flip = |p: DVec2| DVec2::new(p.x, -p.y);
-    let (mut outlines, mut holes, mut parts, mut labels): (Vec<Vec<DVec2>>, Vec<DVec2>, Vec<Vec<DVec2>>, Vec<(DVec2, String)>) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut outlines: Vec<Vec<DVec2>> = Vec::new();
+    let mut holes: Vec<DVec2> = Vec::new();
+    let mut parts: Vec<Vec<DVec2>> = Vec::new();
+    let mut labels: Vec<(DVec2, String)> = Vec::new();
     let mut hole_r = 3.0;
     for platform in &doc.platforms {
         let Some((origin, rot)) = doc.platform_pose(platform.id) else { continue };
