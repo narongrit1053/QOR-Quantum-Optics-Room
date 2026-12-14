@@ -124,6 +124,7 @@ fn run_file_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiMo
         }
         "file.export_png" => crate::export_png::start(ui, app),
         "file.export_svg" => crate::export_png::start_svg(ui, app),
+        "file.compare" => crate::compare_panel::choose(ui, app, models),
         "file.start_page" => show_start_page(ui, &app.borrow().settings, None, true),
         _ => eprintln!("unknown file action {action}"),
     }

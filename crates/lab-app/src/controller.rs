@@ -303,6 +303,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
     ui.set_inspector_error("".into());
     ui.set_paste_target("".into());
     ui.set_beam_tip(Default::default());
+    crate::compare_panel::clear(ui, app);
     set_hint(ui, "");
     app.borrow().send(ViewportRequest::SetTool(Tool::Select));
     refresh(ui, app, models);

@@ -412,6 +412,11 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.open_demo"); }
             }
             MenuRow {
+                label: "Compare with…";
+                enabled: !root.busy;
+                clicked => { root.action("file.compare"); }
+            }
+            MenuRow {
                 label: "Start Page";
                 enabled: !root.busy;
                 clicked => { root.action("file.start_page"); }

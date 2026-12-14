@@ -139,6 +139,10 @@ pub struct AppState {
     pub parts_rows: Vec<lab_app::bom_rows::BomRow>,
     /// Per-user on-hand counts and unit prices from `%APPDATA%\LabSetup\stock.json`.
     pub stock: lab_app::stock::StockBook,
+    /// Node IDs backing the `Compare with…` drawer (`None` for Removed parts).
+    pub compare_nodes: Vec<Option<lab_core::NodeId>>,
+    /// Distinct added/moved/changed nodes in the open document for `Highlight All`.
+    pub compare_touched: Vec<lab_core::NodeId>,
 }
 
 fn now_nanos() -> u128 {
@@ -195,6 +199,8 @@ impl AppState {
             aim_mirror: None,
             parts_rows: Vec::new(),
             stock: lab_app::stock::StockBook::new(),
+            compare_nodes: Vec::new(),
+            compare_touched: Vec::new(),
         }
     }
 

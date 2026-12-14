@@ -8,7 +8,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
+import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow } from "types.slint";
 import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
@@ -25,6 +25,7 @@ import { ChangelogSheet } from "changelog.slint";
 import { PreflightSheet } from "preflight.slint";
 import { ProfileSheet } from "profile.slint";
 import { PartsDrawer } from "parts_drawer.slint";
+import { ComparePanel } from "compare.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -448,6 +449,14 @@ export component AppWindow inherits Window {
     callback parts-set-price(int, string) -> bool;
     callback parts-open-url(string);
     callback parts-export-order();
+    in-out property <bool> compare-open;
+    in property <string> compare-title;
+    in property <string> compare-summary;
+    in property <[CompareRow]> compare-rows;
+    in property <int> compare-touched-count;
+    callback compare-select(int);
+    callback compare-highlight-all();
+    callback compare-choose();
     in property <string> update-version;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
@@ -1857,6 +1866,22 @@ export component AppWindow inherits Window {
             open-url(u) => { root.parts-open-url(u); }
             export-order => { root.parts-export-order(); }
             close => { root.parts-open = false; }
+        }
+
+        ComparePanel {
+            x: root.width - self.width - Theme.inset;
+            y: Theme.inset;
+            width: min(560px, max(380px, root.width - 310px));
+            height: root.height - 2 * Theme.inset;
+            open: root.compare-open;
+            title: root.compare-title;
+            summary: root.compare-summary;
+            rows: root.compare-rows;
+            touched-count: root.compare-touched-count;
+            select(i) => { root.compare-select(i); }
+            highlight-all => { root.compare-highlight-all(); }
+            choose => { root.compare-choose(); }
+            close => { root.compare-open = false; }
         }
 
         CommandPalette {

@@ -10,6 +10,7 @@ mod bridge;
 mod catalog_book;
 mod catalog_update;
 mod clipboard;
+mod compare_panel;
 mod constrain;
 mod context_menu;
 mod controller;
@@ -129,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     file_drop::connect(&ui, &app, &models);
     part_box::connect(&ui, &app);
     parts_panel::connect(&ui, &app, &models);
+    compare_panel::connect(&ui, &app, &models);
     relations::connect(&ui, &app);
     agent::connect(&ui, &app, &models);
     controller::refresh_all(&ui, &app.borrow(), &models);
