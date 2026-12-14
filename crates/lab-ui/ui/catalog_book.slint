@@ -174,7 +174,7 @@ export component CatalogBook inherits Rectangle {
                     spacing: 8px;
                     LineEdit {
                         init => { self.focus(); }
-                        placeholder-text: "Search part, name or description";
+                        placeholder-text: "Search part, name or description  ( , = or   + = and )";
                         edited(text) => { root.cmd("search", text); }
                     }
                     ComboBox {
