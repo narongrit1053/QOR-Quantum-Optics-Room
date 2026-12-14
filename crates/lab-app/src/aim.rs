@@ -23,8 +23,10 @@ pub enum Target {
     Point(DVec3),
 }
 
-const MAX_ROUNDS: usize = 6;
-const DONE_RAD: f64 = 1e-5;
+/// Turns are repeated because the mirror pivots about its mount origin, which moves the spot the
+/// beam hits; each pass lands closer. Done when the reflected beam passes within [`TOLERANCE_MM`].
+const MAX_ROUNDS: usize = 30;
+const TOLERANCE_MM: f64 = 0.01;
 /// A vertical miss over this is mentioned: a mirror that only turns flat cannot fix it.
 const HEIGHT_NOTE_MM: f64 = 1.0;
 
@@ -49,12 +51,23 @@ fn half_turn(a: f64) -> f64 {
 }
 
 /// Turns `mirror`'s set about the vertical through its own origin until its reflection (of the first
-/// beam that hits it) passes through `target`.
+/// beam that hits it) passes within [`TOLERANCE_MM`] of `target`. If that is not reached in
+/// [`MAX_ROUNDS`] passes, nothing is changed and the error says so.
 pub fn aim_mirror(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
     mirror: NodeId,
     target: Target,
+) -> Result<Aim, String> {
+    aim_within(doc, part, mirror, target, MAX_ROUNDS)
+}
+
+fn aim_within(
+    doc: &Document,
+    part: &dyn Fn(&str) -> Option<PartDef>,
+    mirror: NodeId,
+    target: Target,
+    max_rounds: usize,
 ) -> Result<Aim, String> {
     let mirror_node = doc.node(mirror).ok_or("That mirror is not in the project.")?;
     let name = mirror_node.name.clone();
@@ -74,8 +87,8 @@ pub fn aim_mirror(
     }
     let mut d = doc.clone();
     let mut rotation = root_node.rotation;
-    let (mut miss, mut total) = (0.0, 0.0);
-    for round in 0..=MAX_ROUNDS {
+    let (mut miss, mut total, mut converged) = (0.0, 0.0, false);
+    for round in 0..=max_rounds {
         let (_, ports) = lab_optics::scene(&d, part);
         let trace = lab_optics::trace_document(&d, part);
         let Some(i) = trace.segments.iter().position(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == mirror)) else {
@@ -104,7 +117,17 @@ pub fn aim_mirror(
             let h = ref_out.truncate().length();
             if h > 1e-9 { p.z + ref_out.z / h * run - (p.z + to.z) } else { f64::INFINITY }
         };
-        if delta.abs() < DONE_RAD || round == MAX_ROUNDS {
+        // How far the beam as reflected now passes from the target, seen from above.
+        let out_h = flat(reflect(din, port.normal));
+        let miss_h = match out_h {
+            Some(o) if o.dot(to.truncate()) > 0.0 => o.perp_dot(to.truncate()).abs(),
+            _ => to.truncate().length().max(TOLERANCE_MM * 2.0),
+        };
+        if miss_h < TOLERANCE_MM {
+            converged = true;
+            break;
+        }
+        if round == max_rounds {
             break;
         }
         total += delta;
@@ -112,6 +135,11 @@ pub fn aim_mirror(
         Command::SetPlacement { id: root, position: root_node.position, rotation }
             .apply(&mut d)
             .map_err(|e| format!("Could not turn {name}: {e:?}"))?;
+    }
+    if !converged {
+        return Err(format!(
+            "Could not aim {name} within {TOLERANCE_MM} mm in {max_rounds} turns; the target is too close to the beam's line or the mirror pivots too far off the beam. Nothing was changed."
+        ));
     }
     let turned = total.to_degrees();
     let command = match &root_node.attach {
@@ -161,6 +189,36 @@ mod tests {
         History::default().execute(&mut doc, aim.command).unwrap();
         let trace = lab_optics::trace_document(&doc, &part);
         assert!(trace.radius_at(m2).is_some(), "M2 not hit after aiming: {}", aim.message);
+    }
+
+    /// The horizontal distance from `target` to the beam leaving `m1`, after applying the aim.
+    fn miss_after(target: lab_core::glam::DVec2, rounds: usize) -> Result<f64, String> {
+        let catalog = Catalog::load_builtin().0;
+        let part = |p: &str| catalog.get(p).cloned();
+        let mut doc = lab_core::sample::demo_document();
+        let m1 = id(&doc, "M1");
+        let aim = aim_within(&doc, &part, m1, Target::Point(DVec3::new(target.x, target.y, 800.0)), rounds)?;
+        History::default().execute(&mut doc, aim.command).unwrap();
+        let trace = lab_optics::trace_document(&doc, &part);
+        let i = trace.segments.iter().position(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == m1)).unwrap();
+        let out = &trace.segments[i + 1];
+        let d = (out.end - out.start).truncate().normalize();
+        Ok(d.perp_dot(target - out.start.truncate()).abs())
+    }
+
+    #[test]
+    fn large_offsets_still_land_within_the_tolerance() {
+        // Targets far from where the mirror points now, so the pivot drift is large.
+        for (x, y) in [(-400.0, 300.0), (300.0, -250.0), (-500.0, -100.0), (120.0, 900.0), (-60.0, 450.0)] {
+            let miss = miss_after(lab_core::glam::DVec2::new(x, y), MAX_ROUNDS).unwrap_or_else(|e| panic!("({x}, {y}): {e}"));
+            assert!(miss < TOLERANCE_MM * 1.5, "({x}, {y}) missed by {miss} mm");
+        }
+    }
+
+    #[test]
+    fn an_aim_that_does_not_converge_is_an_error_and_changes_nothing() {
+        let err = miss_after(lab_core::glam::DVec2::new(-400.0, 300.0), 0).unwrap_err();
+        assert!(err.contains("Could not aim") && err.contains("Nothing was changed"), "{err}");
     }
 
     #[test]
