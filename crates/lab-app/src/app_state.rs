@@ -133,6 +133,8 @@ pub struct AppState {
     pub agent_snapshots: u32,
     /// True after the user requested a manual beam recalculation, cleared on the next full trace.
     pub beams_recalc_requested: bool,
+    /// Mirror being aimed (`Tool::AimMirror` waiting for the target click).
+    pub aim_mirror: Option<lab_core::NodeId>,
 }
 
 fn now_nanos() -> u128 {
@@ -186,6 +188,7 @@ impl AppState {
             drag_refusal_shown: false,
             agent_snapshots: 0,
             beams_recalc_requested: false,
+            aim_mirror: None,
         }
     }
 

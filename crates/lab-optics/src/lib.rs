@@ -4,6 +4,7 @@
 //! Gaussian q-parameter carried per segment (ABCD, 1/e² radius `w`). Units: mm, radians, room
 //! frame (+Z up). Pure and deterministic: the viewport and the app call the same functions.
 
+pub mod coupling;
 pub mod pol;
 
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -523,6 +524,16 @@ fn param(doc_node: &lab_core::Node, key: &str) -> Option<f64> {
     doc_node.params.get(key).and_then(ParamValue::as_f64)
 }
 
+/// Diameter (mm) of the fiber mode of a coupler or output collimator: the node's `fiber_mfd_mm`, the
+/// part's `fiber_mfd_mm` meta, else [`DEFAULT_FIBER_MFD`].
+pub fn fiber_mfd_mm(node: &lab_core::Node, def: &PartDef) -> f64 {
+    let usable = |m: &f64| m.is_finite() && *m > 0.0;
+    param(node, "fiber_mfd_mm")
+        .filter(usable)
+        .or_else(|| def.meta.get("fiber_mfd_mm").and_then(|m| m.trim().parse().ok()).filter(usable))
+        .unwrap_or(DEFAULT_FIBER_MFD)
+}
+
 /// Sources and ports of every node, in world space. `part` looks a catalog def up by id.
 pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Source>, Vec<Port>) {
     let (mut sources, mut ports) = (Vec::new(), Vec::new());
@@ -582,7 +593,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
                 link: (op.kind == "fiber")
                     .then(|| param(node, "linked_to"))
                     .flatten()
-                    .map(|id| (NodeId(id as u64), param(node, "fiber_mfd_mm").filter(|m| *m > 0.0).unwrap_or(DEFAULT_FIBER_MFD) / 2.0)),
+                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, &def) / 2.0)),
                 frame_x: pose.transform_vector3(op.frame.x),
             });
         }

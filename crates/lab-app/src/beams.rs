@@ -90,6 +90,7 @@ pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
             ("linked_to", None) => String::new(),
             ("dichroic_reflect_above", v) => format!("{}", u8::from(matches!(v, Some(ParamValue::Flag(true))))),
             ("focal_length_mm", None) => format!("{}", part_focal(app, id).unwrap_or(lab_optics::DEFAULT_FOCAL_LENGTH)),
+            ("fiber_mfd_mm", None) => format!("{}", part_fiber_mfd(app, id).unwrap_or(*default)),
             (_, v) => format!("{}", v.and_then(ParamValue::as_f64).unwrap_or(*default)),
         };
         EditFieldData {
@@ -118,6 +119,18 @@ pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
 fn part_focal(app: &AppState, id: NodeId) -> Option<f64> {
     let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part))?;
     def.meta.get("focal_length_mm")?.parse().ok().filter(|f: &f64| f.is_finite() && *f != 0.0)
+}
+
+/// The part's own fiber mode field diameter (`fiber_mfd_mm` meta) when it has a usable one.
+fn part_fiber_mfd(app: &AppState, id: NodeId) -> Option<f64> {
+    let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part))?;
+    def.meta.get("fiber_mfd_mm")?.trim().parse().ok().filter(|m: &f64| m.is_finite() && *m > 0.0)
+}
+
+/// Whether node `id`'s part has a mirror or dichroic optical port.
+pub fn is_mirror(app: &AppState, id: NodeId) -> bool {
+    let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part));
+    def.is_some_and(|d| d.optical_ports.iter().any(|p| matches!(PortKind::of(&p.kind, d), PortKind::Mirror | PortKind::Dichroic)))
 }
 
 /// Whether node `id`'s part has a source optical port.
@@ -160,7 +173,12 @@ fn describe(trace: &Trace, id: NodeId, app: &AppState) -> String {
             )
         })
         .collect();
-    if lines.is_empty() { "No beam".into() } else { lines.join("\n") }
+    if lines.is_empty() {
+        return "No beam".into();
+    }
+    let catalog = app.catalog.clone();
+    let extra = lab_app::profile::coupling_lines(doc, &|p| catalog.get(p).cloned(), trace, id);
+    lines.into_iter().chain(extra).collect::<Vec<_>>().join("\n")
 }
 
 fn laser(app: &AppState) -> Result<(NodeId, lab_core::part::Params), EditError> {
@@ -209,6 +227,7 @@ pub fn field_edit(app: &AppState, field: &str, text: &str) -> Result<EditOutcome
         (_, Some(v)) if flag => v.clone(),
         (_, _) if flag => ParamValue::Flag(false),
         ("focal_length_mm", None) => ParamValue::Number(part_focal(app, id).unwrap_or(lab_optics::DEFAULT_FOCAL_LENGTH)),
+        ("fiber_mfd_mm", None) => ParamValue::Number(part_fiber_mfd(app, id).unwrap_or(*default)),
         (_, v) => ParamValue::Number(v.and_then(ParamValue::as_f64).unwrap_or(*default)),
     };
     if current == new {
@@ -247,6 +266,17 @@ pub fn toggle(app: &AppState) -> Result<EditOutcome, EditError> {
     let on = !matches!(params.get("beam_on"), Some(ParamValue::Flag(false)));
     params.insert("beam_on".into(), ParamValue::Flag(!on));
     Ok(command(id, params, if on { "Turn Laser Off" } else { "Turn Laser On" }))
+}
+
+/// Turns `mirror` so its reflected beam hits `target`, returning the undoable command and summary.
+pub fn aim_with_message(app: &AppState, mirror: NodeId, target: lab_app::aim::Target) -> Result<(EditOutcome, String), EditError> {
+    let catalog = app.catalog.clone();
+    let aim = lab_app::aim::aim_mirror(&app.session.doc, &|p| catalog.get(p).cloned(), mirror, target)
+        .map_err(EditError::Invalid)?;
+    Ok((
+        EditOutcome::Command { command: aim.command, label: aim.label, select: None, fixes: Vec::new() },
+        aim.message,
+    ))
 }
 
 fn command(id: NodeId, params: lab_core::part::Params, label: &str) -> EditOutcome {

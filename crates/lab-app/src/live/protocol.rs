@@ -49,6 +49,8 @@ pub enum WriteRequest {
     Rename { node: u64, name: String },
     Note { node: u64, text: String },
     Remove { nodes: Vec<u64> },
+    /// Turns a mirror so its reflected beam hits `target` (a node), `hole` (with optional `platform`), or `point` (world mm).
+    AimMirror { node: u64, target: Option<u64>, point: Option<[f64; 3]>, hole: Option<HoleArg>, platform: Option<u64> },
     Undo,
     Redo,
 }
@@ -93,6 +95,7 @@ impl Request {
                 WriteRequest::Rename { .. } => "rename",
                 WriteRequest::Note { .. } => "note",
                 WriteRequest::Remove { .. } => "remove",
+                WriteRequest::AimMirror { .. } => "aim_mirror",
                 WriteRequest::Undo => "undo",
                 WriteRequest::Redo => "redo",
             },
@@ -288,6 +291,7 @@ const ARGS: &[(&str, &[&str])] = &[
     ("rename", &["node", "name"]),
     ("note", &["node", "text"]),
     ("remove", &["nodes"]),
+    ("aim_mirror", &["node", "target", "point", "hole", "platform"]),
     ("undo", &[]),
     ("redo", &[]),
     ("book", &["search", "limit"]),
@@ -503,6 +507,16 @@ mod tests {
             w(WriteRequest::Note { node: 1, text: "t".into() })
         );
         assert_eq!(p(r#"{"v":1,"cmd":"remove","args":{"nodes":[1,2]}}"#), w(WriteRequest::Remove { nodes: vec![1, 2] }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"aim_mirror","args":{"node":7,"hole":"C14"}}"#),
+            w(WriteRequest::AimMirror {
+                node: 7,
+                target: None,
+                point: None,
+                hole: Some(HoleArg::Label("C14".into())),
+                platform: None,
+            })
+        );
         assert_eq!(p(r#"{"v":1,"cmd":"undo"}"#), w(WriteRequest::Undo));
         assert_eq!(p(r#"{"v":1,"cmd":"redo"}"#), w(WriteRequest::Redo));
     }

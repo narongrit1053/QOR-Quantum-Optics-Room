@@ -29,6 +29,7 @@ mod palette;
 mod part_box;
 mod place;
 mod preflight_panel;
+mod profile_panel;
 mod probe;
 mod relations;
 mod transform;

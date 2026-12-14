@@ -141,6 +141,11 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
     let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.on_clear_selection(move || {
         let Some(ui) = w.upgrade() else { return };
+        if a.borrow_mut().aim_mirror.take().is_some() {
+            a.borrow().send(ViewportRequest::SetTool(Tool::Select));
+            set_hint(&ui, "");
+            return;
+        }
         select(&ui, &a, &m, None);
     });
 
@@ -277,6 +282,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         a.doc_token += 1;
         a.dragging = false;
         a.drag_refusal_shown = false;
+        a.aim_mirror = None;
         a.session.selection = None;
         a.session.extra.clear();
         a.hole_cache.clear();
@@ -293,6 +299,9 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
     }
     ui.set_inspector_error("".into());
     ui.set_paste_target("".into());
+    ui.set_beam_tip(Default::default());
+    set_hint(ui, "");
+    app.borrow().send(ViewportRequest::SetTool(Tool::Select));
     refresh(ui, app, models);
 }
 
@@ -436,6 +445,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 a.settings.clone()
             };
             ui.set_show_beams(settings.show_beams);
+            if !settings.show_beams {
+                ui.set_beam_tip(Default::default());
+            }
             if let Err(error) = lab_file::save_settings(&settings) {
                 eprintln!("settings not saved: {error}");
             }
@@ -520,6 +532,39 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             let outcome = crate::beams::toggle(&app.borrow());
             apply_outcome(ui, app, models, id, outcome);
         }
+        "edit.aim_mirror" => {
+            let (sel, first_extra, is_mirror, name) = {
+                let a = app.borrow();
+                let mirror = match a.session.selection {
+                    Some(SelectionTarget::Node(id)) => Some(id),
+                    _ => None,
+                };
+                let is_m = mirror.is_some_and(|id| crate::beams::is_mirror(&a, id));
+                let name = mirror.and_then(|id| a.session.doc.node(id)).map(|n| n.name.clone()).unwrap_or_default();
+                (mirror, a.session.extra.first().copied(), is_m, name)
+            };
+            if let (Some(mirror), Some(target)) = (sel, first_extra) {
+                match crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target)) {
+                    Ok((outcome, msg)) => {
+                        if apply_outcome(ui, app, models, id, Ok(outcome)) {
+                            app.borrow_mut().toast_undo = true;
+                            show_toast(ui, &app.borrow(), &msg, true);
+                        }
+                    }
+                    Err(e) => {
+                        apply_outcome(ui, app, models, id, Err(e));
+                    }
+                }
+            } else if let Some(mirror) = sel.filter(|_| is_mirror) {
+                let mut a = app.borrow_mut();
+                a.aim_mirror = Some(mirror);
+                a.send(ViewportRequest::SetTool(Tool::AimMirror));
+                set_hint(ui, &format!("Click an optic or table hole to aim {name} (Esc to cancel)"));
+            } else {
+                show_toast(ui, &app.borrow(), "Select a mirror first, then pick Aim Mirror.", false);
+            }
+        }
+        "view.beam_profile" => crate::profile_panel::open(ui, app),
         "view.frame_selection" => app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection)),
         "view.isolate" => {
             let app = app.borrow();
@@ -690,6 +735,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 _ => (0, Tool::Select),
             };
             ui.set_tool(index);
+            app.borrow_mut().aim_mirror = None;
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
@@ -1263,6 +1309,46 @@ pub fn on_viewport_selection(
     }
     ui.set_inspector_error("".into());
     refresh(ui, app, models);
+}
+
+/// `ViewportEvent::BeamHover`: the beam's height above the table beside the pointer.
+pub fn on_beam_hover(ui: &AppWindow, app: &Rc<RefCell<AppState>>, hit: Option<(lab_core::glam::DVec3, lab_viewport::Vec2)>) {
+    let app = app.borrow();
+    let tip = hit.and_then(|(at, pos)| {
+        let (height, table) = lab_app::profile::beam_height(&app.session.doc, &app.beams, at)?;
+        let pos = pos / ui.window().scale_factor();
+        let text = format!("Beam {} above {table}", lab_core::units::format_length_with_unit(height, app.units()));
+        Some(lab_ui::OverlayItem { x: pos.x, y: pos.y, text: text.into(), commands: "".into() })
+    });
+    ui.set_beam_tip(tip.unwrap_or_default());
+}
+
+/// `ViewportEvent::AimTarget`: finishes Aim Mirror after picking an optic or hole in the viewport.
+pub fn on_aim_target(
+    ui: &AppWindow,
+    app: &Rc<RefCell<AppState>>,
+    models: &Rc<UiModels>,
+    node: Option<NodeId>,
+    point: Option<lab_core::glam::DVec3>,
+) {
+    let mirror = app.borrow_mut().aim_mirror.take();
+    app.borrow().send(ViewportRequest::SetTool(Tool::Select));
+    set_hint(ui, "");
+    let Some(mirror) = mirror else { return };
+    let target = match (node, point) {
+        (Some(id), _) => lab_app::aim::Target::Node(id),
+        (None, Some(p)) => lab_app::aim::Target::Point(p),
+        (None, None) => return,
+    };
+    match crate::beams::aim_with_message(&app.borrow(), mirror, target) {
+        Ok((outcome, msg)) => {
+            if apply_outcome(ui, app, models, "edit.aim_mirror", Ok(outcome)) {
+                app.borrow_mut().toast_undo = true;
+                show_toast(ui, &app.borrow(), &msg, true);
+            }
+        }
+        Err(e) => show_toast(ui, &app.borrow(), &e.to_string(), false),
+    }
 }
 
 /// `ViewportEvent::SelectionToggled`: Ctrl+click in the viewport.

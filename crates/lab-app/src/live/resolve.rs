@@ -204,6 +204,54 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
             let ids = nodes.iter().map(|i| NodeId(*i)).collect();
             (lab_core::remove_nodes_command(ctx.doc, ids), format!("Agent: remove {} parts", nodes.len()), None)
         }
+        WriteRequest::AimMirror { node: id, target, point, hole, platform } => {
+            let n = node(ctx, *id)?;
+            let target = match (target, point, hole) {
+                (Some(t), None, None) if platform.is_none() => crate::aim::Target::Node(node(ctx, *t)?.id),
+                (None, Some(p), None) if platform.is_none() => crate::aim::Target::Point(DVec3::from(*p)),
+                (None, None, Some(h)) => {
+                    let pid = match platform {
+                        Some(p) => {
+                            let id = PlatformId(*p);
+                            ctx.doc.platform(id).ok_or_else(|| err(ErrorCode::NotFound, format!("no platform {p}")))?;
+                            id
+                        }
+                        None => ctx
+                            .doc
+                            .root_platform(n.id)
+                            .or_else(|| (ctx.doc.platforms.len() == 1).then(|| ctx.doc.platforms[0].id))
+                            .ok_or_else(|| err(ErrorCode::BadRequest, "aim_mirror with hole needs 'platform' when there are several platforms"))?,
+                    };
+                    let p = ctx.doc.platform(pid).ok_or_else(|| err(ErrorCode::NotFound, format!("no platform {}", pid.0)))?;
+                    let holes = (ctx.holes)(pid).ok_or_else(|| err(ErrorCode::Refused, format!("platform {} has no holes", p.name)))?;
+                    let local = match h {
+                        HoleArg::Label(s) => {
+                            let r: HoleRef = s.parse().map_err(|e| err(ErrorCode::BadRequest, e))?;
+                            holes.hole_at(r).ok_or_else(|| err(ErrorCode::NotFound, format!("no hole {r} on platform {}", p.name)))?
+                        }
+                        HoleArg::Index([i, j]) => {
+                            let idx = LatticeIndex { i: *i, j: *j };
+                            holes
+                                .contains(idx)
+                                .then(|| holes.position(idx))
+                                .ok_or_else(|| err(ErrorCode::NotFound, format!("no hole [{i},{j}] on platform {}", p.name)))?
+                        }
+                    };
+                    let (origin, rot_z) = ctx.doc.platform_pose(pid).ok_or_else(|| err(ErrorCode::Refused, "platform has no pose"))?;
+                    let world = origin + DQuat::from_rotation_z(rot_z) * local.extend(0.0);
+                    crate::aim::Target::Point(world)
+                }
+                _ => {
+                    return Err(err(
+                        ErrorCode::BadRequest,
+                        "aim_mirror needs one of target (node id), hole (with optional platform), or point [x,y,z]",
+                    ))
+                }
+            };
+            let part = |p: &str| ctx.catalog.get(p).cloned();
+            let aim = crate::aim::aim_mirror(ctx.doc, &part, n.id, target).map_err(|m| err(ErrorCode::Refused, m))?;
+            (aim.command, format!("Agent: {}", aim.label), Some(SelectionTarget::Node(n.id)))
+        }
         WriteRequest::Undo | WriteRequest::Redo => {
             return Err(err(ErrorCode::BadRequest, "undo and redo are handled by the app"));
         }
@@ -1182,5 +1230,41 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
                 }
             }
         }
+    }
+
+    #[test]
+    fn aim_mirror_targets_node_or_hole() {
+        let mut doc = lab_core::sample::demo_document();
+        let catalog = catalog();
+        let m1 = doc.nodes.iter().find(|n| n.name == "M1").unwrap().id;
+        let m2 = doc.nodes.iter().find(|n| n.name == "M2").unwrap().id;
+        let pid = doc.platforms[0].id;
+        let holes = Rc::new(lab_core::compute_holes(doc.platform(pid).unwrap()).unwrap());
+        let root = crate::views::set_root(&doc, m1);
+        let n = doc.node(root).unwrap().clone();
+        Command::SetPlacement { id: root, position: n.position, rotation: DQuat::from_rotation_z(0.08) * n.rotation }
+            .apply(&mut doc)
+            .unwrap();
+
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let get_holes = |id: PlatformId| (id == pid).then(|| holes.clone());
+        let ctx = Ctx { doc: &doc, catalog: &catalog, holes: &get_holes, features: &Plane, trace: &trace, bundles: &[] };
+        let r = resolve(
+            &WriteRequest::AimMirror { node: m1.0, target: Some(m2.0), point: None, hole: None, platform: None },
+            &ctx,
+        )
+        .unwrap();
+        let mut aimed = doc.clone();
+        r.command.apply(&mut aimed).unwrap();
+        let after = lab_optics::trace_document(&aimed, &|p| catalog.get(p).cloned());
+        assert!(after.radius_at(m2).is_some(), "target M2 should be hit after live aim_mirror");
+
+        let r2 = resolve(
+            &WriteRequest::AimMirror { node: m1.0, target: None, point: None, hole: Some(HoleArg::Label("C5".into())), platform: None },
+            &ctx,
+        )
+        .unwrap();
+        assert!(matches!(r2.command, Command::SetPlacement { .. } | Command::SetAttach { .. }));
+        assert!(resolve(&WriteRequest::AimMirror { node: m1.0, target: Some(m2.0), point: Some([0.0, 0.0, 0.0]), hole: None, platform: None }, &ctx).is_err());
     }
 }
