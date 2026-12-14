@@ -9,6 +9,7 @@ pub mod block_move;
 pub mod bundle;
 pub mod bom_rows;
 pub mod diff;
+pub mod dxf;
 pub mod edit;
 pub mod live;
 pub mod multi_select;

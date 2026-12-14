@@ -190,7 +190,7 @@ fn plan_gap(a: (glam::DVec3, glam::DVec3), b: (glam::DVec3, glam::DVec3)) -> f64
 
 /// Where a new platform goes on the floor: the room centre if it is clear of every other
 /// platform by 100 mm, otherwise 100 mm to the right of the right-most platform, at y = 0.
-fn free_position(doc: &Document, p: &Platform) -> DVec2 {
+pub fn free_position(doc: &Document, p: &Platform) -> DVec2 {
     let (lo, hi) = lab_geom::bounds(&doc.room.outline);
     let centre = (lo + hi) / 2.0;
     let centre = if centre.is_finite() { centre } else { DVec2::ZERO };

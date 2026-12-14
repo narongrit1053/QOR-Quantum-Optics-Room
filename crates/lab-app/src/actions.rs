@@ -87,6 +87,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("edit.rotate_90", "Rotate 90°", "Edit", "turn quarter", ""),
     a("platform.zone.add_rect", "Add Rectangular Zone", "Platform", "keep out area", ""),
     a("platform.zone.add_circle", "Add Circular Zone", "Platform", "keep out area round", ""),
+    a("platform.import_dxf", "Import Platform Outline (DXF)…", "Platform", "dxf cad custom outline platform table breadboard import", ""),
     a("platform.delete", "Delete Platform", "Platform", "remove table breadboard", ""),
     a("room.door.add", "Add Door", "Room", "opening wall", ""),
     a("room.window.add", "Add Window", "Room", "opening wall", ""),

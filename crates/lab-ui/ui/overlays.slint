@@ -417,6 +417,11 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.compare"); }
             }
             MenuRow {
+                label: "Import Platform Outline (DXF)…";
+                enabled: !root.busy;
+                clicked => { root.action("platform.import_dxf"); }
+            }
+            MenuRow {
                 label: "Start Page";
                 enabled: !root.busy;
                 clicked => { root.action("file.start_page"); }

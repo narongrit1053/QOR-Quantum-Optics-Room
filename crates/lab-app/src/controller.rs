@@ -697,6 +697,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             refresh_all(ui, &app.borrow(), models);
         }
         "import.step" => crate::import::choose_file(ui, app, models),
+        "platform.import_dxf" => import_dxf_platform(ui, app, models),
         "import.url" => crate::import::choose_url(ui),
         "catalog.open" => crate::catalog_book::open(ui, &app.borrow()),
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
@@ -1418,4 +1419,57 @@ fn wall_index(display: WallDisplay) -> i32 {
         WallDisplay::Always => 1,
         WallDisplay::Hidden => 2,
     }
+}
+
+fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    use crate::dialogs::{self, DialogKind, DialogResult};
+    let initial_dir = files::initial_dir(&app.borrow());
+    let (ui_weak, app, models) = (ui.as_weak(), app.clone(), models.clone());
+    dialogs::show_file_dialog_local(dialogs::owner_hwnd(ui.window()), DialogKind::OpenDxf, initial_dir, move |result| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let path = match result {
+            DialogResult::Chosen(p) => p,
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => return,
+            DialogResult::Failed(message) => {
+                show_toast(&ui, &app.borrow(), &message, false);
+                return;
+            }
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                show_toast(&ui, &app.borrow(), &format!("Couldn't read DXF: {e}"), false);
+                return;
+            }
+        };
+        let imported = match lab_app::dxf::parse(&text) {
+            Ok(imp) => imp,
+            Err(e) => {
+                show_toast(&ui, &app.borrow(), &e, false);
+                return;
+            }
+        };
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let (command, pid) = {
+            let a = app.borrow();
+            let cmd = lab_app::dxf::add_platform(&a.session.doc, &imported, &stem);
+            let pid = match &cmd {
+                Command::AddPlatform { platform, .. } => platform.id,
+                _ => return,
+            };
+            (cmd, pid)
+        };
+        let zones = imported.zones.len();
+        let note = imported.notes.first().map(|n| format!(" ({n})")).unwrap_or_default();
+        let msg = if zones == 0 {
+            format!("Imported DXF platform ({:.0} × {:.0} mm){note}", imported.size.x, imported.size.y)
+        } else {
+            format!("Imported DXF platform ({:.0} × {:.0} mm, {zones} cut-out(s)){note}", imported.size.x, imported.size.y)
+        };
+        if execute(&ui, &app, &models, "platform.import_dxf", command, "Import DXF Platform".into(), Some(SelectionTarget::Platform(pid)), Vec::new()) {
+            app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection));
+            app.borrow_mut().toast_undo = true;
+            show_toast(&ui, &app.borrow(), &msg, true);
+        }
+    });
 }
