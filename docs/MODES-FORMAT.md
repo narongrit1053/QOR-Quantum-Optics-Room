@@ -90,7 +90,7 @@ Supported `kind` values and their `params`:
 | `polarizer` | `{ "angle_deg": ... }` |
 | `isolator` | `{ "angle_deg": ... }` |
 | `dichroic_mirror` | `{ "cutoff_nm": ..., "reflects": "above the cutoff" \| "below the cutoff" }` |
-| `aom` | `{ "efficiency": ..., "deflection_deg": ... }` |
+| `aom` | `{ "efficiency": ..., "deflection_deg": ... }` (the AOM's frequency shift is not part of the export: only the direction and the efficiency of the first order are) |
 | `detector` | `{ "efficiency": ... }` (optional `detector_efficiency` parameter, 0 to 1, default 1) |
 
 ## `unitary`
