@@ -651,6 +651,12 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "catalog.open" => crate::catalog_book::open(ui, &app.borrow()),
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
         "help.changelog" => crate::update::show_whats_new(ui),
+        "view.preflight" => crate::preflight_panel::open(ui, app),
+        _ if id.starts_with("preflight.select.") => {
+            if let Ok(i) = id["preflight.select.".len()..].parse() {
+                crate::preflight_panel::select(ui, app, models, i);
+            }
+        }
         "help.about" => crate::update::show_about(ui),
         "agents.connect" => crate::settings_ui::connect_agents(ui, &app.borrow()),
         "app.check_updates" => crate::update::check_now(ui, app, true),

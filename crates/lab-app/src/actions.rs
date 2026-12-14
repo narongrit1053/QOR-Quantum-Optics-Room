@@ -59,6 +59,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("app.settings", "Settings…", "File", "preferences options graphics gpu quality anti-aliasing msaa shadows", "Ctrl+,"),
     a("help.shortcuts", "Keyboard Shortcuts", "View", "keys help cheat sheet", "?"),
     a("help.changelog", "What's New", "Help", "changelog release notes version history", ""),
+    a("view.preflight", "Setup Preflight", "View", "check issues blocked clipped collision attached table edge back reflection height validate", ""),
     a("help.about", "About & Licenses", "Help", "about version credits licence license slint third party notices", ""),
     a("app.check_updates", "Check for Updates", "Help", "update upgrade new version release install", ""),
     a("app.auto_updates", "Automatic Update Checks", "Help", "update daily check on off offline", ""),

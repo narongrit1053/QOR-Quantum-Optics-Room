@@ -8,7 +8,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine } from "types.slint";
+import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine, PreflightRow } from "types.slint";
 import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
@@ -22,6 +22,7 @@ import { CommandPalette } from "palette.slint";
 import { LibraryMenu } from "library_menu.slint";
 import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
+import { PreflightSheet } from "preflight.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -32,7 +33,7 @@ import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine } from "types.slint";
+export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine, PreflightRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
@@ -423,6 +424,9 @@ export component AppWindow inherits Window {
     in property <string> changelog-button;
     in property <bool> changelog-busy;
     in property <bool> changelog-about;
+    in-out property <bool> preflight-open;
+    in property <[PreflightRow]> preflight-rows;
+    in property <string> preflight-note;
     in property <string> update-version;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
@@ -567,7 +571,7 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
     forward-focus: shortcuts;
 
-    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
+    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.preflight-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
     changed shortcuts-open => {
         if (!root.shortcuts-open) {
             EditState.focus-viewport += 1;
@@ -1853,6 +1857,17 @@ export component AppWindow inherits Window {
             about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
+        }
+
+        PreflightSheet {
+            width: root.width;
+            height: root.height;
+            open: root.preflight-open;
+            rows: root.preflight-rows;
+            note: root.preflight-note;
+            close => { root.preflight-open = false; }
+            select(i) => { root.action("preflight.select." + i); }
+            rerun => { root.action("view.preflight"); }
         }
 
         StartPage {

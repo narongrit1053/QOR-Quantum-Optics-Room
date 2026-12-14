@@ -40,6 +40,14 @@ fn params_of(app: &AppState, id: NodeId) -> &'static [Param] {
 }
 
 pub fn retrace(app: &mut AppState) {
+    let key = (app.doc_token, app.session.history.state_id());
+    if let Some((k, full)) = &app.beams_full {
+        if *k == key {
+            app.beams = full.clone();
+            return;
+        }
+        app.beams_full = None;
+    }
     let catalog = app.catalog.clone();
     app.beams = lab_optics::trace_document(&app.session.doc, &|id| catalog.get(id).cloned());
 }
@@ -192,6 +200,20 @@ mod tests {
         assert!(pbs.contains("Linear") && pbs.contains("% power"), "{pbs}");
         let d1 = super::describe(&app.beams, id("D1"), &app);
         assert!(d1.contains("50 % power"), "{d1}");
+    }
+
+    #[test]
+    fn retrace_keeps_the_viewport_trace_until_the_document_changes() {
+        let mut app = app_with(lab_core::sample::demo_document());
+        let key = (app.doc_token, app.session.history.state_id());
+        let mut full = app.beams.clone();
+        full.segments.truncate(1);
+        app.beams_full = Some((key, full.clone()));
+        super::retrace(&mut app);
+        assert_eq!(app.beams, full);
+        app.beams_full = Some(((key.0, key.1 + 1), full));
+        super::retrace(&mut app);
+        assert!(app.beams.segments.len() > 1 && app.beams_full.is_none());
     }
 
     #[test]

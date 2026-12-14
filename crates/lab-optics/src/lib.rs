@@ -23,6 +23,8 @@ pub const MAX_SEGMENTS: usize = 64;
 pub const MAX_SEGMENT_LENGTH: f64 = 5000.0;
 /// Rays weaker than this (fraction of source power) are dropped.
 pub const MIN_POWER: f64 = 1e-4;
+/// A beam wider than this fraction of an optic's clear aperture counts as clipped.
+pub const CLIP_FRACTION: f64 = 0.7;
 const EPS: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +144,38 @@ impl Trace {
     /// 1/e² radius where the beam first hits `node`.
     pub fn radius_at(&self, node: NodeId) -> Option<f64> {
         self.segments.iter().find(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == node)).map(|s| s.w_end)
+    }
+}
+
+/// A beam that is too wide for the optic it hits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub node: NodeId,
+    pub port: String,
+    /// Beam diameter 2w and clear aperture 2r at the hit, mm.
+    pub beam_diameter: f64,
+    pub aperture: f64,
+}
+
+impl Trace {
+    /// Optics whose clear aperture is narrower than `beam diameter / CLIP_FRACTION`: the worst pass per
+    /// port. Sources and stops (dumps, detectors, fibers) do not clip.
+    pub fn clipped(&self, ports: &[Port]) -> Vec<Clip> {
+        let mut out: Vec<Clip> = Vec::new();
+        for s in &self.segments {
+            let Some((node, name)) = &s.hit else { continue };
+            let Some(p) = ports.iter().find(|p| p.node == *node && p.port == *name) else { continue };
+            let (d, a) = (2.0 * s.w_end, 2.0 * p.radius);
+            if matches!(p.kind, PortKind::Source | PortKind::Stop) || d <= CLIP_FRACTION * a {
+                continue;
+            }
+            match out.iter_mut().find(|c| c.node == *node && c.port == *name) {
+                Some(c) if c.beam_diameter >= d => {}
+                Some(c) => c.beam_diameter = d,
+                None => out.push(Clip { node: *node, port: name.clone(), beam_diameter: d, aperture: a }),
+            }
+        }
+        out
     }
 }
 
@@ -563,6 +597,23 @@ mod tests {
         assert_eq!(t.segments.len(), 1);
         assert_eq!(t.segments[0].hit, None);
         assert_eq!(t.radius_at(NodeId(2)), None);
+    }
+
+    #[test]
+    fn a_beam_wider_than_70_percent_of_the_aperture_is_clipped() {
+        // Beam Ø1 mm: fine on a 12.7 mm radius mirror, clipped by a 1.2 mm aperture.
+        let m = port(2, PortKind::Mirror, DVec3::new(0.0, 200.0, 0.0), DVec3::new(1.0, -1.0, 0.0));
+        let t = trace(&[source()], std::slice::from_ref(&m));
+        assert!(t.clipped(std::slice::from_ref(&m)).is_empty());
+        let small = Port { radius: 0.6, ..m };
+        let c = t.clipped(std::slice::from_ref(&small));
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].node, c[0].aperture), (NodeId(2), 1.2));
+        assert!((c[0].beam_diameter - 2.0 * t.segments[0].w_end).abs() < 1e-12);
+        // Just inside the limit is not clipped; a detector never clips.
+        let w = t.segments[0].w_end;
+        assert!(t.clipped(&[Port { radius: 1.001 * w / CLIP_FRACTION, ..small.clone() }]).is_empty());
+        assert!(t.clipped(&[Port { kind: PortKind::Stop, ..small }]).is_empty());
     }
 
     #[test]

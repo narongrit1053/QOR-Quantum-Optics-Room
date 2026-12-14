@@ -360,7 +360,8 @@ pub enum ViewportEvent {
     Collisions(Vec<(lab_core::NodeId, lab_core::NodeId)>),
     /// Sent after a beam trace runs when `blocking_current` changed or a full mesh-blocking trace
     /// completed (`full_ms` is `Some(ms)` for a full trace, `None` for a fast optical-only trace).
-    BeamsTraced { blocking_current: bool, full_ms: Option<f64> },
+    /// A full trace carries the mesh-blocked `trace` it drew, so the app can show the same beams.
+    BeamsTraced { blocking_current: bool, full_ms: Option<f64>, trace: Option<lab_optics::Trace> },
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -10,6 +10,7 @@ pub mod bom_rows;
 pub mod edit;
 pub mod live;
 pub mod multi_select;
+pub mod preflight;
 pub mod session;
 pub mod views;
 
