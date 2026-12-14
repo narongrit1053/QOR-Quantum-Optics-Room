@@ -8,7 +8,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine, PreflightRow } from "types.slint";
+import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
 import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
@@ -24,6 +24,7 @@ import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
 import { PreflightSheet } from "preflight.slint";
 import { ProfileSheet } from "profile.slint";
+import { PartsDrawer } from "parts_drawer.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -34,7 +35,7 @@ import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine, PreflightRow } from "types.slint";
+export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
@@ -439,6 +440,14 @@ export component AppWindow inherits Window {
     in property <string> profile-x-label;
     in property <string> profile-y-label;
     in property <[PreflightRow]> profile-rows;
+    in-out property <bool> parts-open;
+    in property <[PartListRow]> parts-rows;
+    in property <string> parts-summary;
+    callback parts-select(int);
+    callback parts-set-stock(int, string) -> bool;
+    callback parts-set-price(int, string) -> bool;
+    callback parts-open-url(string);
+    callback parts-export-order();
     in property <string> update-version;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
@@ -1832,6 +1841,22 @@ export component AppWindow inherits Window {
             cancel => { root.import-cancel(); }
             choose-another => { root.action("import.step"); }
             define-connectors(id) => { root.import-define-connectors(id); }
+        }
+
+        PartsDrawer {
+            x: root.width - self.width - Theme.inset;
+            y: Theme.inset;
+            width: min(640px, max(420px, root.width - 310px));
+            height: root.height - 2 * Theme.inset;
+            open: root.parts-open;
+            rows: root.parts-rows;
+            summary: root.parts-summary;
+            select(i) => { root.parts-select(i); }
+            set-stock(i, t) => { return root.parts-set-stock(i, t); }
+            set-price(i, t) => { return root.parts-set-price(i, t); }
+            open-url(u) => { root.parts-open-url(u); }
+            export-order => { root.parts-export-order(); }
+            close => { root.parts-open = false; }
         }
 
         CommandPalette {

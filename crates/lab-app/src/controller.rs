@@ -271,6 +271,9 @@ pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiMo
     app.borrow_mut().update_hole_cache();
     crate::beams::retrace(&mut app.borrow_mut());
     refresh_all(ui, &app.borrow(), models);
+    if ui.get_parts_open() {
+        crate::parts_panel::refresh(ui, app);
+    }
 }
 
 /// Replaces the open document: sends `LoadDocument` + `Frame(All)`, clears the selection, refreshes.
@@ -565,6 +568,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
         }
         "view.beam_profile" => crate::profile_panel::open(ui, app),
+        "view.parts_list" => crate::parts_panel::open(ui, app),
         "view.frame_selection" => app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection)),
         "view.isolate" => {
             let app = app.borrow();

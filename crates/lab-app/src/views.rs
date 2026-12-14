@@ -959,7 +959,7 @@ pub fn node_view(
 /// Thorlabs item page for a part imported without catalog links. The site writes '/' as '_'
 /// ("KM100CP/M" → item/KM100CP_M); folder imports spell the metric suffix "-M" and Thorlabs
 /// STEP files end in "-Step".
-fn thorlabs_page(part: &str) -> String {
+pub fn thorlabs_page(part: &str) -> String {
     // Older folder imports kept the file's "ThorLabs - " prefix in the part number.
     let part = part.get(..11).filter(|p| p.eq_ignore_ascii_case("thorlabs - ")).map_or(part, |_| &part[11..]);
     let part = part.trim_end_matches("-Step").trim_end_matches("-step");

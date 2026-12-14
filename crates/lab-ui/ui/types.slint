@@ -201,3 +201,16 @@ export struct CatalogRow {
     selected: bool,
     thumb: image,
 }
+
+// One row of the in-app Parts List drawer.
+export struct PartListRow {
+    vendor: string,
+    part-number: string,
+    name: string,
+    spec: string,
+    needed: int,
+    on-hand: string,
+    to-order: int,
+    unit-price: string,
+    url: string,
+}

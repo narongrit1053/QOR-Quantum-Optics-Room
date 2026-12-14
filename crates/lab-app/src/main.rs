@@ -27,6 +27,7 @@ mod nudge;
 mod overlay;
 mod palette;
 mod part_box;
+mod parts_panel;
 mod place;
 mod preflight_panel;
 mod profile_panel;
@@ -127,6 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     scene::connect(&ui, &app, &models);
     file_drop::connect(&ui, &app, &models);
     part_box::connect(&ui, &app);
+    parts_panel::connect(&ui, &app, &models);
     relations::connect(&ui, &app);
     agent::connect(&ui, &app, &models);
     controller::refresh_all(&ui, &app.borrow(), &models);

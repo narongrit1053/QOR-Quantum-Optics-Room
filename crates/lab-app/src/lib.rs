@@ -14,6 +14,7 @@ pub mod multi_select;
 pub mod preflight;
 pub mod profile;
 pub mod session;
+pub mod stock;
 pub mod svg;
 pub mod views;
 

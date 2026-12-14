@@ -445,6 +445,10 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.export_bom"); }
             }
             MenuRow {
+                label: "Parts List…";
+                clicked => { root.action("view.parts_list"); }
+            }
+            MenuRow {
                 label: "Export PNG…";
                 enabled: !root.busy;
                 clicked => { root.action("file.export_png"); }

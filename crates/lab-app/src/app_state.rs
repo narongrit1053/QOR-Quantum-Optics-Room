@@ -135,6 +135,10 @@ pub struct AppState {
     pub beams_recalc_requested: bool,
     /// Mirror being aimed (`Tool::AimMirror` waiting for the target click).
     pub aim_mirror: Option<lab_core::NodeId>,
+    /// Current rows displayed in the Parts List drawer (for click/stock/price indexing).
+    pub parts_rows: Vec<lab_app::bom_rows::BomRow>,
+    /// Per-user on-hand counts and unit prices from `%APPDATA%\LabSetup\stock.json`.
+    pub stock: lab_app::stock::StockBook,
 }
 
 fn now_nanos() -> u128 {
@@ -189,6 +193,8 @@ impl AppState {
             agent_snapshots: 0,
             beams_recalc_requested: false,
             aim_mirror: None,
+            parts_rows: Vec::new(),
+            stock: lab_app::stock::StockBook::new(),
         }
     }
 
