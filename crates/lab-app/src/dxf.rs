@@ -2,6 +2,7 @@
 //! that carry a 2D outline (LWPOLYLINE, POLYLINE, LINE, ARC, CIRCLE). The largest closed loop is the
 //! platform outline; loops inside it become exclusion zones. Units come from `$INSUNITS`.
 
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use lab_core::glam::DVec2;
@@ -136,6 +137,19 @@ fn read(text: &str) -> Result<(Vec<Piece>, Vec<String>), String> {
         }
     }
     let first = |g: &[(i32, String)], code: i32| g.iter().find(|(c, _)| *c == code).map_or(0.0, |(_, v)| num(v));
+    // The extrusion direction (codes 210, 220, 230) of an ARC or CIRCLE: true for (0, 0, -1), the
+    // only tilted case read; any other non-vertical direction is read as flat, with a note.
+    let facing_down = |g: &[(i32, String)], notes: &mut Vec<String>| {
+        let n = [first(g, 210), first(g, 220), if g.iter().any(|(c, _)| *c == 230) { first(g, 230) } else { 1.0 }];
+        if n[0].abs() < 1e-6 && n[1].abs() < 1e-6 {
+            return n[2] < 0.0;
+        }
+        let msg = "An arc or circle has a tilted extrusion direction; it was read as flat.";
+        if !notes.iter().any(|m| m == msg) {
+            notes.push(msg.into());
+        }
+        false
+    };
     let mut pieces = Vec::new();
     let mut k = 0;
     while k < groups.len() {
@@ -149,16 +163,24 @@ fn read(text: &str) -> Result<(Vec<Piece>, Vec<String>), String> {
                 }
             }
             "ARC" => {
-                let c = DVec2::new(first(g, 10), first(g, 20)) * scale;
+                let mut c = DVec2::new(first(g, 10), first(g, 20)) * scale;
                 let r = first(g, 40) * scale;
-                let (a0, a1) = (first(g, 50).to_radians(), first(g, 51).to_radians());
+                let (mut a0, mut a1) = (first(g, 50).to_radians(), first(g, 51).to_radians());
+                if facing_down(g, &mut notes) {
+                    // Extrusion (0,0,-1): the entity's X axis runs against the drawing's. Mirror X:
+                    // a point at angle t lands at pi - t, so the sweep a0..a1 becomes pi-a1..pi-a0.
+                    (c.x, a0, a1) = (-c.x, std::f64::consts::PI - a1, std::f64::consts::PI - a0);
+                }
                 let points = arc(c, r, a0, a1);
                 if points.len() >= 2 {
                     pieces.push(Piece { points, closed: false });
                 }
             }
             "CIRCLE" => {
-                let c = DVec2::new(first(g, 10), first(g, 20)) * scale;
+                let mut c = DVec2::new(first(g, 10), first(g, 20)) * scale;
+                if facing_down(g, &mut notes) {
+                    c.x = -c.x;
+                }
                 let r = first(g, 40) * scale;
                 let mut points = arc(c, r, 0.0, TAU);
                 if points.len() >= 4 {
@@ -228,17 +250,28 @@ fn polyline(verts: &[(DVec2, f64)], closed: bool) -> Piece {
 }
 
 /// Joins open pieces end to end into closed loops; open chains that do not close are returned apart.
+/// Chain ends are looked up in a hash map of grid cells `JOIN_MM` wide, so joining is linear in
+/// the number of pieces, not quadratic.
 fn loops(pieces: Vec<Piece>) -> (Vec<Vec<DVec2>>, usize) {
-    let (mut done, mut open): (Vec<Vec<DVec2>>, Vec<Vec<DVec2>>) = (Vec::new(), Vec::new());
+    let (mut done, mut pool): (Vec<Vec<DVec2>>, Vec<Option<Vec<DVec2>>>) = (Vec::new(), Vec::new());
     for p in pieces {
         match (p.closed, p.points.len()) {
             (_, n) if n < 2 => {}
             (true, n) if n >= 3 => done.push(p.points),
-            _ => open.push(p.points),
+            _ => pool.push(Some(p.points)),
         }
     }
+    let cell = |p: DVec2| ((p.x / JOIN_MM).floor() as i64, (p.y / JOIN_MM).floor() as i64);
+    // Cell -> (piece, true when it is the piece's last point). Taken pieces are skipped on lookup.
+    let mut ends: HashMap<(i64, i64), Vec<(usize, bool)>> = HashMap::new();
+    for (i, o) in pool.iter().enumerate() {
+        let o = o.as_ref().unwrap();
+        ends.entry(cell(o[0])).or_default().push((i, false));
+        ends.entry(cell(*o.last().unwrap())).or_default().push((i, true));
+    }
     let mut dangling = 0;
-    while let Some(mut chain) = open.pop() {
+    for first in (0..pool.len()).rev() {
+        let Some(mut chain) = pool[first].take() else { continue };
         loop {
             if chain.len() >= 3 && chain[0].distance(*chain.last().unwrap()) < JOIN_MM {
                 chain.pop();
@@ -246,19 +279,19 @@ fn loops(pieces: Vec<Piece>) -> (Vec<Vec<DVec2>>, usize) {
                 break;
             }
             let end = *chain.last().unwrap();
-            let Some((i, flip)) = open.iter().enumerate().find_map(|(i, o)| {
-                if o[0].distance(end) < JOIN_MM {
-                    Some((i, false))
-                } else if o.last().unwrap().distance(end) < JOIN_MM {
-                    Some((i, true))
-                } else {
-                    None
-                }
-            }) else {
+            let (cx, cy) = cell(end);
+            let found = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
+                ends.get(&c)?.iter().find_map(|&(i, at_end)| {
+                    let o = pool[i].as_ref()?;
+                    let p = if at_end { *o.last().unwrap() } else { o[0] };
+                    (p.distance(end) < JOIN_MM).then_some((i, at_end))
+                })
+            });
+            let Some((i, flip)) = found else {
                 dangling += 1;
                 break;
             };
-            let mut next = open.swap_remove(i);
+            let mut next = pool[i].take().unwrap();
             if flip {
                 next.reverse();
             }
@@ -574,5 +607,74 @@ mod tests {
         ] {
             let _ = parse(bad);
         }
+    }
+
+    fn line(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(i32, String)> {
+        [(0, "LINE".to_string()), (10, x0.to_string()), (20, y0.to_string()), (11, x1.to_string()), (21, y1.to_string())].into()
+    }
+
+    fn arc_ent(cx: f64, cy: f64, r: f64, a0: f64, a1: f64, extrusion_down: bool) -> Vec<(i32, String)> {
+        let mut e: Vec<(i32, String)> = vec![
+            (0, "ARC".into()),
+            (10, cx.to_string()),
+            (20, cy.to_string()),
+            (40, r.to_string()),
+            (50, a0.to_string()),
+            (51, a1.to_string()),
+        ];
+        if extrusion_down {
+            e.extend([(210, "0".into()), (220, "0".into()), (230, "-1".into())]);
+        }
+        e
+    }
+
+    #[test]
+    fn an_arc_extruded_down_is_mirrored_in_x() {
+        // A half disc drawn on the back side: OCS centre (50, 0) is (-50, 0) in the drawing, and the
+        // arc 0..180 runs from (-150, 0) over the top to (50, 0), closed by one line.
+        let flipped = parse(&text(Some(4), &[arc_ent(50.0, 0.0, 100.0, 0.0, 180.0, true), line(-150.0, 0.0, 50.0, 0.0)])).unwrap();
+        assert!((flipped.size.x - 200.0).abs() < 0.5 && (flipped.size.y - 100.0).abs() < 0.5, "{:?}", flipped.size);
+        // Without the extrusion the arc ends at (150, 0) and (-50, 0): the line does not close it.
+        assert!(parse(&text(Some(4), &[arc_ent(50.0, 0.0, 100.0, 0.0, 180.0, false), line(-150.0, 0.0, 50.0, 0.0)])).is_err());
+        // A quarter arc 0..90 extruded down is the quarter 90..180 drawn flat.
+        let down = parse(&text(Some(4), &[arc_ent(0.0, 0.0, 100.0, 0.0, 90.0, true), line(0.0, 100.0, 0.0, 0.0), line(0.0, 0.0, -100.0, 0.0)])).unwrap();
+        let flat = parse(&text(Some(4), &[arc_ent(0.0, 0.0, 100.0, 90.0, 180.0, false), line(0.0, 100.0, 0.0, 0.0), line(0.0, 0.0, -100.0, 0.0)])).unwrap();
+        assert!((down.size - flat.size).length() < 1e-6 && down.corners.len() == flat.corners.len(), "{:?} {:?}", down.size, flat.size);
+    }
+
+    #[test]
+    fn a_circle_extruded_down_is_mirrored_in_x_and_tilted_ones_are_noted() {
+        let mut circle: Vec<(i32, String)> = vec![(0, "CIRCLE".into()), (10, "40".into()), (20, "0".into()), (40, "10".into())];
+        circle.extend([(210, "0".into()), (220, "0".into()), (230, "-1".into())]);
+        let (pieces, notes) = read(&text(Some(4), &[circle.clone()])).unwrap();
+        assert!(notes.iter().all(|n| !n.contains("tilted")));
+        let (lo, hi) = lab_geom::bounds(&pieces[0].points);
+        assert!(((lo.x + hi.x) / 2.0 + 40.0).abs() < 0.5, "centre x {}", (lo.x + hi.x) / 2.0);
+        circle[4] = (210, "0.6".into());
+        circle[6] = (230, "0.8".into());
+        let (pieces, notes) = read(&text(Some(4), &[circle])).unwrap();
+        assert!(notes.iter().any(|n| n.contains("tilted")), "{notes:?}");
+        let (lo, hi) = lab_geom::bounds(&pieces[0].points);
+        assert!(((lo.x + hi.x) / 2.0 - 40.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn many_shuffled_pieces_join_into_one_loop() {
+        let n = 20_000usize;
+        let at = |i: usize| DVec2::from_angle(TAU * (i % n) as f64 / n as f64) * 500.0;
+        // Pieces in a scrambled order, every third one reversed.
+        let pieces: Vec<Piece> = (0..n)
+            .map(|k| {
+                let i = (k * 7919) % n;
+                let mut points = vec![at(i), at(i + 1)];
+                if k % 3 == 0 {
+                    points.reverse();
+                }
+                Piece { points, closed: false }
+            })
+            .collect();
+        let (done, dangling) = loops(pieces);
+        assert_eq!((done.len(), dangling), (1, 0));
+        assert_eq!(done[0].len(), n);
     }
 }
