@@ -30,6 +30,11 @@ impl Field {
         Field { re: f(self.re), im: f(self.im) }
     }
 
+    /// Multiplies the complex field by `i` (a +π/2 phase shift, as on symmetric BS reflection).
+    pub fn phase_i(self) -> Field {
+        Field { re: -self.im, im: self.re }
+    }
+
     /// Complex `E·a` as (re, im).
     pub fn dot(&self, a: DVec3) -> (f64, f64) {
         (self.re.dot(a), self.im.dot(a))

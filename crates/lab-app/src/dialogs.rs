@@ -43,6 +43,8 @@ pub enum DialogKind {
     SavePng { suggested: String },
     /// Choose an `.svg` file to export to (vector top view).
     SaveSvg { suggested: String },
+    /// Choose a `.json` file to export quantum modes to.
+    SaveJson { suggested: String },
 }
 
 /// What the user answered.
@@ -82,6 +84,7 @@ const FOLDER_FILTER: &str = "Project folder\0*.*\0\0";
 const CSV_FILTER: &str = "CSV file (*.csv)\0*.csv\0\0";
 const PNG_FILTER: &str = "PNG image (*.png)\0*.png\0\0";
 const SVG_FILTER: &str = "SVG vector drawing (*.svg)\0*.svg\0\0";
+const JSON_FILTER: &str = "JSON file (*.json)\0*.json\0\0";
 const ARCHIVE_EXTENSION: &str = "labsetup";
 
 /// Shows a modal file dialog owned by `owner` (an `HWND` as `isize`, because `HWND` is not
@@ -282,6 +285,7 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
         }
         DialogKind::SavePng { suggested } => (wide(PNG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("png")), Some(suggested)),
         DialogKind::SaveSvg { suggested } => (wide(SVG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("svg")), Some(suggested)),
+        DialogKind::SaveJson { suggested } => (wide(JSON_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("json")), Some(suggested)),
     };
     // Shows which kind of save this is; both save kinds would otherwise be titled "Save As".
     let title = match kind {
@@ -323,7 +327,8 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
             | DialogKind::SaveFolder { .. }
             | DialogKind::SaveCsv { .. }
             | DialogKind::SavePng { .. }
-            | DialogKind::SaveSvg { .. } => GetSaveFileNameW(&mut ofn),
+            | DialogKind::SaveSvg { .. }
+            | DialogKind::SaveJson { .. } => GetSaveFileNameW(&mut ofn),
         }
     };
     if chosen == 0 {
@@ -354,7 +359,7 @@ mod tests {
 
     #[test]
     fn filters_are_double_nul_terminated() {
-        for filter in [OPEN_FILTER, STEP_FILTER, DXF_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, CSV_FILTER, PNG_FILTER, SVG_FILTER] {
+        for filter in [OPEN_FILTER, STEP_FILTER, DXF_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, CSV_FILTER, PNG_FILTER, SVG_FILTER, JSON_FILTER] {
             // Non-empty (description, pattern) pairs, then the terminating empty string.
             let pairs = filter.strip_suffix("\0\0").unwrap_or_else(|| panic!("{filter:?}"));
             let parts: Vec<&str> = pairs.split('\0').collect();

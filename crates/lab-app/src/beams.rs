@@ -34,6 +34,8 @@ const AOM_PARAMS: [Param; 2] = [
 ];
 /// A fiber coupler: the output collimator it feeds (by name) and the beam it emits there.
 const FIBER_PARAMS: [Param; 2] = [("linked_to", "Fiber output", "", 0.0), ("fiber_mfd_mm", "Mode field Ø", "mm", lab_optics::DEFAULT_FIBER_MFD)];
+/// A detector's quantum efficiency (0 to 1, used by quantum modes export).
+const DETECTOR_PARAMS: [Param; 1] = [("detector_efficiency", "Efficiency", "0-1", 1.0)];
 
 type Param = (&'static str, &'static str, &'static str, f64);
 
@@ -59,6 +61,8 @@ fn params_of(app: &AppState, id: NodeId) -> &'static [Param] {
         &AOM_PARAMS
     } else if def.is_some_and(|d| d.optical_ports.iter().any(|p| p.kind == "fiber")) {
         &FIBER_PARAMS
+    } else if def.is_some_and(|d| d.optical_ports.iter().any(|p| p.kind == "detector")) {
+        &DETECTOR_PARAMS
     } else {
         &[]
     }
@@ -199,7 +203,7 @@ pub fn field_edit(app: &AppState, field: &str, text: &str) -> Result<EditOutcome
     let text = text.trim();
     let signed = matches!(key, "focal_length_mm" | "aom_deflection_deg");
     let angle = key.ends_with("_deg") && !signed;
-    let ratio = matches!(key, "bs_reflect" | "aom_efficiency");
+    let ratio = matches!(key, "bs_reflect" | "aom_efficiency" | "detector_efficiency");
     let flag = key == "dichroic_reflect_above";
     let value: f64 = text
         .parse()
@@ -294,7 +298,8 @@ mod tests {
             .chain(&super::POLARIZER_PARAMS)
             .chain(&super::DICHROIC_PARAMS)
             .chain(&super::AOM_PARAMS)
-            .chain(&super::FIBER_PARAMS);
+            .chain(&super::FIBER_PARAMS)
+            .chain(&super::DETECTOR_PARAMS);
         for (key, ..) in all {
             assert!(LASER_PARAMS.contains(key) || OPTIC_PARAMS.contains(key), "{key}");
         }

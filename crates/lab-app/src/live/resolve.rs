@@ -48,6 +48,7 @@ pub const OPTIC_PARAMS: &[&str] = &[
     "aom_efficiency",
     "linked_to",
     "fiber_mfd_mm",
+    "detector_efficiency",
 ];
 
 /// Whether `key` (one of [`OPTIC_PARAMS`]) applies to a part with these optical port kinds.
@@ -62,6 +63,7 @@ fn optic_param_applies(key: &str, def: &PartDef) -> bool {
         "dichroic_cutoff_nm" | "dichroic_reflect_above" => has(&|k| k == PortKind::Dichroic),
         "aom_deflection_deg" | "aom_efficiency" => has(&|k| k == PortKind::Aom),
         "linked_to" | "fiber_mfd_mm" => def.optical_ports.iter().any(|p| p.kind == "fiber"),
+        "detector_efficiency" => def.optical_ports.iter().any(|p| p.kind == "detector"),
         _ => false,
     }
 }

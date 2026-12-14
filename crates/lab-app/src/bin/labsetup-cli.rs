@@ -21,6 +21,8 @@ usage:
                         (--physics also lists beam and placement problems, as the Setup Preflight panel)
   labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]
                         (top view with beams, scale bar and legend; no GPU needed)
+  labsetup-cli export-modes <project> -o modes.json
+                        (optical modes, elements in beam order and unitary matrix as JSON)
   labsetup-cli diff     <old> <new> [--json]
                         (parts added, removed, moved and changed, matched by node id)
   labsetup-cli catalog  [--search <text>]
@@ -39,6 +41,7 @@ enum Cmd {
     Bom { path: PathBuf, out: Option<PathBuf> },
     Validate { path: PathBuf, physics: bool },
     ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool },
+    ExportModes { path: PathBuf, out: PathBuf },
     Diff { a: PathBuf, b: PathBuf, json: bool },
     Catalog { search: Option<String> },
     Live(Live),
@@ -127,7 +130,9 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--holes" if cmd == "export-svg" => holes = true,
             "--no-labels" if cmd == "export-svg" => no_labels = true,
             "--physics" if cmd == "validate" => physics = true,
-            "-o" | "--output" if matches!(cmd.as_str(), "bom" | "export-svg") => out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?)),
+            "-o" | "--output" if matches!(cmd.as_str(), "bom" | "export-svg" | "export-modes") => {
+                out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?))
+            }
             "--search" if cmd == "catalog" => search = Some(it.next().ok_or("--search needs text")?.clone()),
             s if s.starts_with('-') => return Err(format!("unknown option '{s}' for '{cmd}'")),
             s if path.is_none() && cmd != "catalog" => path = Some(PathBuf::from(s)),
@@ -144,6 +149,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         "bom" => Cmd::Bom { path: need(path)?, out },
         "validate" => Cmd::Validate { path: need(path)?, physics },
         "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels },
+        "export-modes" => Cmd::ExportModes { path: need(path)?, out: out.ok_or("'export-modes' needs -o <file.json>")? },
         "diff" => Cmd::Diff { a: path.ok_or("'diff' needs two project files")?, b: path_b.ok_or("'diff' needs a second project file")?, json },
         "catalog" => Cmd::Catalog { search },
         "mcp" if rest.is_empty() => Cmd::Mcp,
@@ -349,6 +355,14 @@ fn run(cmd: Cmd) -> Result<u8, String> {
             lab_file::atomic_write(&out, svg.as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("wrote {}", out.display());
         }
+        Cmd::ExportModes { path, out } => {
+            let (doc, _) = load(&path)?;
+            let catalog = catalog();
+            let value = lab_app::modes::export(&doc, &catalog);
+            let json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+            lab_file::atomic_write(&out, json.as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("wrote {}", out.display());
+        }
         Cmd::Diff { a, b, json } => {
             let (doc_a, _) = load(&a)?;
             let (doc_b, _) = load(&b)?;
@@ -436,6 +450,8 @@ mod tests {
             Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false })
         );
         assert!(parse(&args("export-svg p")).is_err());
+        assert_eq!(parse(&args("export-modes p -o modes.json")), Ok(Cmd::ExportModes { path: "p".into(), out: "modes.json".into() }));
+        assert!(parse(&args("export-modes p")).is_err());
         assert_eq!(parse(&args("diff a.labsetup b.labsetup")), Ok(Cmd::Diff { a: "a.labsetup".into(), b: "b.labsetup".into(), json: false }));
         assert_eq!(parse(&args("diff a.labsetup b.labsetup --json")), Ok(Cmd::Diff { a: "a.labsetup".into(), b: "b.labsetup".into(), json: true }));
         assert!(parse(&args("diff a.labsetup")).is_err());
@@ -550,6 +566,11 @@ mod tests {
         assert_eq!(run(Cmd::Diff { a: a.clone(), b: b.clone(), json: true }), Ok(0));
         let d = lab_app::diff::diff(&doc_a, &doc_b);
         assert!(d.moved.iter().any(|m| m.id == moved_id));
+        let modes_out = dir.join("modes.json");
+        assert_eq!(run(Cmd::ExportModes { path: a, out: modes_out.clone() }), Ok(0));
+        let modes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&modes_out).unwrap()).unwrap();
+        assert_eq!(modes["format"], "labsetup-modes");
+        assert!(!modes["paths"].as_array().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

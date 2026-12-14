@@ -24,6 +24,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("file.save_folder", "Save as Folder…", "File", "write directory", ""),
     a("file.export_png", "Export PNG…", "File", "image screenshot picture render", ""),
     a("file.export_svg", "Export SVG (Top View)…", "File", "svg vector drawing top view print diagram export", ""),
+    a("file.export_modes", "Export Quantum Modes (JSON)…", "File", "quantum modes circuit qutip unitary json export", ""),
     a("file.export_bom", "Export BOM (CSV)…", "File", "bill of materials parts list excel", ""),
     a("file.compare", "Compare with…", "File", "diff compare version changes", ""),
     a("view.parts_list", "Parts List…", "View", "bom parts list stock price vendor order", ""),

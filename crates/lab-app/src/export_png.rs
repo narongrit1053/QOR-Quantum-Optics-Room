@@ -75,6 +75,34 @@ fn choose_svg_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, holes: bool, lab
     });
 }
 
+/// Exports the optical modes, elements and unitary transfer matrix as JSON (quantum circuit export).
+pub fn export_modes(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
+    let (suggested, initial_dir) = {
+        let a = app.borrow();
+        (format!("{} Modes.json", a.session.title()), crate::files::initial_dir(&a))
+    };
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    dialogs::show_file_dialog_local(dialogs::owner_hwnd(ui.window()), DialogKind::SaveJson { suggested }, initial_dir, move |result| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let text = match result {
+            DialogResult::Chosen(path) => {
+                let json = {
+                    let st = a.borrow();
+                    let val = lab_app::modes::export(&st.session.doc, &st.catalog);
+                    serde_json::to_string_pretty(&val)
+                };
+                match json.map_err(|e| e.to_string()).and_then(|s| lab_file::atomic_write(&path, s.as_bytes()).map_err(|e| e.to_string())) {
+                    Ok(()) => format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into())),
+                    Err(_) => "The quantum modes JSON could not be written.".to_string(),
+                }
+            }
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => return,
+            DialogResult::Failed(message) => message,
+        };
+        controller::show_toast(&ui, &a.borrow(), &text, false);
+    });
+}
+
 fn choose_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, width: u32, height: u32) {
     let (suggested, initial_dir) = {
         let a = app.borrow();

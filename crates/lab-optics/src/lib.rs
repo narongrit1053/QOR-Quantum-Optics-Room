@@ -470,7 +470,7 @@ pub fn trace_with(
                 // Pushed last = traced first: the transmitted beam before the reflected one.
                 PortKind::Bs => {
                     let (r, t) = (ray.field.scale(p.ratio.sqrt()), ray.field.scale((1.0 - p.ratio).sqrt()));
-                    push(Ray { field: mirror(r, p.normal), ..next(reflected, out, ray.depth + 1) });
+                    push(Ray { field: mirror(r, p.normal).phase_i(), ..next(reflected, out, ray.depth + 1) });
                     push(Ray { field: t, ..next(ray.dir, out, ray.depth + 1) });
                 }
                 PortKind::Pbs => {

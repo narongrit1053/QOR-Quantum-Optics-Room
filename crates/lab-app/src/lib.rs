@@ -12,6 +12,7 @@ pub mod diff;
 pub mod dxf;
 pub mod edit;
 pub mod live;
+pub mod modes;
 pub mod multi_select;
 pub mod preflight;
 pub mod profile;
