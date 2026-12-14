@@ -117,6 +117,22 @@ fn nice_length(target: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * pow).rev().find(|v| *v <= target).unwrap_or(pow)
 }
 
+/// The part of segment `a`-`b` inside the box `lo`-`hi` (Liang-Barsky), or `None` when it misses it.
+fn clip_line(a: DVec2, b: DVec2, lo: DVec2, hi: DVec2) -> Option<(DVec2, DVec2)> {
+    let (d, mut t0, mut t1) = (b - a, 0.0f64, 1.0f64);
+    for (p, q) in [(-d.x, a.x - lo.x), (d.x, hi.x - a.x), (-d.y, a.y - lo.y), (d.y, hi.y - a.y)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 { t0 = t0.max(t) } else { t1 = t1.min(t) }
+        }
+    }
+    (t0 <= t1).then(|| (a + d * t0, a + d * t1))
+}
+
 /// The top view of `doc` and its beam `trace` as an SVG (mm, +X right, +Y up the page).
 pub fn top_view_svg(doc: &Document, catalog: &Catalog, trace: &Trace, options: SvgOptions) -> String {
     let flip = |p: DVec2| DVec2::new(p.x, -p.y);
@@ -156,19 +172,40 @@ pub fn top_view_svg(doc: &Document, catalog: &Catalog, trace: &Trace, options: S
     }
     let (sources, _) = lab_optics::scene(doc, &|p| catalog.get(p).cloned());
     let wavelength: HashMap<_, _> = sources.iter().map(|s| (s.node, s.wavelength_nm)).collect();
-    let beam: Vec<(DVec2, DVec2, f64)> = trace
+    // (start, end, wavelength, ends in free space)
+    let mut beam: Vec<(DVec2, DVec2, f64, bool)> = trace
         .segments
         .iter()
-        .map(|s| (flip(s.start.truncate()), flip(s.end.truncate()), wavelength.get(&s.source).copied().unwrap_or(780.0)))
+        .map(|s| {
+            let open = s.hit.is_none() && s.blocked.is_none();
+            (flip(s.start.truncate()), flip(s.end.truncate()), wavelength.get(&s.source).copied().unwrap_or(780.0), open)
+        })
         .collect();
 
-    // Bounds of everything drawn.
-    let every = outlines.iter().flatten().chain(parts.iter().flatten()).copied().chain(beam.iter().flat_map(|b| [b.0, b.1]));
-    let (min, max) = every.fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)));
-    let (min, max) = if min.x <= max.x { (min, max) } else { (DVec2::splat(-500.0), DVec2::splat(500.0)) };
+    // Bounds of the platforms, parts and beams that end on something; an open beam end (up to
+    // thousands of mm) must not set the page size, so it is clipped to this box plus a margin.
+    let bounds = |pts: &mut dyn Iterator<Item = DVec2>| pts.fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)));
+    let drawn = outlines.iter().flatten().chain(parts.iter().flatten()).copied();
+    let beam_pts = beam.iter().flat_map(|b| if b.3 { vec![b.0] } else { vec![b.0, b.1] });
+    let (mut min, mut max) = bounds(&mut drawn.clone().chain(beam_pts));
+    if min.x > max.x {
+        (min, max) = (DVec2::splat(-500.0), DVec2::splat(500.0));
+    }
+    if drawn.clone().next().is_none() {
+        // Nothing but beams: they are the drawing.
+        (min, max) = bounds(&mut beam.iter().flat_map(|b| [b.0, b.1]));
+        if min.x > max.x {
+            (min, max) = (DVec2::splat(-500.0), DVec2::splat(500.0));
+        }
+    }
     let extent = (max - min).max_element().max(1.0);
-    let (font, stroke) = (extent / 70.0, extent / 900.0);
     let margin = extent * 0.04;
+    let (clip_lo, clip_hi) = (min - DVec2::splat(margin), max + DVec2::splat(margin));
+    beam = beam
+        .into_iter()
+        .filter_map(|(a, b, nm, open)| if open { clip_line(a, b, clip_lo, clip_hi).map(|(a, b)| (a, b, nm, open)) } else { Some((a, b, nm, open)) })
+        .collect();
+    let (font, stroke) = (extent / 70.0, extent / 900.0);
     let legend: BTreeMap<u64, f64> = beam.iter().map(|b| (b.2.round() as u64, b.2)).collect();
     let header = font * (3.5 + legend.len() as f64 * 1.6);
     let footer = font * 4.0;
@@ -207,7 +244,7 @@ pub fn top_view_svg(doc: &Document, catalog: &Catalog, trace: &Trace, options: S
     }
     let _ = writeln!(svg, "</g>");
     let _ = writeln!(svg, "<g id=\"beams\" fill=\"none\" stroke-width=\"{:.2}\" stroke-linecap=\"round\">", stroke * 2.5);
-    for (a, b, nm) in &beam {
+    for (a, b, nm, _) in &beam {
         let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\"/>", a.x, a.y, b.x, b.y, wavelength_color(*nm));
     }
     let _ = writeln!(svg, "</g>");
@@ -264,6 +301,35 @@ mod tests {
         assert!(svg.contains(" nm</text>") && svg.contains(" mm</text>"));
         assert!(!svg.contains("id=\"holes\""), "holes are off by default");
         assert!(svg.contains(">M1<"), "the mirror is labelled");
+    }
+
+    fn view_box(svg: &str) -> Vec<f64> {
+        let at = svg.find("viewBox=\"").unwrap() + 9;
+        svg[at..].split('"').next().unwrap().split(' ').map(|v| v.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn open_beam_ends_do_not_set_the_page_size() {
+        let catalog = Catalog::load_builtin().0;
+        let doc = lab_core::sample::demo_document();
+        let mut trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let before = view_box(&top_view_svg(&doc, &catalog, &trace, SvgOptions::default()));
+        let mut far = trace.segments[0].clone();
+        far.end = far.start + lab_core::glam::DVec3::new(5000.0, 4000.0, 0.0);
+        far.hit = None;
+        far.blocked = None;
+        trace.segments.push(far);
+        let after = view_box(&top_view_svg(&doc, &catalog, &trace, SvgOptions::default()));
+        assert_eq!(before, after, "an open beam of 5000 mm changed the page");
+        assert!(after[2] < 3000.0, "page is {} mm wide", after[2]);
+    }
+
+    #[test]
+    fn clip_line_keeps_the_inside_and_drops_a_miss() {
+        let (lo, hi) = (DVec2::ZERO, DVec2::new(10.0, 10.0));
+        let (a, b) = clip_line(DVec2::new(5.0, 5.0), DVec2::new(5000.0, 5.0), lo, hi).unwrap();
+        assert_eq!((a, b), (DVec2::new(5.0, 5.0), DVec2::new(10.0, 5.0)));
+        assert!(clip_line(DVec2::new(20.0, 0.0), DVec2::new(20.0, 10.0), lo, hi).is_none());
     }
 
     #[test]
