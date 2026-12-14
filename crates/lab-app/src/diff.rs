@@ -1,11 +1,11 @@
-//! Compare two versions of a project: parts added, removed, moved and changed, matched by node id.
+//! Compare two versions of a project: parts, platforms, beam sources and constraints, matched by id.
 //! Pure, shared by `labsetup-cli diff` and File > Compare with….
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use lab_core::glam::DQuat;
-use lab_core::model::{Document, Node, NodeId};
-use lab_core::part::ParamValue;
+use lab_core::model::{Attach, Constraint, Document, Node, NodeId, Platform};
+use lab_core::part::{ParamValue, PartDef};
 use serde_json::{Value, json};
 
 /// A move under this many mm or degrees is not reported (float noise from a save and reload).
@@ -51,17 +51,55 @@ pub struct Entry {
     pub part: String,
 }
 
+/// A platform that was added, removed, moved, resized or changed (`kind`: "added", "removed",
+/// "moved", "resized", "changed"); a platform that moved and resized has one entry for each.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlatformChange {
+    pub id: u64,
+    pub name: String,
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+/// A beam source (laser) that was added or removed, or whose wavelength, waist, M², polarization or
+/// pose changed (`kind`: "added", "removed", "changed"). The model has no source power to compare.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceChange {
+    pub id: NodeId,
+    pub name: String,
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+/// A constraint that a part gained or lost (`kind`: "added", "removed").
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstraintChange {
+    pub id: NodeId,
+    pub name: String,
+    pub kind: &'static str,
+    pub detail: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Diff {
     pub added: Vec<Entry>,
     pub removed: Vec<Entry>,
     pub moved: Vec<Moved>,
     pub changed: Vec<Changed>,
+    pub platforms: Vec<PlatformChange>,
+    pub sources: Vec<SourceChange>,
+    pub constraints: Vec<ConstraintChange>,
 }
 
 impl Diff {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty() && self.moved.is_empty() && self.changed.is_empty()
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.moved.is_empty()
+            && self.changed.is_empty()
+            && self.platforms.is_empty()
+            && self.sources.is_empty()
+            && self.constraints.is_empty()
     }
 
     /// The parts of the newer project that were added, moved or changed (what the app highlights).
@@ -72,6 +110,8 @@ impl Diff {
             .map(|e| e.id)
             .chain(self.moved.iter().map(|m| m.id))
             .chain(self.changed.iter().map(|c| c.id))
+            .chain(self.sources.iter().filter(|c| c.kind != "removed").map(|c| c.id))
+            .chain(self.constraints.iter().filter(|c| c.kind == "added").map(|c| c.id))
             .collect();
         ids.into_iter().collect()
     }
@@ -125,9 +165,103 @@ fn changes(a: &Node, b: &Node) -> Vec<Change> {
     out
 }
 
-/// What changed from `old` to `new`, nodes matched by id and listed in id order.
+fn describe_constraint(c: &Constraint) -> String {
+    format!("{:?} (offset {:.2} mm, angle {:.2}°)", c.kind, c.offset, c.angle.to_degrees())
+}
+
+fn constraints_of(n: &Node) -> &[Constraint] {
+    match &n.attach {
+        Attach::Constrained { constraints } => constraints,
+        _ => &[],
+    }
+}
+
+fn constraint_changes(old: &Document, new: &Document, out: &mut Vec<ConstraintChange>) {
+    for b in &new.nodes {
+        let Some(a) = old.node(b.id) else { continue };
+        let (ca, cb) = (constraints_of(a), constraints_of(b));
+        let mut push = |kind, c: &Constraint| {
+            out.push(ConstraintChange { id: b.id, name: b.name.clone(), kind, detail: describe_constraint(c) })
+        };
+        ca.iter().filter(|c| !cb.contains(c)).for_each(|c| push("removed", c));
+        cb.iter().filter(|c| !ca.contains(c)).for_each(|c| push("added", c));
+    }
+}
+
+fn platform_changes(old: &Document, new: &Document, out: &mut Vec<PlatformChange>) {
+    let mut add = |p: &Platform, kind, detail: String| out.push(PlatformChange { id: p.id.0, name: p.name.clone(), kind, detail });
+    for a in &old.platforms {
+        if new.platform(a.id).is_none() {
+            add(a, "removed", String::new());
+        }
+    }
+    for b in &new.platforms {
+        let Some(a) = old.platform(b.id) else {
+            add(b, "added", String::new());
+            continue;
+        };
+        let (dp, dh) = (a.position.distance(b.position), (a.top_height - b.top_height).abs());
+        let dr = (a.rotation_z - b.rotation_z).abs().to_degrees();
+        if dp > MOVE_EPS_MM || dh > MOVE_EPS_MM || dr > MOVE_EPS_DEG {
+            add(b, "moved", format!("moved {dp:.2} mm, height {:+.2} mm, turned {dr:.2}°", b.top_height - a.top_height));
+        }
+        if a.outline != b.outline || (a.thickness - b.thickness).abs() > MOVE_EPS_MM {
+            add(b, "resized", format!("outline {:?} → {:?}, thickness {} → {} mm", a.outline, b.outline, a.thickness, b.thickness));
+        }
+        let other = |p: &Platform| format!("{} {:?} {:?} {:?} {:?}", p.name, p.kind, p.surface, p.hole_grid, p.support);
+        if other(a) != other(b) {
+            add(b, "changed", format!("{} → {}", other(a), other(b)));
+        }
+    }
+}
+
+fn source_changes(old: &Document, new: &Document, part: &dyn Fn(&str) -> Option<PartDef>, out: &mut Vec<SourceChange>) {
+    let (sa, sb) = (lab_optics::scene(old, part).0, lab_optics::scene(new, part).0);
+    let name = |doc: &Document, id: NodeId| doc.node(id).map(|n| n.name.clone()).unwrap_or_default();
+    for a in sa.iter().filter(|a| !sb.iter().any(|b| b.node == a.node)) {
+        out.push(SourceChange { id: a.node, name: name(old, a.node), kind: "removed", detail: format!("{} nm", a.wavelength_nm) });
+    }
+    for b in &sb {
+        let Some(a) = sa.iter().find(|a| a.node == b.node) else {
+            out.push(SourceChange { id: b.node, name: name(new, b.node), kind: "added", detail: format!("{} nm", b.wavelength_nm) });
+            continue;
+        };
+        let mut what = Vec::new();
+        let mut num = |label: &str, x: f64, y: f64| {
+            if (x - y).abs() > 1e-9 {
+                what.push(format!("{label} {x} → {y}"));
+            }
+        };
+        num("wavelength_nm", a.wavelength_nm, b.wavelength_nm);
+        num("waist_mm", a.waist_mm, b.waist_mm);
+        num("m2", a.m2, b.m2);
+        num("polarization_deg", a.pol.azimuth_deg, b.pol.azimuth_deg);
+        num("ellipticity_deg", a.pol.ellipticity_deg, b.pol.ellipticity_deg);
+        let (moved, turned) = (a.origin.distance(b.origin), a.dir.angle_between(b.dir).to_degrees());
+        if moved > MOVE_EPS_MM {
+            what.push(format!("moved {moved:.2} mm"));
+        }
+        if turned > MOVE_EPS_DEG {
+            what.push(format!("turned {turned:.2}°"));
+        }
+        if !what.is_empty() {
+            out.push(SourceChange { id: b.node, name: name(new, b.node), kind: "changed", detail: what.join("; ") });
+        }
+    }
+}
+
+/// What changed from `old` to `new`, nodes matched by id and listed in id order. Beam sources are
+/// not compared here (that needs the catalog): see [`diff_with`].
 pub fn diff(old: &Document, new: &Document) -> Diff {
+    diff_with(old, new, &|_| None)
+}
+
+/// [`diff`] plus the beam sources of both documents, found through `part` (a catalog lookup).
+pub fn diff_with(old: &Document, new: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> Diff {
     let mut d = Diff::default();
+    platform_changes(old, new, &mut d.platforms);
+    constraint_changes(old, new, &mut d.constraints);
+    source_changes(old, new, part, &mut d.sources);
     let entry = |n: &Node| Entry { id: n.id, name: n.name.clone(), part: n.part.clone() };
     for n in &old.nodes {
         if new.node(n.id).is_none() {
@@ -155,6 +289,9 @@ pub fn diff(old: &Document, new: &Document) -> Diff {
     d.removed.sort_by_key(|e| e.id);
     d.moved.sort_by_key(|m| m.id);
     d.changed.sort_by_key(|c| c.id);
+    d.platforms.sort_by_key(|p| p.id);
+    d.sources.sort_by_key(|c| c.id);
+    d.constraints.sort_by_key(|c| c.id);
     d
 }
 
@@ -200,6 +337,9 @@ pub fn to_text(d: &Diff) -> String {
     section("Removed", d.removed.iter().map(entry).collect());
     section("Moved", d.moved.iter().map(|m| format!("{} {}: {}", m.id.0, m.name, m.describe())).collect());
     section("Changed", d.changed.iter().map(|c| format!("{} {}: {}", c.id.0, c.name, c.describe())).collect());
+    section("Platforms", d.platforms.iter().map(|p| format!("{} {} {}: {}", p.id, p.name, p.kind, p.detail)).collect());
+    section("Beam sources", d.sources.iter().map(|c| format!("{} {} {}: {}", c.id.0, c.name, c.kind, c.detail)).collect());
+    section("Constraints", d.constraints.iter().map(|c| format!("{} {} {}: {}", c.id.0, c.name, c.kind, c.detail)).collect());
     out
 }
 
@@ -218,6 +358,9 @@ pub fn to_json(d: &Diff) -> Value {
             "id": c.id.0, "name": c.name,
             "changes": c.changes.iter().map(|x| json!({"key": x.key, "from": x.from, "to": x.to})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "platforms": d.platforms.iter().map(|p| json!({"id": p.id, "name": p.name, "kind": p.kind, "detail": p.detail})).collect::<Vec<_>>(),
+        "sources": d.sources.iter().map(|c| json!({"id": c.id.0, "name": c.name, "kind": c.kind, "detail": c.detail})).collect::<Vec<_>>(),
+        "constraints": d.constraints.iter().map(|c| json!({"id": c.id.0, "name": c.name, "kind": c.kind, "detail": c.detail})).collect::<Vec<_>>(),
     })
 }
 
@@ -292,5 +435,59 @@ mod tests {
         assert_eq!(d.moved.len(), 1);
         assert_eq!(d.changed.len(), 1);
         assert_eq!(d.touched(), vec![id]);
+    }
+
+    #[test]
+    fn reports_platform_source_and_constraint_changes() {
+        use lab_core::glam::{DVec2, DVec3};
+        use lab_core::model::{ConstraintKind, Platform, PlatformId};
+        use lab_core::outline::Outline;
+        use lab_core::part::Feature;
+
+        let (catalog, _) = lab_catalog::Catalog::load_builtin();
+        let part = |id: &str| catalog.get(id).cloned();
+        let old = demo();
+        let mut new = demo();
+
+        // Platforms: moved, resized, and a new one.
+        let pid = new.platforms[0].id;
+        new.platforms[0].position += DVec2::new(30.0, 0.0);
+        new.platforms[0].outline = Outline::Rectangle { size: DVec2::new(1500.0, 900.0) };
+        let extra = Platform { id: PlatformId(77), name: "Second table".into(), ..new.platforms[0].clone() };
+        new.platforms.push(extra);
+
+        // Beam source: wavelength and polarization of the laser.
+        let laser = new.nodes.iter().find(|n| n.part == "generic:laser-head").map(|n| n.id).expect("demo has a laser");
+        new.node_mut(laser).unwrap().params.insert("beam_wavelength_nm".into(), ParamValue::Number(532.0));
+
+        // Constraint added to a part.
+        let c = Constraint {
+            kind: ConstraintKind::Mate,
+            child: Feature::Plane { origin: DVec3::ZERO, normal: DVec3::Z },
+            parent: Feature::Plane { origin: DVec3::ZERO, normal: DVec3::Z },
+            offset: 0.0,
+            angle: 0.0,
+            flip: false,
+            lock_rotation: false,
+        };
+        let target = new.nodes.iter().find(|n| n.id != laser).map(|n| n.id).unwrap();
+        new.node_mut(target).unwrap().attach = Attach::Constrained { constraints: vec![c] };
+
+        let d = diff_with(&old, &new, &part);
+        let kinds: Vec<(u64, &str)> = d.platforms.iter().map(|p| (p.id, p.kind)).collect();
+        assert!(kinds.contains(&(pid.0, "moved")) && kinds.contains(&(pid.0, "resized")) && kinds.contains(&(77, "added")), "{kinds:?}");
+        let s = d.sources.iter().find(|s| s.id == laser).expect("source change");
+        assert_eq!(s.kind, "changed");
+        assert!(s.detail.contains("wavelength_nm"), "{}", s.detail);
+        assert!(d.constraints.iter().any(|c| c.id == target && c.kind == "added"), "{:?}", d.constraints);
+        assert!(d.touched().contains(&target) && d.touched().contains(&laser));
+        let (text, json) = (to_text(&d), to_json(&d));
+        assert!(text.contains("Platforms") && text.contains("Beam sources") && text.contains("Constraints"), "{text}");
+        assert_eq!(json["platforms"].as_array().unwrap().len(), d.platforms.len());
+        assert_eq!(json["constraints"][0]["kind"], "added");
+
+        // Without a catalog only the sources are skipped; removed platforms are reported.
+        assert!(diff(&old, &new).sources.is_empty());
+        assert!(diff(&new, &old).platforms.iter().any(|p| p.id == 77 && p.kind == "removed"));
     }
 }

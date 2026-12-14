@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lab_app::diff::{Diff, diff};
+use lab_app::diff::{Diff, diff_with};
 use lab_app::multi_select::Sel;
 use lab_core::{NodeId, SelectionTarget};
 use lab_ui::{AppWindow, CompareRow};
@@ -72,7 +72,7 @@ pub fn choose(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
         let baseline_name = loaded.location.display_name();
         let d = {
             let st = a.borrow();
-            diff(&loaded.document, &st.session.doc)
+            diff_with(&loaded.document, &st.session.doc, &|id| st.catalog.get(id).cloned())
         };
         show_diff(&ui, &a, &m, &baseline_name, &d);
     });
@@ -117,6 +117,27 @@ fn build_rows(d: &Diff) -> (Vec<CompareRow>, Vec<Option<NodeId>>) {
         });
         nodes.push(Some(c.id));
     }
+    for p in &d.platforms {
+        rows.push(CompareRow {
+            kind: "Platform".into(),
+            title: format!("#{} {} {}", p.id, p.name, p.kind).into(),
+            detail: p.detail.clone().into(),
+            selectable: false,
+        });
+        nodes.push(None);
+    }
+    let sources = d.sources.iter().map(|c| ("Beam source", c.id, &c.name, c.kind, &c.detail));
+    let constraints = d.constraints.iter().map(|c| ("Constraint", c.id, &c.name, c.kind, &c.detail));
+    for (label, id, name, kind, detail) in sources.chain(constraints) {
+        let keep = kind != "removed";
+        rows.push(CompareRow {
+            kind: label.into(),
+            title: format!("#{} {} {}", id.0, name, kind).into(),
+            detail: detail.clone().into(),
+            selectable: keep,
+        });
+        nodes.push(keep.then_some(id));
+    }
     (rows, nodes)
 }
 
@@ -125,11 +146,14 @@ fn summary_text(d: &Diff) -> String {
         "Identical — no differences.".into()
     } else {
         format!(
-            "{} added · {} removed · {} moved · {} changed",
+            "{} added · {} removed · {} moved · {} changed · {} platform · {} beam · {} constraint",
             d.added.len(),
             d.removed.len(),
             d.moved.len(),
-            d.changed.len()
+            d.changed.len(),
+            d.platforms.len(),
+            d.sources.len(),
+            d.constraints.len()
         )
     }
 }
@@ -196,7 +220,7 @@ mod tests {
         new.nodes[1].position.x += 10.0;
         new.nodes[1].name = "Renamed".into();
 
-        let d = diff(&old, &new);
+        let d = lab_app::diff::diff(&old, &new);
         let (rows, nodes) = build_rows(&d);
         assert_eq!(rows.len(), nodes.len());
         assert!(rows.iter().any(|r| r.kind == "Added" && r.selectable));
