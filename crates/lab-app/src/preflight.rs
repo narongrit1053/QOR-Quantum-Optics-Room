@@ -24,12 +24,17 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// A note, not a fault: it never fails `validate --physics`. Hand-placed parts are normal.
+    pub fn is_note(self) -> bool {
+        self == Kind::Unattached
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Blocked => "Blocked beam",
             Kind::Clipped => "Clipped beam",
             Kind::Collision => "Collision",
-            Kind::Unattached => "Not attached",
+            Kind::Unattached => "Not attached (note)",
             Kind::OffTable => "Beam leaves table",
             Kind::BackReflection => "Back-reflection",
             Kind::HeightChange => "Beam height",
@@ -53,6 +58,21 @@ impl Issue {
     }
 }
 
+/// [`check`] with the viewport's cached trace when there is a usable one; with `None` or an empty
+/// trace (beams hidden, not calculated yet) the trace is worked out from the document, so the list
+/// is never judged against an old or missing trace.
+pub fn check_cached(
+    doc: &Document,
+    part: &dyn Fn(&str) -> Option<PartDef>,
+    cached: Option<&Trace>,
+    collisions: &[(NodeId, NodeId)],
+) -> Vec<Issue> {
+    match cached.filter(|t| !t.segments.is_empty()) {
+        Some(trace) => check(doc, part, trace, collisions),
+        None => check(doc, part, &lab_optics::trace_document(doc, part), collisions),
+    }
+}
+
 /// Every issue of `doc`. `trace` is the beam trace to judge (mesh-blocked when the viewport made it),
 /// `collisions` the overlapping part pairs the viewport found.
 pub fn check(
@@ -67,6 +87,7 @@ pub fn check(
         Some(n) => n.part.clone(),
         None => format!("#{}", id.0),
     };
+    let tables = table_outlines(doc);
     let mut out: Vec<Issue> = Vec::new();
     let mut add = |kind, nodes: Vec<NodeId>, point, message: String| {
         if !out.iter().any(|i| i.kind == kind && i.nodes == nodes && i.message == message) {
@@ -83,7 +104,7 @@ pub fn check(
         {
             add(Kind::BackReflection, vec![*node], Some(s.end), format!("beam returns into the output of {}", name(*node)));
         }
-        if let Some(at) = leaves_table(doc, s) {
+        if let Some(at) = leaves_table(&tables, s) {
             add(Kind::OffTable, vec![s.source], Some(at), format!("beam from {} runs off the edge of its table", name(s.source)));
         }
     }
@@ -114,14 +135,26 @@ pub fn check(
     out
 }
 
-/// Where the segment crosses the outline of its source's table going out, if it does.
-fn leaves_table(doc: &Document, s: &Segment) -> Option<DVec3> {
-    let platform = doc.root_platform(s.source)?;
-    let outline = doc.platform(platform)?.outline_path().ok()?.points;
-    let (origin, rotation) = doc.platform_pose(platform)?;
+/// Every platform as (outline, origin, rotation about Z).
+type Table = (Vec<DVec2>, DVec2, f64);
+
+fn table_outlines(doc: &Document) -> Vec<Table> {
+    doc.platforms
+        .iter()
+        .filter_map(|p| {
+            let outline = p.outline_path().ok()?.points;
+            let (origin, rotation) = doc.platform_pose(p.id)?;
+            Some((outline, origin.truncate(), rotation))
+        })
+        .collect()
+}
+
+/// Where the segment leaves every table going out, if it starts over one and ends over none.
+fn leaves_table(tables: &[Table], s: &Segment) -> Option<DVec3> {
     let inside = |p: DVec3| {
-        let local = DVec2::from_angle(-rotation).rotate(p.truncate() - origin.truncate());
-        lab_geom::point_in_polygon(&outline, local)
+        tables.iter().any(|(outline, origin, rotation)| {
+            lab_geom::point_in_polygon(outline, DVec2::from_angle(-rotation).rotate(p.truncate() - *origin))
+        })
     };
     if !inside(s.start) || inside(s.end) {
         return None;
@@ -244,6 +277,48 @@ mod tests {
         let edge = issues[0].point.unwrap();
         assert!((edge.y - 450.0).abs() < 1e-3, "{edge}");
         assert_eq!(issues[1].nodes, [NodeId(100)]);
+    }
+
+    #[test]
+    fn a_beam_crossing_to_a_second_table_is_not_off_table() {
+        let (catalog, _) = Catalog::load_builtin();
+        let mut doc = laser_table(&catalog);
+        let part = |id: &str| catalog.get(id).cloned();
+        let a = DVec3::new(0.0, 0.0, 825.0);
+        let across = Trace { segments: vec![seg(100, a, a + DVec3::Y * 800.0, Some((9, "p")), None)] };
+        // One table only: the beam runs off its edge at y = 450.
+        assert!(kinds(&check(&doc, &part, &across, &[])).contains(&Kind::OffTable));
+        // A second table right behind the first catches it.
+        let mut second = doc.platforms[0].clone();
+        second.id = PlatformId(2);
+        second.position = DVec2::new(0.0, 900.0);
+        doc.platforms.push(second);
+        assert!(!kinds(&check(&doc, &part, &across, &[])).contains(&Kind::OffTable));
+        // A beam that ends in the gap beyond both still leaves.
+        let past = Trace { segments: vec![seg(100, a, a + DVec3::Y * 2000.0, Some((9, "p")), None)] };
+        assert!(kinds(&check(&doc, &part, &past, &[])).contains(&Kind::OffTable));
+    }
+
+    #[test]
+    fn an_empty_or_missing_cached_trace_is_recomputed() {
+        let (catalog, _) = Catalog::load_builtin();
+        let doc = laser_table(&catalog);
+        let part = |id: &str| catalog.get(id).cloned();
+        let fresh = check(&doc, &part, &lab_optics::trace_document(&doc, &part), &[]);
+        assert!(kinds(&fresh).contains(&Kind::OffTable));
+        let empty = Trace::default();
+        assert_eq!(check_cached(&doc, &part, Some(&empty), &[]), fresh);
+        assert_eq!(check_cached(&doc, &part, None, &[]), fresh);
+        // A usable cached trace is judged as given.
+        let a = DVec3::new(0.0, 0.0, 825.0);
+        let cached = Trace { segments: vec![seg(100, a, a + DVec3::Y * 50.0, Some((9, "p")), None)] };
+        assert!(!kinds(&check_cached(&doc, &part, Some(&cached), &[])).contains(&Kind::OffTable));
+    }
+
+    #[test]
+    fn unattached_is_only_a_note() {
+        assert!(Kind::Unattached.is_note());
+        assert!(![Kind::Blocked, Kind::Clipped, Kind::Collision, Kind::OffTable, Kind::BackReflection, Kind::HeightChange].iter().any(|k| k.is_note()));
     }
 
     #[test]

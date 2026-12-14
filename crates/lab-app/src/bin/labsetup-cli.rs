@@ -164,11 +164,17 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
 }
 
 /// The Setup Preflight list for `doc`. Mesh collisions and mesh-blocked beams need the 3D viewport,
-/// so only the checks that work from the optics and the document are run here.
-fn physics_lines(doc: &Document, catalog: &Catalog) -> Vec<String> {
+/// so only the checks that work from the optics and the document are run here. Returns the
+/// problems (they fail the check) and the notes (they don't).
+fn physics_lines(doc: &Document, catalog: &Catalog) -> (Vec<String>, Vec<String>) {
     let part = |id: &str| catalog.get(id).cloned();
     let trace = lab_optics::trace_document(doc, &part);
-    lab_app::preflight::check(doc, &part, &trace, &[]).iter().map(lab_app::preflight::Issue::line).collect()
+    let issues = lab_app::preflight::check(doc, &part, &trace, &[]);
+    let line = |i: &lab_app::preflight::Issue| i.line();
+    (
+        issues.iter().filter(|i| !i.kind.is_note()).map(line).collect(),
+        issues.iter().filter(|i| i.kind.is_note()).map(line).collect(),
+    )
 }
 
 fn main() -> ExitCode {
@@ -366,7 +372,8 @@ fn run(cmd: Cmd) -> Result<u8, String> {
         Cmd::Diff { a, b, json } => {
             let (doc_a, _) = load(&a)?;
             let (doc_b, _) = load(&b)?;
-            let d = lab_app::diff::diff(&doc_a, &doc_b);
+            let catalog = catalog();
+            let d = lab_app::diff::diff_with(&doc_a, &doc_b, &|id| catalog.get(id).cloned());
             if json {
                 println!("{}", serde_json::to_string_pretty(&lab_app::diff::to_json(&d)).map_err(|e| e.to_string())?);
             } else {
@@ -390,11 +397,17 @@ fn run(cmd: Cmd) -> Result<u8, String> {
                     problems.push(format!("node {} '{}': part '{}' is not in the catalog", n.id.0, n.name, n.part));
                 }
             }
+            let mut notes = Vec::new();
             if physics {
-                problems.extend(physics_lines(&doc, &catalog));
+                let (found, info) = physics_lines(&doc, &catalog);
+                problems.extend(found);
+                notes = info;
             }
             for p in &problems {
                 eprintln!("{}: {p}", path.display());
+            }
+            for n in &notes {
+                println!("{}: {n}", path.display());
             }
             if physics {
                 println!("note: mesh collisions and mesh-blocked beams are only checked in the 3D viewport");

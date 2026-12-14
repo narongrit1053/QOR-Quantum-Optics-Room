@@ -18,9 +18,14 @@ pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     let note = {
         let mut a = app.borrow_mut();
         let catalog = a.catalog.clone();
-        a.preflight = lab_app::preflight::check(&a.session.doc, &|id| catalog.get(id).cloned(), &a.beams, &a.collisions);
+        a.preflight = lab_app::preflight::check_cached(
+            &a.session.doc,
+            &|id| catalog.get(id).cloned(),
+            a.settings.show_beams.then_some(&a.beams),
+            &a.collisions,
+        );
         if !a.settings.show_beams {
-            "Beams are hidden: turn them on to check blocked beams and collisions."
+            "Beams are hidden: the beams were traced fresh, but only the 3D view can tell which are blocked by a part. Turn beams on for that."
         } else if ui.get_beams_stale() {
             "Beams are stale: Recalculate beams (View menu) to include parts that block them."
         } else {
