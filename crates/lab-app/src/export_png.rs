@@ -20,6 +20,12 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
         ui.set_export_open(false);
         choose_file(&ui, &a, width.max(1) as u32, height.max(1) as u32);
     });
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    ui.on_export_svg(move |holes, labels| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_export_open(false);
+        choose_svg_file(&ui, &a, holes, labels);
+    });
     let ui_weak = ui.as_weak();
     ui.on_export_cancel(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -31,9 +37,42 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
 /// Opens the export dialog (size), then the save dialog, then sends `ExportImage`.
 pub fn start(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     let (w, h) = app.borrow().viewport_size;
+    ui.set_export_svg_mode(false);
     ui.set_export_screen_width(w.max(16) as i32);
     ui.set_export_screen_height(h.max(16) as i32);
     ui.set_export_open(true);
+}
+
+/// Opens the export sheet in SVG top-view mode, then saves the vector drawing with no GPU capture.
+pub fn start_svg(ui: &AppWindow, _app: &Rc<RefCell<AppState>>) {
+    ui.set_export_svg_mode(true);
+    ui.set_export_open(true);
+}
+
+fn choose_svg_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, holes: bool, labels: bool) {
+    let (suggested, initial_dir) = {
+        let a = app.borrow();
+        (format!("{}.svg", a.session.title()), crate::files::initial_dir(&a))
+    };
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    dialogs::show_file_dialog_local(dialogs::owner_hwnd(ui.window()), DialogKind::SaveSvg { suggested }, initial_dir, move |result| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let text = match result {
+            DialogResult::Chosen(path) => {
+                let svg = {
+                    let st = a.borrow();
+                    lab_app::svg::top_view_svg(&st.session.doc, &st.catalog, &st.beams, lab_app::svg::SvgOptions { holes, labels })
+                };
+                match lab_file::atomic_write(&path, svg.as_bytes()) {
+                    Ok(()) => format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into())),
+                    Err(_) => "The SVG drawing could not be written.".to_string(),
+                }
+            }
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => return,
+            DialogResult::Failed(message) => message,
+        };
+        controller::show_toast(&ui, &a.borrow(), &text, false);
+    });
 }
 
 fn choose_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, width: u32, height: u32) {

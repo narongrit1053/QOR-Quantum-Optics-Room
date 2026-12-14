@@ -19,6 +19,8 @@ usage:
   labsetup-cli bom      <project> [-o out.csv]
   labsetup-cli validate <project> [--physics]
                         (--physics also lists beam and placement problems, as the Setup Preflight panel)
+  labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]
+                        (top view with beams, scale bar and legend; no GPU needed)
   labsetup-cli catalog  [--search <text>]
   labsetup-cli live     <command> [--pid N] [--doc TOKEN] [--json ARGS] [--arg value ...]
                         (drives the running app; see 'labsetup-cli live --help')
@@ -34,6 +36,7 @@ enum Cmd {
     List { path: PathBuf, json: bool },
     Bom { path: PathBuf, out: Option<PathBuf> },
     Validate { path: PathBuf, physics: bool },
+    ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool },
     Catalog { search: Option<String> },
     Live(Live),
     Mcp,
@@ -108,6 +111,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         return parse_live(rest).map(Cmd::Live);
     }
     let mut path = None;
+    let (mut holes, mut no_labels) = (false, false);
     let mut json = false;
     let mut physics = false;
     let mut out = None;
@@ -116,8 +120,10 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" if matches!(cmd.as_str(), "info" | "list") => json = true,
+            "--holes" if cmd == "export-svg" => holes = true,
+            "--no-labels" if cmd == "export-svg" => no_labels = true,
             "--physics" if cmd == "validate" => physics = true,
-            "-o" | "--output" if cmd == "bom" => out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?)),
+            "-o" | "--output" if matches!(cmd.as_str(), "bom" | "export-svg") => out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?)),
             "--search" if cmd == "catalog" => search = Some(it.next().ok_or("--search needs text")?.clone()),
             s if s.starts_with('-') => return Err(format!("unknown option '{s}' for '{cmd}'")),
             s if path.is_none() && cmd != "catalog" => path = Some(PathBuf::from(s)),
@@ -132,6 +138,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         "list" => Cmd::List { path: need(path)?, json },
         "bom" => Cmd::Bom { path: need(path)?, out },
         "validate" => Cmd::Validate { path: need(path)?, physics },
+        "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels },
         "catalog" => Cmd::Catalog { search },
         "mcp" if rest.is_empty() => Cmd::Mcp,
         "agents" => match rest {
@@ -328,6 +335,14 @@ fn run(cmd: Cmd) -> Result<u8, String> {
                 None => print!("{csv}"),
             }
         }
+        Cmd::ExportSvg { path, out, holes, labels } => {
+            let (doc, _) = load(&path)?;
+            let catalog = catalog();
+            let trace = lab_optics::trace_document(&doc, &|id: &str| catalog.get(id).cloned());
+            let svg = lab_app::svg::top_view_svg(&doc, &catalog, &trace, lab_app::svg::SvgOptions { holes, labels });
+            lab_file::atomic_write(&out, svg.as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("wrote {}", out.display());
+        }
         Cmd::Validate { path, physics } => {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let (doc, report) = match lab_file::decode_bytes(&bytes) {
@@ -396,6 +411,15 @@ mod tests {
         assert_eq!(parse(&args("validate x --physics")), Ok(Cmd::Validate { path: "x".into(), physics: true }));
         assert_eq!(parse(&args("validate x")), Ok(Cmd::Validate { path: "x".into(), physics: false }));
         assert!(parse(&args("bom x --physics")).is_err());
+        assert_eq!(
+            parse(&args("export-svg p -o o.svg --holes")),
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: true, labels: true })
+        );
+        assert_eq!(
+            parse(&args("export-svg p -o o.svg --no-labels")),
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false })
+        );
+        assert!(parse(&args("export-svg p")).is_err());
         assert!(parse(&[]).is_err());
         assert_eq!(parse(&args("mcp")), Ok(Cmd::Mcp));
         assert!(parse(&args("mcp extra")).is_err());

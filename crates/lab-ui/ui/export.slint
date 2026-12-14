@@ -24,34 +24,45 @@ component SizeField inherits Rectangle {
 
 export component ExportSheet inherits Rectangle {
     in property <bool> open;
+    in-out property <bool> svg-mode;
+    in-out property <bool> svg-holes: false;
+    in-out property <bool> svg-labels: true;
     // Viewport size in physical pixels; the default is twice that.
     in property <int> screen-width;
     in property <int> screen-height;
     callback export(int /* width */, int /* height */);
+    callback export-svg(bool /* holes */, bool /* labels */);
     callback cancel();
 
     property <string> error;
+    property <string> w-text;
+    property <string> h-text;
 
     background: root.open ? Theme.scrim : transparent;
     animate background { duration: 200ms; easing: ease-out; }
 
     function set-size(w: int, h: int) {
-        w-field.text = w;
-        h-field.text = h;
+        root.w-text = w;
+        root.h-text = h;
         root.error = "";
     }
     function do-export() {
-        if (!w-field.text.is-float() || !h-field.text.is-float()
-            || w-field.text.to-float() < 16 || h-field.text.to-float() < 16
-            || w-field.text.to-float() > 8192 || h-field.text.to-float() > 8192) {
+        if (root.svg-mode) {
+            root.export-svg(root.svg-holes, root.svg-labels);
+            return;
+        }
+        if (!root.w-text.is-float() || !root.h-text.is-float()
+            || root.w-text.to-float() < 16 || root.h-text.to-float() < 16
+            || root.w-text.to-float() > 8192 || root.h-text.to-float() > 8192) {
             root.error = "Width and height must be 16 to 8192 pixels.";
             return;
         }
-        root.export(w-field.text.to-float(), h-field.text.to-float());
+        root.export(root.w-text.to-float(), root.h-text.to-float());
     }
 
     changed open => {
         if (root.open) {
+            root.error = "";
             root.set-size(root.screen-width, root.screen-height);
             keys.focus();
         }
@@ -97,23 +108,23 @@ export component ExportSheet inherits Rectangle {
                 padding: 20px;
                 spacing: 10px;
                 Text {
-                    text: "Export image";
+                    text: root.svg-mode ? "Export SVG (Top View)" : "Export image";
                     color: Theme.text;
                     font-size: Theme.font-title;
                     font-weight: 650;
                 }
                 Text {
-                    text: "The current view as a PNG, in pixels.";
+                    text: root.svg-mode ? "Vector top-view drawing with beams, scale bar and legend." : "The current view as a PNG, in pixels.";
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
                 }
-                HorizontalLayout {
+                if !root.svg-mode: HorizontalLayout {
                     spacing: 8px;
-                    w-field := SizeField { enabled: root.open; }
+                    SizeField { text <=> root.w-text; enabled: root.open; }
                     Text { text: "×"; color: Theme.text-secondary; vertical-alignment: center; }
-                    h-field := SizeField { enabled: root.open; }
+                    SizeField { text <=> root.h-text; enabled: root.open; }
                 }
-                HorizontalLayout {
+                if !root.svg-mode: HorizontalLayout {
                     spacing: 8px;
                     PillButton {
                         label: "Screen";
@@ -131,7 +142,20 @@ export component ExportSheet inherits Rectangle {
                         clicked => { root.set-size(3840, 2160); }
                     }
                 }
-                if root.error != "": Text {
+                if root.svg-mode: HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        label: root.svg-holes ? "Hole grid: On" : "Hole grid: Off";
+                        enabled: root.open;
+                        clicked => { root.svg-holes = !root.svg-holes; }
+                    }
+                    PillButton {
+                        label: root.svg-labels ? "Part labels: On" : "Part labels: Off";
+                        enabled: root.open;
+                        clicked => { root.svg-labels = !root.svg-labels; }
+                    }
+                }
+                if !root.svg-mode && root.error != "": Text {
                     text: "⚠ " + root.error;
                     color: Theme.danger;
                     font-size: Theme.font-caption;

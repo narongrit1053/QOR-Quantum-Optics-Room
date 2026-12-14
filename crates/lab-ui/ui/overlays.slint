@@ -450,6 +450,11 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.export_png"); }
             }
             MenuRow {
+                label: "Export SVG…";
+                enabled: !root.busy;
+                clicked => { root.action("file.export_svg"); }
+            }
+            MenuRow {
                 label: "Settings…";
                 shortcut: "Ctrl+,";
                 clicked => { root.action("app.settings"); }

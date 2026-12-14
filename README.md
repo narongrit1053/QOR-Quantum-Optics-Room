@@ -73,7 +73,8 @@ labsetup-cli --help | --version
 labsetup-cli info     <project> [--json]   title, format version, counts (platforms, parts, constraints), load-report warnings
 labsetup-cli list     <project> [--json]   one line per part: id, name, vendor/part number, parent, position mm, rotation deg (Z-Y-X)
 labsetup-cli bom      <project> [-o out.csv]   same CSV the app's BOM export writes; stdout when no -o
-labsetup-cli validate <project>            load and report problems; exit 0 ok, 1 problems, 2 usage/IO error
+labsetup-cli validate <project> [--physics]  load and report problems (`--physics` checks beams & placement); exit 0 ok, 1 problems, 2 usage/IO error
+labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]  vector top-view SVG with beams, scale bar and legend (no GPU)
 labsetup-cli catalog  [--search <text>]    built-in + user catalog parts (vendor, part number, name)
 labsetup-cli live     <command> ...         drive the running app (see `labsetup-cli live --help`)
 labsetup-cli mcp                            MCP server on stdin/stdout: the live commands as tools for AI agents

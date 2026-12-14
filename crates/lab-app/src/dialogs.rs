@@ -39,6 +39,8 @@ pub enum DialogKind {
     SaveCsv { suggested: String },
     /// Choose a `.png` file to export to (POLA-66); `suggested` pre-fills the name field.
     SavePng { suggested: String },
+    /// Choose an `.svg` file to export to (vector top view).
+    SaveSvg { suggested: String },
 }
 
 /// What the user answered.
@@ -76,6 +78,7 @@ const ARCHIVE_FILTER: &str = "LabSetup project (*.labsetup)\0*.labsetup\0\0";
 const FOLDER_FILTER: &str = "Project folder\0*.*\0\0";
 const CSV_FILTER: &str = "CSV file (*.csv)\0*.csv\0\0";
 const PNG_FILTER: &str = "PNG image (*.png)\0*.png\0\0";
+const SVG_FILTER: &str = "SVG vector drawing (*.svg)\0*.svg\0\0";
 const ARCHIVE_EXTENSION: &str = "labsetup";
 
 /// Shows a modal file dialog owned by `owner` (an `HWND` as `isize`, because `HWND` is not
@@ -274,6 +277,7 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
             (wide(CSV_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("csv")), Some(suggested))
         }
         DialogKind::SavePng { suggested } => (wide(PNG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("png")), Some(suggested)),
+        DialogKind::SaveSvg { suggested } => (wide(SVG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("svg")), Some(suggested)),
     };
     // Shows which kind of save this is; both save kinds would otherwise be titled "Save As".
     let title = match kind {
@@ -311,7 +315,11 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
     let chosen = unsafe {
         match kind {
             DialogKind::Open | DialogKind::OpenSteps | DialogKind::OpenFolder => GetOpenFileNameW(&mut ofn),
-            DialogKind::SaveArchive { .. } | DialogKind::SaveFolder { .. } | DialogKind::SaveCsv { .. } | DialogKind::SavePng { .. } => GetSaveFileNameW(&mut ofn),
+            DialogKind::SaveArchive { .. }
+            | DialogKind::SaveFolder { .. }
+            | DialogKind::SaveCsv { .. }
+            | DialogKind::SavePng { .. }
+            | DialogKind::SaveSvg { .. } => GetSaveFileNameW(&mut ofn),
         }
     };
     if chosen == 0 {
@@ -342,7 +350,7 @@ mod tests {
 
     #[test]
     fn filters_are_double_nul_terminated() {
-        for filter in [OPEN_FILTER, STEP_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, PNG_FILTER] {
+        for filter in [OPEN_FILTER, STEP_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, CSV_FILTER, PNG_FILTER, SVG_FILTER] {
             // Non-empty (description, pattern) pairs, then the terminating empty string.
             let pairs = filter.strip_suffix("\0\0").unwrap_or_else(|| panic!("{filter:?}"));
             let parts: Vec<&str> = pairs.split('\0').collect();

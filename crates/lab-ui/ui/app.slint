@@ -371,9 +371,11 @@ export component AppWindow inherits Window {
     in property <string> paste-target;
     // POLA-66 export sheet.
     in property <bool> export-open;
+    in-out property <bool> export-svg-mode;
     in property <int> export-screen-width;
     in property <int> export-screen-height;
     callback export-png(int /* width */, int /* height */);
+    callback export-svg(bool /* holes */, bool /* labels */);
     callback export-cancel();
     in property <string> toast;
     // "" = no button
@@ -1939,9 +1941,11 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             open: root.export-open;
+            svg-mode <=> root.export-svg-mode;
             screen-width: root.export-screen-width;
             screen-height: root.export-screen-height;
             export(w, h) => { root.export-png(w, h); }
+            export-svg(holes, labels) => { root.export-svg(holes, labels); }
             cancel => { root.export-cancel(); }
         }
     }
