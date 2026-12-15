@@ -8,43 +8,45 @@ web
 
 ## Users
 
-Quantum-optics labs: physicists, graduate students and lab managers who plan optical-table experiments before they buy parts or bolt anything down. They come to this site to judge whether LabSetup fits that job and to download it.
+Quantum-optics labs: physicists, graduate students, researchers, and lab managers planning optical-table experiments before ordering parts or bolting hardware onto a table.
 
 ## Product Purpose
 
-LabSetup is a native, offline Windows app for designing quantum-optics lab setups: rooms, optical tables, breadboards and custom platforms, mounting hardware, optics and lasers, shown in 3D and as a dimensioned top view. Success is a lab that can lay out an experiment, check beam heights and clearances, and export a parts list before spending money or bench time.
+LabSetup (v0.0.18) is a free, MIT-licensed, offline Windows 10/11 64-bit desktop app (built with Rust, Slint, and Bevy on DirectX 12) for laying out quantum-optics setups in 3D and top view. Visitors come to judge whether LabSetup fits their bench planning workflow and to download the installer, portable ZIP, or sample scenes.
 
 ## Positioning
 
-A dedicated desktop planner for optical-table layouts that runs entirely offline, keeps projects as plain files on disk, traces the beam through the placed optics, and imports the vendor CAD (STEP) the lab already uses. It ships without vendor catalogs; users bring their own catalog JSON.
+A dedicated native Windows optical-table planner that runs 100% offline with plain `.labsetup` files on disk, traces laser beams through placed optics, runs 6 physics preflight checks before ordering, and integrates with 13 local AI coding agents via `labsetup-cli`.
 
 ## Operating Context
 
-- Windows 10 or 11, 64-bit, DirectX 12 GPU. Portable zip: unzip and run `labsetup.exe`; no installer, no network.
-- Projects are `.labsetup` files; sample projects live in `samples/` on this site.
-- Typical work: lay out a table, stack posts and mounts to a beam height, constrain parts to each other (mate, flush, concentric, angle), import Thorlabs-style STEP parts, export a CSV bill of materials and a PNG view.
+- **System:** Windows 10 or 11 (64-bit), GPU with DirectX 12, runs offline.
+- **Downloads:** MSI installer (`LabSetup-0.0.18.msi`, 57.0 MiB) and Portable ZIP (`LabSetup-v0.0.18-windows-x64.zip`, 68.2 MiB) on GitHub Releases (`narongrit1053/QOR-Quantum-Optics-Room`).
+- **Files:** Plain `.labsetup` scenes on disk (`samples/`), user catalog JSONs (`docs/CATALOG-FORMAT.md`), `stock.json` inventory tracking, vector top-view SVG export (`img/top-view.svg`), DXF platform outlines, and quantum-mode JSON (`docs/MODES-FORMAT.md`, `examples/modes_to_qutip.py`).
 
 ## Capabilities and Constraints
 
-- 3D, Top and Split views; beam tracing; part library with search and filters; drag-and-drop placement onto table holes; constraints with a per-part relationships tree; custom platform outlines; room editor with doors and windows; STEP / URL / folder import; CSV and PNG export; `labsetup-cli` for project files.
-- Free download, closed source. Do not claim open source.
-- Early preview: pre-release v0.0.x builds. Expect rough edges and changes between versions; say so plainly.
-- Releases are published on GitHub (`narongrit1053/QOR-Quantum-Optics-Room`) as a Windows x64 portable zip.
+- **v0.0.18 capabilities:** 3D / Top / Split views; Setup Preflight (`labsetup-cli validate --physics`) checking blocked beams, >70% aperture fill, overlapping parts, beams leaving table, back-reflections into a laser, and >1 mm beam-height shifts; Aim Mirror to 0.01 mm, Beam Profile chart, fiber coupling readout, lens focal length & beamsplitter ratio controls; Parts List drawer (`stock.json` + CSV export); `File > Compare with`; 13-agent `labsetup-cli` integration; top-view SVG export; searchable part library (`OR` via `,`, `AND` via `+`); DXF custom platform import with exclusion zones; QuTiP quantum modes JSON export.
+- **License:** Free and open source under the MIT License (`https://github.com/narongrit1053/QOR-Quantum-Optics-Room`).
+- **Early preview:** v0.0.18 is an early preview build (released 15 December 2026); state plainly to expect rough edges and changes between versions.
+- **Generic parts rule:** Use generic optical part names across copy and omit Thorlabs part numbers and `parts-list.csv` links from the public website. On `img/parts-list.webp`, the 7 vendor/SKU tokens are softly blurred while generic descriptions and counts stay sharp.
 
 ## Brand Commitments
 
-- Name: LabSetup.
-- Thorlabs is a trademark of Thorlabs, Inc.; LabSetup is not affiliated with Thorlabs. Keep this notice wherever Thorlabs is named.
+- **Name:** LabSetup.
+- **Logo:** Exact unchanged `img/favicon.svg` (`app-icon.svg` from LabSetup) paired with live `LabSetup` text.
+- **Typeface:** Self-hosted `Geist` (`fonts/geist-latin.woff2`, SIL OFL 1.1 in `fonts/OFL.txt`).
+- **Attribution & Trademark:** "Built with Rust, Slint & Bevy" and "Thorlabs is a trademark of Thorlabs, Inc.; LabSetup is not affiliated with Thorlabs."
 
 ## Evidence on Hand
 
-- Screenshots in `img/` (from the v0.0.1 and v0.0.2 builds): hero, top view, split view, catalog, library search, stack builder, custom platform, room editor, constraints, vendor parts, PNG export.
-- Sample projects and an example parts list in `samples/`.
-- No testimonials, user counts, publications or institutional endorsements exist. Do not invent any.
+- Real v0.0.18 Windows dark-theme WebP captures in `img/`: `hero.webp`, `hero-narrow.webp`, `preflight.webp`, `beam-tools.webp`, `parts-list.webp`, `compare.webp`, `connect-agents.webp`, `top-view-render.webp`, and `library.webp`, plus `img/top-view.svg` and `img/og.jpg`.
+- Four `.labsetup` sample scenes in `samples/`.
+- No testimonials, user counts, publications, or institutional endorsements exist. Do not invent any.
 
 ## Product Principles
 
-1. Offline and local: nothing leaves the user's machine.
-2. Show the real app: real screenshots and real sample files, not mockups.
-3. Honest about maturity: an early preview, stated up front.
-4. Lab vocabulary: beam height, hole grid, post stack, mount; written for people who work at an optical table.
+1. **Offline and local:** Projects and calculations stay on the user's machine.
+2. **Real product proof:** Real v0.0.18 screenshots and real `.labsetup` samples lead every claim.
+3. **Honest preview:** State early-preview status, MIT license, and Windows/DirectX 12 requirements plainly.
+4. **Optical-bench vocabulary:** Speak clearly in beam height, hole grid, aperture fill, fiber coupling, and back-reflection.

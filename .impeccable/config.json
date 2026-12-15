@@ -4,16 +4,10 @@
     "ignoreFiles": [],
     "ignoreValues": [
       {
-        "rule": "design-system-font",
-        "value": "ui variable text\",\"segoe ui\",system-ui,sans-serif",
-        "createdAt": "2026-11-26T06:35:58.850Z",
-        "reason": "Claude: pre-existing style.css:36 fallback stack, documented in DESIGN.md typography (Geist, Segoe UI Variable Text, Segoe UI, system-ui)"
-      },
-      {
-        "rule": "design-system-font",
-        "value": "code\",consolas,monospace",
-        "createdAt": "2026-11-26T06:35:58.980Z",
-        "reason": "Claude: pre-existing style.css:48 code font fallback (Cascadia Code, Consolas), unchanged by this edit"
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-15T14:52:48.385Z",
+        "reason": "User explicitly chose Geist to match the original site"
       }
     ]
   }

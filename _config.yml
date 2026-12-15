@@ -1,1 +1,1 @@
-exclude: [PRODUCT.md, DESIGN.md]
+exclude: [PRODUCT.md, DESIGN.md, .impeccable]
