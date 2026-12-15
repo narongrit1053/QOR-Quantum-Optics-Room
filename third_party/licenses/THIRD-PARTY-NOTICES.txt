@@ -1,0 +1,36 @@
+LabSetup third-party notices
+============================
+
+LabSetup itself is MIT licensed. It uses the components below. Each licence text sits in this
+folder, next to this file.
+
+Slint (UI toolkit)
+  Used under the Slint Royalty-free Desktop, Mobile, and Web Applications License. The
+  "Made with Slint" credit is shown in Help > About & Licenses. https://slint.dev
+
+Skia (2D rendering, linked through Slint)
+  BSD-3-Clause. skia-LICENSE.txt. https://skia.org
+
+DirectX Shader Compiler, dxcompiler.dll (3D rendering)
+  LLVM Release License (University of Illinois/NCSA), shipped as dxc-LICENSE.txt in the
+  program folder. https://github.com/microsoft/DirectXShaderCompiler
+
+Inter font
+  SIL Open Font License 1.1. Inter-OFL.txt. https://rsms.me/inter
+
+step2glb (STEP import helper, program folder "step2glb")
+  Built on Open CASCADE Technology: LGPL-2.1 with the OCCT exception. The texts are next to
+  the DLLs in the step2glb folder (LICENSE_LGPL_21.txt, OCCT_LGPL_EXCEPTION.txt). The Open
+  CASCADE DLLs are loaded dynamically, so you can replace them. Source: https://dev.opencascade.org
+  Helper libraries bundled next to it:
+    FreeType (freetype.dll)            FreeType License.       freetype-FTL.txt
+    FreeImage (FreeImage.dll)          FreeImage Public Licence 1.0.  freeimage-license-fipl.txt
+    FFmpeg (avcodec, avformat, avutil, swscale)   LGPL-2.1.    FFmpeg-COPYING.LGPLv2.1.txt
+    oneTBB (tbb12.dll)                 Apache-2.0.             oneTBB-LICENSE.txt
+    jemalloc (jemalloc.dll)            BSD-2-Clause.           jemalloc-COPYING.txt
+    OpenVR (openvr_api.dll)            BSD-3-Clause.           openvr-LICENSE.txt
+
+Rust crates
+  Bevy, glam, serde, zip, blake3 and the other Rust libraries are MIT, Apache-2.0, BSD, Zlib,
+  ISC or similar licences. Their names and licences are listed in Cargo.lock and each crate's
+  own manifest.

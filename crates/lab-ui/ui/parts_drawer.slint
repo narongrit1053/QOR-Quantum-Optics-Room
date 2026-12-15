@@ -1,0 +1,162 @@
+// Non-blocking Parts List drawer: BOM rows with click-to-highlight, vendor links,
+// per-user stock and unit prices (stored in %APPDATA%\LabSetup\stock.json), and to-order CSV export.
+
+import { Theme } from "theme.slint";
+import { Panel, PillButton, IconButton } from "components.slint";
+import { NumberField } from "fields.slint";
+import { PartListRow } from "types.slint";
+
+export component PartsDrawer inherits Panel {
+    in property <bool> open;
+    in property <[PartListRow]> rows;
+    in property <string> summary;
+    callback select(int);
+    callback set-stock(int, string) -> bool;
+    callback set-price(int, string) -> bool;
+    callback open-url(string);
+    callback export-order();
+    callback close();
+
+    visible: root.open;
+
+    // Absorb pointer clicks on the drawer itself without blocking the viewport outside it.
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Parts List";
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 650;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: "×";
+                size: 26px;
+                icon-size: 14px;
+                clicked => { root.close(); }
+            }
+        }
+
+        // Column headers
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            Text { text: "Part"; color: Theme.text-tertiary; font-size: Theme.font-caption; horizontal-stretch: 1; }
+            Text { text: "Need"; width: 38px; color: Theme.text-tertiary; font-size: Theme.font-caption; horizontal-alignment: right; }
+            Text { text: "Stock"; width: 58px; color: Theme.text-tertiary; font-size: Theme.font-caption; horizontal-alignment: right; }
+            Text { text: "Order"; width: 40px; color: Theme.text-tertiary; font-size: Theme.font-caption; horizontal-alignment: right; }
+            Text { text: "Unit $"; width: 72px; color: Theme.text-tertiary; font-size: Theme.font-caption; horizontal-alignment: right; }
+            Rectangle { width: 26px; }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: false;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                spacing: 4px;
+                if root.rows.length == 0: Text {
+                    text: "No parts or platforms in this project yet.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-body;
+                }
+                for row[i] in root.rows: Rectangle {
+                    border-radius: 7px;
+                    background: row-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-1;
+                    row-touch := TouchArea {
+                        clicked => { root.select(i); }
+                    }
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
+                            Text {
+                                text: row.part-number != "" ? row.vendor + " " + row.part-number + " · " + row.name : row.vendor + " · " + row.name;
+                                color: Theme.text;
+                                font-size: Theme.font-body;
+                                overflow: elide;
+                            }
+                            if row.spec != "": Text {
+                                text: row.spec;
+                                color: Theme.text-tertiary;
+                                font-size: Theme.font-caption;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: row.needed;
+                            width: 38px;
+                            color: Theme.text;
+                            font-size: Theme.font-body;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        NumberField {
+                            id: "parts.stock." + i;
+                            value: row.on-hand;
+                            field-width: 58px;
+                            committed(_, t) => { return root.set-stock(i, t); }
+                        }
+                        Text {
+                            text: row.to-order;
+                            width: 40px;
+                            color: row.to-order > 0 ? Theme.warning : Theme.text-tertiary;
+                            font-size: Theme.font-body;
+                            font-weight: row.to-order > 0 ? 700 : 400;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        NumberField {
+                            id: "parts.price." + i;
+                            value: row.unit-price;
+                            placeholder: "—";
+                            field-width: 72px;
+                            committed(_, t) => { return root.set-price(i, t); }
+                        }
+                        if row.url != "": IconButton {
+                            icon: "↗";
+                            size: 26px;
+                            icon-size: 13px;
+                            clicked => { root.open-url(row.url); }
+                        }
+                        if row.url == "": Rectangle { width: 26px; height: 26px; }
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.summary;
+            color: Theme.text-secondary;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            PillButton {
+                label: "Export To-Order CSV…";
+                clicked => { root.export-order(); }
+            }
+            PillButton {
+                label: "Close";
+                primary: true;
+                clicked => { root.close(); }
+            }
+        }
+    }
+}

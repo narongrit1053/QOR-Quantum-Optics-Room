@@ -35,8 +35,38 @@ pub struct Resolved {
 /// Node params of a laser that the inspector's Beam section edits (`beams.rs` PARAMS + on/off).
 pub const LASER_PARAMS: &[&str] =
     &["beam_wavelength_nm", "beam_waist_mm", "beam_m2", "beam_on", "beam_pol_angle_deg", "beam_pol_ellipticity_deg"];
-/// Angle params of waveplate and isolator parts.
-pub const OPTIC_PARAMS: &[&str] = &["wp_angle_deg", "iso_angle_deg"];
+/// Optic overrides of waveplates, isolators, lenses, splitters, polarizers, dichroics, AOMs and fibers.
+pub const OPTIC_PARAMS: &[&str] = &[
+    "wp_angle_deg",
+    "iso_angle_deg",
+    "focal_length_mm",
+    "bs_reflect",
+    "pol_angle_deg",
+    "dichroic_cutoff_nm",
+    "dichroic_reflect_above",
+    "aom_deflection_deg",
+    "aom_efficiency",
+    "linked_to",
+    "fiber_mfd_mm",
+    "detector_efficiency",
+];
+
+/// Whether `key` (one of [`OPTIC_PARAMS`]) applies to a part with these optical port kinds.
+fn optic_param_applies(key: &str, def: &PartDef) -> bool {
+    let has = |f: &dyn Fn(PortKind) -> bool| def.optical_ports.iter().any(|p| f(PortKind::of(&p.kind, def)));
+    match key {
+        "wp_angle_deg" => has(&|k| matches!(k, PortKind::Hwp | PortKind::Qwp)),
+        "iso_angle_deg" => has(&|k| k == PortKind::Isolator),
+        "focal_length_mm" => has(&|k| k == PortKind::Lens),
+        "bs_reflect" => has(&|k| k == PortKind::Bs),
+        "pol_angle_deg" => has(&|k| k == PortKind::Polarizer),
+        "dichroic_cutoff_nm" | "dichroic_reflect_above" => has(&|k| k == PortKind::Dichroic),
+        "aom_deflection_deg" | "aom_efficiency" => has(&|k| k == PortKind::Aom),
+        "linked_to" | "fiber_mfd_mm" => def.optical_ports.iter().any(|p| p.kind == "fiber"),
+        "detector_efficiency" => def.optical_ports.iter().any(|p| p.kind == "detector"),
+        _ => false,
+    }
+}
 
 const PAINT: [u8; 3] = [210, 210, 205];
 
@@ -144,10 +174,7 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
                     matches!(&d.geometry, Geometry::Parametric { params, .. } if params.contains_key(k))
                         || (LASER_PARAMS.contains(&k)
                             && d.optical_ports.iter().any(|p| PortKind::of(&p.kind, d) == PortKind::Source))
-                        || (k == "wp_angle_deg"
-                            && d.optical_ports.iter().any(|p| matches!(PortKind::of(&p.kind, d), PortKind::Hwp | PortKind::Qwp)))
-                        || (k == "iso_angle_deg"
-                            && d.optical_ports.iter().any(|p| PortKind::of(&p.kind, d) == PortKind::Isolator))
+                        || optic_param_applies(k, d)
                 })
             };
             let mut merged = n.params.clone();
@@ -178,6 +205,54 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
             }
             let ids = nodes.iter().map(|i| NodeId(*i)).collect();
             (lab_core::remove_nodes_command(ctx.doc, ids), format!("Agent: remove {} parts", nodes.len()), None)
+        }
+        WriteRequest::AimMirror { node: id, target, point, hole, platform } => {
+            let n = node(ctx, *id)?;
+            let target = match (target, point, hole) {
+                (Some(t), None, None) if platform.is_none() => crate::aim::Target::Node(node(ctx, *t)?.id),
+                (None, Some(p), None) if platform.is_none() => crate::aim::Target::Point(DVec3::from(*p)),
+                (None, None, Some(h)) => {
+                    let pid = match platform {
+                        Some(p) => {
+                            let id = PlatformId(*p);
+                            ctx.doc.platform(id).ok_or_else(|| err(ErrorCode::NotFound, format!("no platform {p}")))?;
+                            id
+                        }
+                        None => ctx
+                            .doc
+                            .root_platform(n.id)
+                            .or_else(|| (ctx.doc.platforms.len() == 1).then(|| ctx.doc.platforms[0].id))
+                            .ok_or_else(|| err(ErrorCode::BadRequest, "aim_mirror with hole needs 'platform' when there are several platforms"))?,
+                    };
+                    let p = ctx.doc.platform(pid).ok_or_else(|| err(ErrorCode::NotFound, format!("no platform {}", pid.0)))?;
+                    let holes = (ctx.holes)(pid).ok_or_else(|| err(ErrorCode::Refused, format!("platform {} has no holes", p.name)))?;
+                    let local = match h {
+                        HoleArg::Label(s) => {
+                            let r: HoleRef = s.parse().map_err(|e| err(ErrorCode::BadRequest, e))?;
+                            holes.hole_at(r).ok_or_else(|| err(ErrorCode::NotFound, format!("no hole {r} on platform {}", p.name)))?
+                        }
+                        HoleArg::Index([i, j]) => {
+                            let idx = LatticeIndex { i: *i, j: *j };
+                            holes
+                                .contains(idx)
+                                .then(|| holes.position(idx))
+                                .ok_or_else(|| err(ErrorCode::NotFound, format!("no hole [{i},{j}] on platform {}", p.name)))?
+                        }
+                    };
+                    let (origin, rot_z) = ctx.doc.platform_pose(pid).ok_or_else(|| err(ErrorCode::Refused, "platform has no pose"))?;
+                    let world = origin + DQuat::from_rotation_z(rot_z) * local.extend(0.0);
+                    crate::aim::Target::Point(world)
+                }
+                _ => {
+                    return Err(err(
+                        ErrorCode::BadRequest,
+                        "aim_mirror needs one of target (node id), hole (with optional platform), or point [x,y,z]",
+                    ))
+                }
+            };
+            let part = |p: &str| ctx.catalog.get(p).cloned();
+            let aim = crate::aim::aim_mirror(ctx.doc, &part, n.id, target).map_err(|m| err(ErrorCode::Refused, m))?;
+            (aim.command, format!("Agent: {}", aim.label), Some(SelectionTarget::Node(n.id)))
         }
         WriteRequest::Undo | WriteRequest::Redo => {
             return Err(err(ErrorCode::BadRequest, "undo and redo are handled by the app"));
@@ -1157,5 +1232,41 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
                 }
             }
         }
+    }
+
+    #[test]
+    fn aim_mirror_targets_node_or_hole() {
+        let mut doc = lab_core::sample::demo_document();
+        let catalog = catalog();
+        let m1 = doc.nodes.iter().find(|n| n.name == "M1").unwrap().id;
+        let m2 = doc.nodes.iter().find(|n| n.name == "M2").unwrap().id;
+        let pid = doc.platforms[0].id;
+        let holes = Rc::new(lab_core::compute_holes(doc.platform(pid).unwrap()).unwrap());
+        let root = crate::views::set_root(&doc, m1);
+        let n = doc.node(root).unwrap().clone();
+        Command::SetPlacement { id: root, position: n.position, rotation: DQuat::from_rotation_z(0.08) * n.rotation }
+            .apply(&mut doc)
+            .unwrap();
+
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let get_holes = |id: PlatformId| (id == pid).then(|| holes.clone());
+        let ctx = Ctx { doc: &doc, catalog: &catalog, holes: &get_holes, features: &Plane, trace: &trace, bundles: &[] };
+        let r = resolve(
+            &WriteRequest::AimMirror { node: m1.0, target: Some(m2.0), point: None, hole: None, platform: None },
+            &ctx,
+        )
+        .unwrap();
+        let mut aimed = doc.clone();
+        r.command.apply(&mut aimed).unwrap();
+        let after = lab_optics::trace_document(&aimed, &|p| catalog.get(p).cloned());
+        assert!(after.radius_at(m2).is_some(), "target M2 should be hit after live aim_mirror");
+
+        let r2 = resolve(
+            &WriteRequest::AimMirror { node: m1.0, target: None, point: None, hole: Some(HoleArg::Label("C5".into())), platform: None },
+            &ctx,
+        )
+        .unwrap();
+        assert!(matches!(r2.command, Command::SetPlacement { .. } | Command::SetAttach { .. }));
+        assert!(resolve(&WriteRequest::AimMirror { node: m1.0, target: Some(m2.0), point: Some([0.0, 0.0, 0.0]), hole: None, platform: None }, &ctx).is_err());
     }
 }

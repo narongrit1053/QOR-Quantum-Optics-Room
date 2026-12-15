@@ -4,13 +4,21 @@
 //! and UI view-models. Free of Slint runtime types, windowing and GPU dependencies.
 
 pub mod agents;
+pub mod aim;
 pub mod block_move;
 pub mod bundle;
 pub mod bom_rows;
+pub mod diff;
+pub mod dxf;
 pub mod edit;
 pub mod live;
+pub mod modes;
 pub mod multi_select;
+pub mod preflight;
+pub mod profile;
 pub mod session;
+pub mod stock;
+pub mod svg;
 pub mod views;
 
 pub use edit::*;

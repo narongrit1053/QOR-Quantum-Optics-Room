@@ -65,6 +65,11 @@ fn find(part: &str) -> Option<BookItem> {
     with_db(|db| db.find(part))
 }
 
+/// Product page URL from the local catalog database for `part`, if present and non-empty.
+pub fn find_url(part: &str) -> Option<String> {
+    find(part).map(|b| b.url).filter(|u| !u.is_empty())
+}
+
 fn list_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("LabSetup").join("catalog-list.json"))
 }

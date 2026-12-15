@@ -90,6 +90,7 @@ fn show_sheet(ui: &AppWindow, title: &str, lines: Vec<ChangelogLine>, button: &s
     ui.set_changelog_lines(ModelRc::new(VecModel::from(lines)));
     ui.set_changelog_button(button.into());
     ui.set_changelog_busy(false);
+    ui.set_changelog_about(false);
     ui.set_changelog_open(true);
 }
 
@@ -100,6 +101,28 @@ fn text(s: &str) -> Vec<ChangelogLine> {
 pub fn show_whats_new(ui: &AppWindow) {
     show_sheet(ui, &format!("What's new in LabSetup {CURRENT}"), lines(CHANGELOG), "");
 }
+
+/// Help > About & Licenses: version, the Slint credit (drawn by the sheet), third-party notices.
+pub fn show_about(ui: &AppWindow) {
+    let rows = std::iter::once(ChangelogLine { text: format!("Version {CURRENT}. MIT licensed.").into(), heading: false })
+        .chain(NOTICES.iter().flat_map(|(head, body)| {
+            [ChangelogLine { text: (*head).into(), heading: true }, ChangelogLine { text: (*body).into(), heading: false }]
+        }))
+        .collect();
+    show_sheet(ui, "About LabSetup", rows, "");
+    ui.set_changelog_about(true);
+}
+
+/// Third-party notices; the full licence texts are in the `licenses` folder of the install.
+const NOTICES: &[(&str, &str)] = &[
+    ("Slint", "User interface, used under the Slint Royalty-free Desktop, Mobile, and Web Applications License. slint.dev"),
+    ("Skia", "2D rendering, BSD-3-Clause. skia.org"),
+    ("DirectX Shader Compiler", "3D rendering (dxcompiler.dll), LLVM Release License (University of Illinois/NCSA). dxc-LICENSE.txt"),
+    ("Inter font", "SIL Open Font License 1.1."),
+    ("step2glb and Open CASCADE", "STEP import helper. Open CASCADE Technology is LGPL-2.1 with the OCCT exception and is loaded as DLLs you can replace. Helper libraries: FreeType (FreeType License), FreeImage (FreeImage Public Licence 1.0), FFmpeg (LGPL-2.1), oneTBB (Apache-2.0), jemalloc (BSD-2-Clause), OpenVR (BSD-3-Clause)."),
+    ("Rust libraries", "Bevy, glam, serde and others, under MIT, Apache-2.0, BSD, Zlib or similar licences (see Cargo.lock)."),
+    ("Licence texts", "Every licence text is in the licenses folder next to labsetup.exe, with THIRD-PARTY-NOTICES.txt."),
+];
 
 /// After the first frame: What's new once per version, then the daily update check.
 pub fn startup(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {

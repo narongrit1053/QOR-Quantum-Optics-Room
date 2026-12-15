@@ -179,6 +179,12 @@ export struct ChangelogLine {
     heading: bool,
 }
 
+// One Setup Preflight issue: its kind label and the sentence.
+export struct PreflightRow {
+    kind: string,
+    text: string,
+}
+
 export struct PaletteItem {
     id: string,
     title: string,
@@ -194,4 +200,25 @@ export struct CatalogRow {
     badge: string,
     selected: bool,
     thumb: image,
+}
+
+// One row of the in-app Parts List drawer.
+export struct PartListRow {
+    vendor: string,
+    part-number: string,
+    name: string,
+    spec: string,
+    needed: int,
+    on-hand: string,
+    to-order: int,
+    unit-price: string,
+    url: string,
+}
+
+// One row of the `File > Compare with…` drawer.
+export struct CompareRow {
+    kind: string,
+    title: string,
+    detail: string,
+    selectable: bool,
 }

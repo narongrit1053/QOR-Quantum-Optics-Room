@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.18
+
+- **Setup Preflight.** One list of beam and placement problems: blocked beams, beams that fill more than 70% of an optic's clear aperture, overlapping parts, beams leaving the table, back-reflections into a laser and beam-height changes over 1 mm. Click an entry to select and frame the part. Open it from the command list or the project menu; `labsetup-cli validate --physics` prints the same list (exit code 1 on problems). Unattached parts are shown as a note, not a problem.
+- **Parts List drawer.** Build the order list inside the app, with platform presets, a `stock.json` of what you already own and a to-order CSV.
+- **Editable optics and four new optic parts.** Set a lens focal length (negative allowed) or a beam splitter reflect ratio in the inspector. New parts: dichroic mirror, linear polarizer, AOM (first order) and a fiber link to an output collimator.
+- **Beam profile chart and fiber coupling readout,** beam height shown when you hover a beam, and **Aim Mirror**, which turns a mirror until the beam hits a chosen point (to 0.01 mm; it reports an error and leaves the mirror alone if it cannot get there).
+- **Vector top-view SVG export** in the app and the CLI. The page is sized from the setup and open beam ends are clipped.
+- **Compare two project versions** with *File > Compare with* or `labsetup-cli diff`: parts, platforms, beam sources and constraints.
+- **DXF outline import** for custom platforms, with exclusion zones; handles open outlines by joining endpoints and mirrored (extrusion 210) drawings.
+- **Quantum modes JSON export** (*File > Export Quantum Modes*, `labsetup-cli export-modes`) with a format spec (`docs/MODES-FORMAT.md`) and a QuTiP example. The AOM frequency shift is not part of the export.
+- **About & Licenses dialog** with the version and third-party notices; licence texts also ship in the installer.
+- **Search hint** in the parts search boxes: a comma means OR, a plus means AND.
+- **Safer CSV.** The parts list and order exports no longer let a cell start with a spreadsheet formula character.
+
 ## v0.0.17
 
 - **Fixed: beams stopped at their own mirror mount.** A beam hitting a mirror on a kinematic mount (KM05, KM100, KM200) stopped just short of the mirror after opening a project or clicking *Recalculate*. A mirror's own mount, post and base no longer block its beam.

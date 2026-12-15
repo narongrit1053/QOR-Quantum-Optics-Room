@@ -4,17 +4,28 @@
 //! Gaussian q-parameter carried per segment (ABCD, 1/e² radius `w`). Units: mm, radians, room
 //! frame (+Z up). Pure and deterministic: the viewport and the app call the same functions.
 
+pub mod coupling;
 pub mod pol;
 
-use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::{DAffine3, DQuat, DVec3};
 use lab_core::part::{ParamValue, PartDef};
 use lab_core::{Document, NodeId, Shape};
-pub use pol::{field_from, horizontal, isolator, mirror, pbs, plate_axis, polarization_of, waveplate, Field, Polarization};
+pub use pol::{field_from, horizontal, isolator, mirror, pbs, plate_axis, polarizer, polarization_of, waveplate, Field, Polarization};
 
 /// Port radius when a part gives no clear aperture.
 pub const DEFAULT_RADIUS: f64 = 12.7;
+/// Fraction of power a beam splitter reflects when the node gives no `bs_reflect`.
+pub const DEFAULT_REFLECT: f64 = 0.5;
+/// First-order power fraction of an AOM when the node gives no `aom_efficiency`.
+pub const DEFAULT_AOM_EFFICIENCY: f64 = 0.8;
+/// AOM first-order deflection when the node gives no `aom_deflection_deg`.
+pub const DEFAULT_AOM_DEFLECTION_DEG: f64 = 2.0;
+/// Dichroic cutoff when the node gives no `dichroic_cutoff_nm`.
+pub const DEFAULT_CUTOFF_NM: f64 = 650.0;
+/// Collimated beam diameter an output fiber collimator emits when the coupler gives no `fiber_mfd_mm`.
+pub const DEFAULT_FIBER_MFD: f64 = 1.0;
 /// Lens focal length when a lens gives no `focal_length_mm`.
 pub const DEFAULT_FOCAL_LENGTH: f64 = 100.0;
 /// Most segments traced per source; then the trace stops.
@@ -23,6 +34,8 @@ pub const MAX_SEGMENTS: usize = 64;
 pub const MAX_SEGMENT_LENGTH: f64 = 5000.0;
 /// Rays weaker than this (fraction of source power) are dropped.
 pub const MIN_POWER: f64 = 1e-4;
+/// A beam wider than this fraction of an optic's clear aperture counts as clipped.
+pub const CLIP_FRACTION: f64 = 0.7;
 const EPS: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +43,7 @@ pub enum PortKind {
     Source,
     Mirror,
     Lens,
-    /// 50/50 non-polarizing beam splitter.
+    /// Non-polarizing beam splitter: reflects `ratio` of the power (default 50/50).
     Bs,
     /// Polarizing beam splitter: p transmits, s reflects.
     Pbs,
@@ -38,6 +51,12 @@ pub enum PortKind {
     Qwp,
     /// Faraday isolator: polarizer at `angle_deg`, 45° Faraday rotation, analyzer at `angle_deg + 45°`; the return pass is blocked.
     Isolator,
+    /// Ideal linear polarizer: passes the component along `angle_deg`.
+    Polarizer,
+    /// Ideal dichroic mirror: reflects below `cutoff_nm` (above it when `reflect_above`), transmits the rest.
+    Dichroic,
+    /// AOM: first order (`ratio` of the power) turns by `angle_deg` about the lab vertical; the rest continues.
+    Aom,
     /// Iris, legacy waveplate, anything unknown: the beam passes unchanged.
     Pass,
     /// Dump, detector, fiber: the beam ends here.
@@ -55,6 +74,9 @@ impl PortKind {
             "hwp" => PortKind::Hwp,
             "qwp" => PortKind::Qwp,
             "isolator" => PortKind::Isolator,
+            "polarizer" => PortKind::Polarizer,
+            "dichroic" => PortKind::Dichroic,
+            "aom" => PortKind::Aom,
             "dump" | "detector" | "fiber" => PortKind::Stop,
             _ => PortKind::Pass,
         }
@@ -85,8 +107,15 @@ pub struct Port {
     pub normal: DVec3,
     pub radius: f64,
     pub focal_length: Option<f64>,
-    /// Plate or isolator axis angle from the lab horizontal, degrees.
+    /// Plate, polarizer or isolator axis angle from the lab horizontal, or the AOM deflection, degrees.
     pub angle_deg: f64,
+    /// Beam splitter reflectance or AOM first-order efficiency, 0 to 1.
+    pub ratio: f64,
+    /// Dichroic cutoff wavelength, nm, and which side reflects.
+    pub cutoff_nm: f64,
+    pub reflect_above: bool,
+    /// Fiber coupler linked to an output collimator: the node, and the radius (mm) of the beam it emits.
+    pub link: Option<(NodeId, f64)>,
     /// Horizontal fallback where the port normal is vertical.
     pub frame_x: DVec3,
 }
@@ -142,6 +171,38 @@ impl Trace {
     /// 1/e² radius where the beam first hits `node`.
     pub fn radius_at(&self, node: NodeId) -> Option<f64> {
         self.segments.iter().find(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == node)).map(|s| s.w_end)
+    }
+}
+
+/// A beam that is too wide for the optic it hits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub node: NodeId,
+    pub port: String,
+    /// Beam diameter 2w and clear aperture 2r at the hit, mm.
+    pub beam_diameter: f64,
+    pub aperture: f64,
+}
+
+impl Trace {
+    /// Optics whose clear aperture is narrower than `beam diameter / CLIP_FRACTION`: the worst pass per
+    /// port. Sources and stops (dumps, detectors, fibers) do not clip.
+    pub fn clipped(&self, ports: &[Port]) -> Vec<Clip> {
+        let mut out: Vec<Clip> = Vec::new();
+        for s in &self.segments {
+            let Some((node, name)) = &s.hit else { continue };
+            let Some(p) = ports.iter().find(|p| p.node == *node && p.port == *name) else { continue };
+            let (d, a) = (2.0 * s.w_end, 2.0 * p.radius);
+            if matches!(p.kind, PortKind::Source | PortKind::Stop) || d <= CLIP_FRACTION * a {
+                continue;
+            }
+            match out.iter_mut().find(|c| c.node == *node && c.port == *name) {
+                Some(c) if c.beam_diameter >= d => {}
+                Some(c) => c.beam_diameter = d,
+                None => out.push(Clip { node: *node, port: name.clone(), beam_diameter: d, aperture: a }),
+            }
+        }
+        out
     }
 }
 
@@ -249,6 +310,7 @@ impl Beam {
 }
 
 struct Ray {
+    wavelength_nm: f64,
     origin: DVec3,
     dir: DVec3,
     beam: Beam,
@@ -287,7 +349,7 @@ pub fn trace_with(
         let from = ports.iter().position(|p| p.node == s.node && p.kind == PortKind::Source);
         let field = field_from(s.pol, dir, horizontal(dir, s.frame_x));
         let beam = Beam { re: 0.0, im: zr, lm2 };
-        let mut stack = vec![Ray { origin: s.origin, dir, beam, field, frame_x: s.frame_x, from, depth: 0, path_start: 0.0 }];
+        let mut stack = vec![Ray { wavelength_nm: s.wavelength_nm, origin: s.origin, dir, beam, field, frame_x: s.frame_x, from, depth: 0, path_start: 0.0 }];
         let mut count = 0;
         while let Some(ray) = stack.pop() {
             if count == MAX_SEGMENTS {
@@ -331,6 +393,7 @@ pub fn trace_with(
             let Some((i, _)) = hit else { continue };
             let p = &ports[i];
             let next = |dir: DVec3, beam: Beam, depth: u32| Ray {
+                wavelength_nm: ray.wavelength_nm,
                 origin: end,
                 dir,
                 beam,
@@ -347,13 +410,54 @@ pub fn trace_with(
                 }
             };
             match p.kind {
-                PortKind::Source | PortKind::Stop => {}
+                PortKind::Source => {}
+                // A fiber coupler linked to an output collimator relaunches the beam there.
+                PortKind::Stop => {
+                    let Some((target, radius)) = p.link else { continue };
+                    let Some(j) = ports.iter().position(|q| q.node == target && q.kind == PortKind::Stop && q.node != p.node) else {
+                        continue;
+                    };
+                    let q = &ports[j];
+                    let state = polarization_of(&ray.field, ray.dir, horizontal(ray.dir, ray.frame_x));
+                    let field = field_from(state, q.normal, horizontal(q.normal, q.frame_x)).scale(ray.field.power().sqrt());
+                    let beam = Beam { re: 0.0, im: PI * radius * radius / ray.beam.lm2, lm2: ray.beam.lm2 };
+                    push(Ray {
+                        wavelength_nm: ray.wavelength_nm,
+                        origin: q.origin,
+                        dir: q.normal,
+                        beam,
+                        field,
+                        frame_x: q.frame_x,
+                        from: Some(j),
+                        depth: ray.depth,
+                        path_start: ray.path_start + d,
+                    });
+                }
                 PortKind::Pass => push(next(ray.dir, out, ray.depth)),
                 PortKind::Isolator => {
                     let field = isolator(ray.field, ray.dir, p.normal, p.frame_x, p.angle_deg);
                     push(Ray { field, ..next(ray.dir, out, ray.depth) });
                 }
                 PortKind::Mirror => push(Ray { field: mirror(ray.field, p.normal), ..next(reflected, out, ray.depth) }),
+                PortKind::Polarizer => {
+                    let field = polarizer(ray.field, ray.dir, p.normal, p.frame_x, p.angle_deg);
+                    push(Ray { field, ..next(ray.dir, out, ray.depth) });
+                }
+                PortKind::Dichroic if (ray.wavelength_nm < p.cutoff_nm) != p.reflect_above => {
+                    push(Ray { field: mirror(ray.field, p.normal), ..next(reflected, out, ray.depth) });
+                }
+                PortKind::Dichroic => push(next(ray.dir, out, ray.depth)),
+                // Pushed last = traced first: the undiffracted beam before the first order.
+                PortKind::Aom => {
+                    let turn = DQuat::from_rotation_z(p.angle_deg.to_radians());
+                    let first = Ray {
+                        field: ray.field.scale(p.ratio.sqrt()).map(|v| turn * v),
+                        frame_x: turn * ray.frame_x,
+                        ..next(turn * ray.dir, out, ray.depth + 1)
+                    };
+                    push(first);
+                    push(Ray { field: ray.field.scale((1.0 - p.ratio).sqrt()), ..next(ray.dir, out, ray.depth) });
+                }
                 PortKind::Lens => {
                     let f = p.focal_length.unwrap_or(DEFAULT_FOCAL_LENGTH);
                     push(next(ray.dir, out.lens(f), ray.depth));
@@ -365,9 +469,9 @@ pub fn trace_with(
                 }
                 // Pushed last = traced first: the transmitted beam before the reflected one.
                 PortKind::Bs => {
-                    let f = ray.field.scale(FRAC_1_SQRT_2);
-                    push(Ray { field: mirror(f, p.normal), ..next(reflected, out, ray.depth + 1) });
-                    push(Ray { field: f, ..next(ray.dir, out, ray.depth + 1) });
+                    let (r, t) = (ray.field.scale(p.ratio.sqrt()), ray.field.scale((1.0 - p.ratio).sqrt()));
+                    push(Ray { field: mirror(r, p.normal).phase_i(), ..next(reflected, out, ray.depth + 1) });
+                    push(Ray { field: t, ..next(ray.dir, out, ray.depth + 1) });
                 }
                 PortKind::Pbs => {
                     let (t, r) = pbs(ray.field, ray.dir, p.normal);
@@ -420,6 +524,16 @@ fn param(doc_node: &lab_core::Node, key: &str) -> Option<f64> {
     doc_node.params.get(key).and_then(ParamValue::as_f64)
 }
 
+/// Diameter (mm) of the fiber mode of a coupler or output collimator: the node's `fiber_mfd_mm`, the
+/// part's `fiber_mfd_mm` meta, else [`DEFAULT_FIBER_MFD`].
+pub fn fiber_mfd_mm(node: &lab_core::Node, def: &PartDef) -> f64 {
+    let usable = |m: &f64| m.is_finite() && *m > 0.0;
+    param(node, "fiber_mfd_mm")
+        .filter(usable)
+        .or_else(|| def.meta.get("fiber_mfd_mm").and_then(|m| m.trim().parse().ok()).filter(usable))
+        .unwrap_or(DEFAULT_FIBER_MFD)
+}
+
 /// Sources and ports of every node, in world space. `part` looks a catalog def up by id.
 pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Source>, Vec<Port>) {
     let (mut sources, mut ports) = (Vec::new(), Vec::new());
@@ -429,7 +543,11 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
         }
         let Some(def) = part(&node.part).filter(|d| !d.optical_ports.is_empty()) else { continue };
         let Some(pose) = world_pose(doc, node.id) else { continue };
-        let focal_length = def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| f.is_finite() && *f != 0.0);
+        // A node's own `focal_length_mm` (negative allowed, never 0) wins over the part's.
+        let usable = |f: &f64| f.is_finite() && *f != 0.0;
+        let focal_length = param(node, "focal_length_mm")
+            .filter(usable)
+            .or_else(|| def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()).filter(usable));
         let beam_on = !matches!(node.params.get("beam_on"), Some(ParamValue::Flag(false)));
         for op in &def.optical_ports {
             let kind = PortKind::of(&op.kind, &def);
@@ -459,11 +577,23 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
                 radius: op.clear_aperture.map_or(DEFAULT_RADIUS, |a| a / 2.0),
                 focal_length: (kind == PortKind::Lens).then_some(focal_length.unwrap_or(DEFAULT_FOCAL_LENGTH)),
                 angle_deg: match kind {
-                    PortKind::Hwp | PortKind::Qwp => param(node, "wp_angle_deg"),
-                    PortKind::Isolator => param(node, "iso_angle_deg"),
-                    _ => None,
+                    PortKind::Hwp | PortKind::Qwp => param(node, "wp_angle_deg").unwrap_or(0.0),
+                    PortKind::Isolator => param(node, "iso_angle_deg").unwrap_or(0.0),
+                    PortKind::Polarizer => param(node, "pol_angle_deg").unwrap_or(0.0),
+                    PortKind::Aom => param(node, "aom_deflection_deg").unwrap_or(DEFAULT_AOM_DEFLECTION_DEG),
+                    _ => 0.0,
+                },
+                ratio: match kind {
+                    PortKind::Aom => param(node, "aom_efficiency").unwrap_or(DEFAULT_AOM_EFFICIENCY),
+                    _ => param(node, "bs_reflect").unwrap_or(DEFAULT_REFLECT),
                 }
-                .unwrap_or(0.0),
+                .clamp(0.0, 1.0),
+                cutoff_nm: param(node, "dichroic_cutoff_nm").unwrap_or(DEFAULT_CUTOFF_NM),
+                reflect_above: matches!(node.params.get("dichroic_reflect_above"), Some(ParamValue::Flag(true))),
+                link: (op.kind == "fiber")
+                    .then(|| param(node, "linked_to"))
+                    .flatten()
+                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, &def) / 2.0)),
                 frame_x: pose.transform_vector3(op.frame.x),
             });
         }
@@ -510,6 +640,10 @@ mod tests {
             radius: 12.7,
             focal_length: (kind == PortKind::Lens).then_some(100.0),
             angle_deg: 0.0,
+            ratio: DEFAULT_REFLECT,
+            cutoff_nm: DEFAULT_CUTOFF_NM,
+            reflect_above: false,
+            link: None,
             frame_x: DVec3::X,
         }
     }
@@ -563,6 +697,23 @@ mod tests {
         assert_eq!(t.segments.len(), 1);
         assert_eq!(t.segments[0].hit, None);
         assert_eq!(t.radius_at(NodeId(2)), None);
+    }
+
+    #[test]
+    fn a_beam_wider_than_70_percent_of_the_aperture_is_clipped() {
+        // Beam Ø1 mm: fine on a 12.7 mm radius mirror, clipped by a 1.2 mm aperture.
+        let m = port(2, PortKind::Mirror, DVec3::new(0.0, 200.0, 0.0), DVec3::new(1.0, -1.0, 0.0));
+        let t = trace(&[source()], std::slice::from_ref(&m));
+        assert!(t.clipped(std::slice::from_ref(&m)).is_empty());
+        let small = Port { radius: 0.6, ..m };
+        let c = t.clipped(std::slice::from_ref(&small));
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].node, c[0].aperture), (NodeId(2), 1.2));
+        assert!((c[0].beam_diameter - 2.0 * t.segments[0].w_end).abs() < 1e-12);
+        // Just inside the limit is not clipped; a detector never clips.
+        let w = t.segments[0].w_end;
+        assert!(t.clipped(&[Port { radius: 1.001 * w / CLIP_FRACTION, ..small.clone() }]).is_empty());
+        assert!(t.clipped(&[Port { kind: PortKind::Stop, ..small }]).is_empty());
     }
 
     #[test]
@@ -865,6 +1016,152 @@ mod tests {
         };
         let (_, ports) = scene(&doc, &lookup);
         assert_eq!(ports.iter().map(|p| (p.kind, p.angle_deg)).collect::<Vec<_>>(), [(PortKind::Hwp, 22.5), (PortKind::Isolator, 30.0)]);
+    }
+
+    #[test]
+    fn negative_focal_length_diverges() {
+        let lens = Port { focal_length: Some(-100.0), ..port(2, PortKind::Lens, DVec3::new(0.0, 10.0, 0.0), DVec3::Y) };
+        let t = trace(&[source()], &[lens]);
+        assert_eq!(t.segments.len(), 2);
+        assert!(t.segments[1].waist.is_none(), "a diverging lens makes no real waist");
+        assert!(t.segments[1].w_end > 2.0 * t.segments[1].w_start, "{} {}", t.segments[1].w_start, t.segments[1].w_end);
+    }
+
+    #[test]
+    fn splitter_reflects_the_given_ratio() {
+        let bs = Port { ratio: 0.2, ..port(2, PortKind::Bs, DVec3::new(0.0, 100.0, 0.0), DVec3::new(1.0, -1.0, 0.0)) };
+        let t = trace(&[source()], &[bs]);
+        assert_eq!(t.segments.len(), 3);
+        let dir = |s: &Segment| (s.end - s.start).normalize();
+        let reflected = t.segments.iter().find(|s| dir(s).distance(DVec3::X) < 1e-9).unwrap();
+        let transmitted = t.segments.iter().find(|s| s.depth == 1 && dir(s).distance(DVec3::Y) < 1e-9).unwrap();
+        assert!((reflected.power - 0.2).abs() < 1e-12 && (transmitted.power - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn polarizer_passes_the_component_along_its_axis() {
+        let t = trace(&[src_pol(45.0)], &[plate(2, PortKind::Polarizer, 50.0, 0.0)]);
+        assert_eq!(t.segments.len(), 2);
+        assert!((t.segments[1].power - 0.5).abs() < 1e-9);
+        let p = state(&t.segments[1]);
+        assert!(p.azimuth_deg.abs() < 1e-6 && p.ellipticity_deg.abs() < 1e-6, "{p:?}");
+        // Crossed with the input: nothing gets through.
+        let t = trace(&[src_pol(0.0)], &[plate(2, PortKind::Polarizer, 50.0, 90.0)]);
+        assert_eq!(t.segments.len(), 1);
+        // Circular light loses half its power and comes out linear along the axis.
+        let circular = Source { pol: Polarization { azimuth_deg: 0.0, ellipticity_deg: 45.0 }, ..source() };
+        let t = trace(&[circular], &[plate(2, PortKind::Polarizer, 50.0, 30.0)]);
+        assert!((t.segments[1].power - 0.5).abs() < 1e-9);
+        assert!((state(&t.segments[1]).azimuth_deg - 30.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn dichroic_reflects_one_side_of_its_cutoff() {
+        let at = |wavelength_nm: f64, reflect_above: bool| {
+            let d = Port { cutoff_nm: 650.0, reflect_above, ..port(2, PortKind::Dichroic, DVec3::new(0.0, 100.0, 0.0), DVec3::new(1.0, -1.0, 0.0)) };
+            let t = trace(&[Source { wavelength_nm, ..source() }], &[d]);
+            assert_eq!(t.segments.len(), 2);
+            assert!((t.segments[1].power - 1.0).abs() < 1e-12, "ideal: all or nothing");
+            (t.segments[1].end - t.segments[1].start).normalize()
+        };
+        assert!(at(500.0, false).distance(DVec3::X) < 1e-9, "short wavelength reflects");
+        assert!(at(780.0, false).distance(DVec3::Y) < 1e-9, "long wavelength passes");
+        assert!(at(500.0, true).distance(DVec3::Y) < 1e-9);
+        assert!(at(780.0, true).distance(DVec3::X) < 1e-9);
+    }
+
+    #[test]
+    fn aom_sends_the_first_order_off_by_its_deflection() {
+        let aom = Port { ratio: 0.8, angle_deg: 2.0, ..port(2, PortKind::Aom, DVec3::new(0.0, 50.0, 0.0), DVec3::Y) };
+        let t = trace(&[src_pol(90.0)], &[aom]);
+        assert_eq!(t.segments.len(), 3);
+        let dir = |s: &Segment| (s.end - s.start).normalize();
+        let zeroth = &t.segments[1];
+        let first = &t.segments[2];
+        assert!(dir(zeroth).distance(DVec3::Y) < 1e-9 && zeroth.depth == 0 && (zeroth.power - 0.2).abs() < 1e-12);
+        let expect = DVec3::new(-(2f64.to_radians().sin()), 2f64.to_radians().cos(), 0.0);
+        assert!(dir(first).distance(expect) < 1e-9, "{}", dir(first));
+        assert!(first.depth == 1 && (first.power - 0.8).abs() < 1e-12);
+        assert!(first.field.re.dot(dir(first)).abs() < 1e-9 && first.field.im.dot(dir(first)).abs() < 1e-9, "field stays transverse");
+        assert!((state(first).azimuth_deg - 90.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fiber_link_relaunches_the_beam_from_the_output_collimator() {
+        let coupler = Port { link: Some((NodeId(3), 0.4)), ..port(2, PortKind::Stop, DVec3::new(0.0, 100.0, 0.0), DVec3::Y) };
+        let output = port(3, PortKind::Stop, DVec3::new(500.0, 0.0, 0.0), DVec3::X);
+        let t = trace(&[src_pol(30.0)], &[coupler.clone(), output.clone()]);
+        assert_eq!(t.segments.len(), 2);
+        let out = &t.segments[1];
+        assert_eq!((out.start, out.hit.clone()), (DVec3::new(500.0, 0.0, 0.0), None));
+        assert!(out.start.distance(output.origin) < 1e-12 && (out.end - out.start).normalize().distance(DVec3::X) < 1e-9);
+        assert!((out.w_start - 0.4).abs() < 1e-9, "mode field radius {}", out.w_start);
+        assert!((out.power - 1.0).abs() < 1e-12);
+        assert!((state(out).azimuth_deg - 30.0).abs() < 1e-6, "polarization carries over");
+        assert!((out.path_start - 100.0).abs() < 1e-9);
+        // Not linked (or linked to nothing): the coupler is just a stop.
+        assert_eq!(trace(&[source()], &[Port { link: None, ..coupler.clone() }, output.clone()]).segments.len(), 1);
+        assert_eq!(trace(&[source()], &[Port { link: Some((NodeId(9), 0.4)), ..coupler }, output]).segments.len(), 1);
+    }
+
+    #[test]
+    fn scene_reads_the_optic_overrides() {
+        let def = |id: &str, kind: &str, meta: &[(&str, &str)]| PartDef {
+            id: id.into(),
+            version: 1,
+            vendor: String::new(),
+            part_number: String::new(),
+            name: id.into(),
+            category: "optics".into(),
+            tags: vec![],
+            geometry: Geometry::Parametric { generator: "x".into(), params: Default::default() },
+            connectors: vec![],
+            optical_ports: vec![OpticalPort {
+                name: "p".into(),
+                kind: kind.into(),
+                clear_aperture: None,
+                frame: Frame { origin: DVec3::ZERO, z: DVec3::Y, x: DVec3::X },
+            }],
+            meta: meta.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            features: Vec::new(),
+        };
+        let mut doc = Document::new("t");
+        type Row<'a> = (u64, &'a str, &'a [(&'a str, ParamValue)]);
+        let nodes: [Row; 8] = [
+            (1, "t:lens", &[]),
+            (2, "t:lens", &[("focal_length_mm", ParamValue::Number(-80.0))]),
+            (3, "t:lens", &[("focal_length_mm", ParamValue::Number(0.0))]),
+            (4, "t:bs", &[("bs_reflect", ParamValue::Number(1.5))]),
+            (5, "t:pol", &[("pol_angle_deg", ParamValue::Number(33.0))]),
+            (6, "t:dichroic", &[("dichroic_cutoff_nm", ParamValue::Number(532.0)), ("dichroic_reflect_above", ParamValue::Flag(true))]),
+            (7, "t:aom", &[("aom_efficiency", ParamValue::Number(0.5)), ("aom_deflection_deg", ParamValue::Number(-1.5))]),
+            (8, "t:fiber", &[("linked_to", ParamValue::Number(9.0)), ("fiber_mfd_mm", ParamValue::Number(2.0))]),
+        ];
+        for (id, part, params) in nodes {
+            let mut n = part_node(id, Parent::Room, DVec3::ZERO, DQuat::IDENTITY);
+            n.part = part.into();
+            n.params = params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            doc.nodes.push(n);
+        }
+        let lookup = |id: &str| match id {
+            "t:lens" => Some(def(id, "lens", &[("focal_length_mm", "50")])),
+            "t:bs" => Some(def(id, "bs", &[])),
+            "t:pol" => Some(def(id, "polarizer", &[])),
+            "t:dichroic" => Some(def(id, "dichroic", &[])),
+            "t:aom" => Some(def(id, "aom", &[])),
+            "t:fiber" => Some(def(id, "fiber", &[])),
+            _ => None,
+        };
+        let (_, ports) = scene(&doc, &lookup);
+        let p = |i: usize| &ports[i];
+        assert_eq!([p(0).focal_length, p(1).focal_length, p(2).focal_length], [Some(50.0), Some(-80.0), Some(50.0)]);
+        assert_eq!(p(3).ratio, 1.0);
+        assert_eq!(p(4).angle_deg, 33.0);
+        assert_eq!((p(5).cutoff_nm, p(5).reflect_above), (532.0, true));
+        assert_eq!((p(6).ratio, p(6).angle_deg), (0.5, -1.5));
+        assert_eq!(p(7).link, Some((NodeId(9), 1.0)));
+        assert_eq!(p(0).link, None);
+        assert_eq!(p(0).ratio, DEFAULT_REFLECT);
     }
 
     #[test]

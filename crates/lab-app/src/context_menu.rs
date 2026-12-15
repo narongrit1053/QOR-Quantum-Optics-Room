@@ -25,6 +25,9 @@ fn rows(app: &AppState, target: Option<SelectionTarget>) -> Vec<(&'static str, &
             if crate::beams::is_laser(app, id) {
                 rows.push(("beam.toggle", if crate::beams::is_on(app, id) { "Turn Laser Off" } else { "Turn Laser On" }));
             }
+            if crate::beams::is_mirror(app, id) {
+                rows.push(("edit.aim_mirror", "Aim Mirror…"));
+            }
             if app.session.selected_nodes().len() >= 2 {
                 rows.push(("edit.group", "Group"));
             }

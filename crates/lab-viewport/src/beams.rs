@@ -175,7 +175,7 @@ fn update_beams(
     };
     if full_ms.is_some() || state.last_blocking_current != Some(blocking_current) {
         state.last_blocking_current = Some(blocking_current);
-        events.send(ViewportEvent::BeamsTraced { blocking_current, full_ms });
+        events.send(ViewportEvent::BeamsTraced { blocking_current, full_ms, trace: full_ms.map(|_| trace.clone()) });
     }
     if trace.segments.is_empty() {
         return;

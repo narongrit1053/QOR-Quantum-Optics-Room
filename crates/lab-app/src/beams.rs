@@ -21,6 +21,21 @@ const PARAMS: [Param; 5] = [
 ];
 const WAVEPLATE_PARAMS: [Param; 1] = [("wp_angle_deg", "Fast axis", "°", 0.0)];
 const ISOLATOR_PARAMS: [Param; 1] = [("iso_angle_deg", "Input polarizer", "°", 0.0)];
+const LENS_PARAMS: [Param; 1] = [("focal_length_mm", "Focal length", "mm", 0.0)];
+const BS_PARAMS: [Param; 1] = [("bs_reflect", "Reflects", "0-1", lab_optics::DEFAULT_REFLECT)];
+const POLARIZER_PARAMS: [Param; 1] = [("pol_angle_deg", "Pass axis", "°", 0.0)];
+const DICHROIC_PARAMS: [Param; 2] = [
+    ("dichroic_cutoff_nm", "Cutoff", "nm", lab_optics::DEFAULT_CUTOFF_NM),
+    ("dichroic_reflect_above", "Reflects above cutoff", "1 = yes", 0.0),
+];
+const AOM_PARAMS: [Param; 2] = [
+    ("aom_deflection_deg", "Deflection", "°", lab_optics::DEFAULT_AOM_DEFLECTION_DEG),
+    ("aom_efficiency", "1st-order efficiency", "0-1", lab_optics::DEFAULT_AOM_EFFICIENCY),
+];
+/// A fiber coupler: the output collimator it feeds (by name) and the beam it emits there.
+const FIBER_PARAMS: [Param; 2] = [("linked_to", "Fiber output", "", 0.0), ("fiber_mfd_mm", "Mode field Ø", "mm", lab_optics::DEFAULT_FIBER_MFD)];
+/// A detector's quantum efficiency (0 to 1, used by quantum modes export).
+const DETECTOR_PARAMS: [Param; 1] = [("detector_efficiency", "Efficiency", "0-1", 1.0)];
 
 type Param = (&'static str, &'static str, &'static str, f64);
 
@@ -34,12 +49,34 @@ fn params_of(app: &AppState, id: NodeId) -> &'static [Param] {
         &WAVEPLATE_PARAMS
     } else if kinds.contains(&PortKind::Isolator) {
         &ISOLATOR_PARAMS
+    } else if kinds.contains(&PortKind::Lens) {
+        &LENS_PARAMS
+    } else if kinds.contains(&PortKind::Bs) {
+        &BS_PARAMS
+    } else if kinds.contains(&PortKind::Polarizer) {
+        &POLARIZER_PARAMS
+    } else if kinds.contains(&PortKind::Dichroic) {
+        &DICHROIC_PARAMS
+    } else if kinds.contains(&PortKind::Aom) {
+        &AOM_PARAMS
+    } else if def.is_some_and(|d| d.optical_ports.iter().any(|p| p.kind == "fiber")) {
+        &FIBER_PARAMS
+    } else if def.is_some_and(|d| d.optical_ports.iter().any(|p| p.kind == "detector")) {
+        &DETECTOR_PARAMS
     } else {
         &[]
     }
 }
 
 pub fn retrace(app: &mut AppState) {
+    let key = (app.doc_token, app.session.history.state_id());
+    if let Some((k, full)) = &app.beams_full {
+        if *k == key {
+            app.beams = full.clone();
+            return;
+        }
+        app.beams_full = None;
+    }
     let catalog = app.catalog.clone();
     app.beams = lab_optics::trace_document(&app.session.doc, &|id| catalog.get(id).cloned());
 }
@@ -51,11 +88,19 @@ pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
     let laser = is_laser(app, id);
     let node = doc.node(id);
     let fields = params_of(app, id).iter().map(|(key, label, unit, default)| {
-        let value = node.and_then(|n| n.params.get(*key)).and_then(ParamValue::as_f64).unwrap_or(*default);
+        let stored = node.and_then(|n| n.params.get(*key));
+        let value = match (*key, stored) {
+            ("linked_to", Some(v)) => v.as_f64().and_then(|i| doc.node(NodeId(i as u64))).map_or(String::new(), |n| n.name.clone()),
+            ("linked_to", None) => String::new(),
+            ("dichroic_reflect_above", v) => format!("{}", u8::from(matches!(v, Some(ParamValue::Flag(true))))),
+            ("focal_length_mm", None) => format!("{}", part_focal(app, id).unwrap_or(lab_optics::DEFAULT_FOCAL_LENGTH)),
+            ("fiber_mfd_mm", None) => format!("{}", part_fiber_mfd(app, id).unwrap_or(*default)),
+            (_, v) => format!("{}", v.and_then(ParamValue::as_f64).unwrap_or(*default)),
+        };
         EditFieldData {
             id: format!("beam.{key}"),
             label: (*label).into(),
-            value: format!("{value}"),
+            value,
             unit: (*unit).into(),
             enabled: true,
             invalid: false,
@@ -72,6 +117,24 @@ pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
         _ => describe(&app.beams, id, app),
     };
     ui.set_beam_text(text.into());
+}
+
+/// The part's own focal length (its `focal_length_mm` meta) when it has a usable one.
+fn part_focal(app: &AppState, id: NodeId) -> Option<f64> {
+    let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part))?;
+    def.meta.get("focal_length_mm")?.parse().ok().filter(|f: &f64| f.is_finite() && *f != 0.0)
+}
+
+/// The part's own fiber mode field diameter (`fiber_mfd_mm` meta) when it has a usable one.
+fn part_fiber_mfd(app: &AppState, id: NodeId) -> Option<f64> {
+    let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part))?;
+    def.meta.get("fiber_mfd_mm")?.trim().parse().ok().filter(|m: &f64| m.is_finite() && *m > 0.0)
+}
+
+/// Whether node `id`'s part has a mirror or dichroic optical port.
+pub fn is_mirror(app: &AppState, id: NodeId) -> bool {
+    let def = app.session.doc.node(id).and_then(|n| app.catalog.get(&n.part));
+    def.is_some_and(|d| d.optical_ports.iter().any(|p| matches!(PortKind::of(&p.kind, d), PortKind::Mirror | PortKind::Dichroic)))
 }
 
 /// Whether node `id`'s part has a source optical port.
@@ -114,7 +177,12 @@ fn describe(trace: &Trace, id: NodeId, app: &AppState) -> String {
             )
         })
         .collect();
-    if lines.is_empty() { "No beam".into() } else { lines.join("\n") }
+    if lines.is_empty() {
+        return "No beam".into();
+    }
+    let catalog = app.catalog.clone();
+    let extra = lab_app::profile::coupling_lines(doc, &|p| catalog.get(p).cloned(), trace, id);
+    lines.into_iter().chain(extra).collect::<Vec<_>>().join("\n")
 }
 
 fn laser(app: &AppState) -> Result<(NodeId, lab_core::part::Params), EditError> {
@@ -129,24 +197,71 @@ pub fn field_edit(app: &AppState, field: &str, text: &str) -> Result<EditOutcome
     let key = field.strip_prefix("beam.").ok_or_else(|| EditError::UnknownField(field.into()))?;
     let (_, label, _, default) =
         params_of(app, id).iter().find(|p| p.0 == key).ok_or_else(|| EditError::UnknownField(field.into()))?;
-    let angle = key.ends_with("_deg");
+    if key == "linked_to" {
+        return link_edit(app, id, params, text);
+    }
+    let text = text.trim();
+    let signed = matches!(key, "focal_length_mm" | "aom_deflection_deg");
+    let angle = key.ends_with("_deg") && !signed;
+    let ratio = matches!(key, "bs_reflect" | "aom_efficiency" | "detector_efficiency");
+    let flag = key == "dichroic_reflect_above";
     let value: f64 = text
-        .trim()
         .parse()
         .ok()
-        .filter(|v: &f64| v.is_finite() && (angle || *v > 0.0))
-        .ok_or_else(|| EditError::Invalid(format!("{label} must be a {}number.", if angle { "" } else { "positive " })))?;
+        .filter(|v: &f64| {
+            v.is_finite()
+                && if signed { key != "focal_length_mm" || *v != 0.0 } else if angle || flag { true } else if ratio { (0.0..=1.0).contains(v) } else { *v > 0.0 }
+        })
+        .ok_or_else(|| {
+            EditError::Invalid(match key {
+                "focal_length_mm" => format!("{label} must be a number other than 0 (negative = diverging)."),
+                "aom_deflection_deg" => format!("{label} must be a number."),
+                _ if ratio => format!("{label} must be a number from 0 to 1."),
+                _ => format!("{label} must be a {}number.", if angle || flag { "" } else { "positive " }),
+            })
+        })?;
     let value = match key {
         "beam_pol_ellipticity_deg" => value.clamp(-45.0, 45.0),
+        "aom_deflection_deg" => value.clamp(-45.0, 45.0),
         _ if angle => value.rem_euclid(180.0) % 180.0,
         _ => value,
     };
-    let current = params.get(key).and_then(ParamValue::as_f64).unwrap_or(*default);
-    if (current - value).abs() < 1e-12 {
+    let new = if flag { ParamValue::Flag(value != 0.0) } else { ParamValue::Number(value) };
+    let current = match (key, params.get(key)) {
+        (_, Some(v)) if flag => v.clone(),
+        (_, _) if flag => ParamValue::Flag(false),
+        ("focal_length_mm", None) => ParamValue::Number(part_focal(app, id).unwrap_or(lab_optics::DEFAULT_FOCAL_LENGTH)),
+        ("fiber_mfd_mm", None) => ParamValue::Number(part_fiber_mfd(app, id).unwrap_or(*default)),
+        (_, v) => ParamValue::Number(v.and_then(ParamValue::as_f64).unwrap_or(*default)),
+    };
+    if current == new {
         return Ok(EditOutcome::Nothing);
     }
-    params.insert(key.into(), ParamValue::Number(value));
-    Ok(command(id, params, "Edit beam"))
+    params.insert(key.into(), new);
+    Ok(command(id, params, "Edit optic"))
+}
+
+/// `beam.linked_to`: the name (or id) of the output collimator a fiber coupler feeds; empty unlinks.
+fn link_edit(app: &AppState, id: NodeId, mut params: lab_core::part::Params, text: &str) -> Result<EditOutcome, EditError> {
+    let text = text.trim();
+    let doc = &app.session.doc;
+    let target = if text.is_empty() {
+        None
+    } else {
+        let by_name = || doc.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(text));
+        let node = by_name().or_else(|| text.parse::<u64>().ok().and_then(|i| doc.node(NodeId(i))));
+        let node = node.filter(|n| n.id != id).ok_or_else(|| EditError::Invalid(format!("No other part is named \"{text}\".")))?;
+        Some(node.id)
+    };
+    let current = params.get("linked_to").and_then(ParamValue::as_f64).map(|i| NodeId(i as u64));
+    if current == target {
+        return Ok(EditOutcome::Nothing);
+    }
+    match target {
+        Some(t) => params.insert("linked_to".into(), ParamValue::Number(t.0 as f64)),
+        None => params.remove("linked_to"),
+    };
+    Ok(command(id, params, "Link fiber"))
 }
 
 /// `beam.toggle`: switches the selected laser on or off.
@@ -155,6 +270,17 @@ pub fn toggle(app: &AppState) -> Result<EditOutcome, EditError> {
     let on = !matches!(params.get("beam_on"), Some(ParamValue::Flag(false)));
     params.insert("beam_on".into(), ParamValue::Flag(!on));
     Ok(command(id, params, if on { "Turn Laser Off" } else { "Turn Laser On" }))
+}
+
+/// Turns `mirror` so its reflected beam hits `target`, returning the undoable command and summary.
+pub fn aim_with_message(app: &AppState, mirror: NodeId, target: lab_app::aim::Target) -> Result<(EditOutcome, String), EditError> {
+    let catalog = app.catalog.clone();
+    let aim = lab_app::aim::aim_mirror(&app.session.doc, &|p| catalog.get(p).cloned(), mirror, target)
+        .map_err(EditError::Invalid)?;
+    Ok((
+        EditOutcome::Command { command: aim.command, label: aim.label, select: None, fixes: Vec::new() },
+        aim.message,
+    ))
 }
 
 fn command(id: NodeId, params: lab_core::part::Params, label: &str) -> EditOutcome {
@@ -166,7 +292,14 @@ mod tests {
     #[test]
     fn live_set_params_knows_every_beam_param() {
         use lab_app::live::resolve::{LASER_PARAMS, OPTIC_PARAMS};
-        let all = super::PARAMS.iter().chain(&super::WAVEPLATE_PARAMS).chain(&super::ISOLATOR_PARAMS);
+        let all = super::PARAMS.iter().chain(&super::WAVEPLATE_PARAMS).chain(&super::ISOLATOR_PARAMS)
+            .chain(&super::LENS_PARAMS)
+            .chain(&super::BS_PARAMS)
+            .chain(&super::POLARIZER_PARAMS)
+            .chain(&super::DICHROIC_PARAMS)
+            .chain(&super::AOM_PARAMS)
+            .chain(&super::FIBER_PARAMS)
+            .chain(&super::DETECTOR_PARAMS);
         for (key, ..) in all {
             assert!(LASER_PARAMS.contains(key) || OPTIC_PARAMS.contains(key), "{key}");
         }
@@ -192,6 +325,20 @@ mod tests {
         assert!(pbs.contains("Linear") && pbs.contains("% power"), "{pbs}");
         let d1 = super::describe(&app.beams, id("D1"), &app);
         assert!(d1.contains("50 % power"), "{d1}");
+    }
+
+    #[test]
+    fn retrace_keeps_the_viewport_trace_until_the_document_changes() {
+        let mut app = app_with(lab_core::sample::demo_document());
+        let key = (app.doc_token, app.session.history.state_id());
+        let mut full = app.beams.clone();
+        full.segments.truncate(1);
+        app.beams_full = Some((key, full.clone()));
+        super::retrace(&mut app);
+        assert_eq!(app.beams, full);
+        app.beams_full = Some(((key.0, key.1 + 1), full));
+        super::retrace(&mut app);
+        assert!(app.beams.segments.len() > 1 && app.beams_full.is_none());
     }
 
     #[test]
@@ -232,6 +379,51 @@ mod tests {
             Attach::Free, DVec3::new(0.0, -300.0, 0.0), DQuat::IDENTITY).unwrap();
         History::default().execute(&mut doc, Command::PlaceAssembly { nodes: vec![laser] }).unwrap();
         doc
+    }
+
+    /// Lenses, splitters, polarizers, dichroics, AOMs and fiber parts get their optic fields; the edits validate.
+    #[test]
+    fn optic_fields_edit_the_node_params() {
+        let (catalog, _) = Catalog::load_builtin();
+        let parts = ["generic:lens-1in", "generic:bs-cube-1in", "generic:pbs-cube-1in", "generic:polarizer-1in", "generic:dichroic-1in",
+            "generic:aom-first-order", "generic:fiber-output", "generic:mirror-1in"];
+        let mut doc = laser_table(&catalog);
+        let nodes: Vec<_> = parts.iter().enumerate().map(|(i, p)| {
+            lab_app::live::resolve::new_part_node(&catalog, p, 200 + i as u64, Parent::Platform(PlatformId(1)),
+                Attach::Free, DVec3::new(100.0 * i as f64, 0.0, 0.0), DQuat::IDENTITY).unwrap()
+        }).collect();
+        History::default().execute(&mut doc, Command::PlaceAssembly { nodes }).unwrap();
+        let mut app = new_app(doc);
+        let keys = |app: &crate::app_state::AppState, i: u64| super::params_of(app, NodeId(200 + i)).iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(keys(&app, 0), ["focal_length_mm"]);
+        assert_eq!(keys(&app, 1), ["bs_reflect"]);
+        assert!(keys(&app, 2).is_empty() && keys(&app, 7).is_empty());
+        assert_eq!(keys(&app, 3), ["pol_angle_deg"]);
+        assert_eq!(keys(&app, 4), ["dichroic_cutoff_nm", "dichroic_reflect_above"]);
+        assert_eq!(keys(&app, 5), ["aom_deflection_deg", "aom_efficiency"]);
+        assert_eq!(keys(&app, 6), ["linked_to", "fiber_mfd_mm"]);
+        let edit = |app: &mut crate::app_state::AppState, i: u64, field: &str, text: &str| {
+            app.session.selection = Some(lab_core::SelectionTarget::Node(NodeId(200 + i)));
+            super::field_edit(app, field, text)
+        };
+        let stored = |app: &mut crate::app_state::AppState, i: u64, field: &str, text: &str| match edit(app, i, field, text) {
+            Ok(lab_app::EditOutcome::Command { command: Command::SetParams { params, .. }, .. }) => params.get(&field[5..]).cloned(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(stored(&mut app, 0, "beam.focal_length_mm", "-75"), Some(ParamValue::Number(-75.0)));
+        assert!(matches!(edit(&mut app, 0, "beam.focal_length_mm", "0"), Err(lab_app::EditError::Invalid(_))));
+        assert!(matches!(edit(&mut app, 0, "beam.focal_length_mm", "100"), Ok(lab_app::EditOutcome::Nothing)), "the part's own value");
+        assert_eq!(stored(&mut app, 1, "beam.bs_reflect", "0.3"), Some(ParamValue::Number(0.3)));
+        assert!(matches!(edit(&mut app, 1, "beam.bs_reflect", "1.2"), Err(lab_app::EditError::Invalid(_))));
+        assert_eq!(stored(&mut app, 4, "beam.dichroic_reflect_above", "1"), Some(ParamValue::Flag(true)));
+        assert_eq!(stored(&mut app, 5, "beam.aom_deflection_deg", "-3"), Some(ParamValue::Number(-3.0)));
+        // A fiber coupler links to another part by name; unknown names are refused; empty unlinks.
+        let name = app.session.doc.node(NodeId(206)).unwrap().name.clone();
+        let other = app.session.doc.node(NodeId(200)).unwrap().name.clone();
+        assert_eq!(stored(&mut app, 6, "beam.linked_to", &other), Some(ParamValue::Number(200.0)));
+        assert!(matches!(edit(&mut app, 6, "beam.linked_to", &name), Err(lab_app::EditError::Invalid(_))), "not to itself");
+        assert!(matches!(edit(&mut app, 6, "beam.linked_to", "nope"), Err(lab_app::EditError::Invalid(_))));
+        assert!(matches!(edit(&mut app, 6, "beam.linked_to", ""), Ok(lab_app::EditOutcome::Nothing)));
     }
 
     /// A real double pass: a QWP at 45 in front of a mirror that sends the beam back through it.

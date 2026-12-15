@@ -30,6 +30,11 @@ impl Field {
         Field { re: f(self.re), im: f(self.im) }
     }
 
+    /// Multiplies the complex field by `i` (a +π/2 phase shift, as on symmetric BS reflection).
+    pub fn phase_i(self) -> Field {
+        Field { re: -self.im, im: self.re }
+    }
+
     /// Complex `E·a` as (re, im).
     pub fn dot(&self, a: DVec3) -> (f64, f64) {
         (self.re.dot(a), self.im.dot(a))
@@ -125,13 +130,22 @@ pub fn pbs(f: Field, d: DVec3, n: DVec3) -> (Field, Field) {
     (Field { re: f.re - r.re, im: f.im - r.im }, r)
 }
 
+/// Keeps only the component of `f` along the unit axis `x`.
+fn project(f: Field, x: DVec3) -> Field {
+    Field { re: x * f.re.dot(x), im: x * f.im.dot(x) }
+}
+
+/// Ideal linear polarizer with normal `n`: passes the component along its axis at `angle_deg`.
+pub fn polarizer(f: Field, d: DVec3, n: DVec3, frame_x: DVec3, angle_deg: f64) -> Field {
+    project(f, plate_axis(n, frame_x, angle_deg, d))
+}
+
 /// Ideal Faraday isolator with normal `n` (forward = `d·n > 0`): polarizer at `angle_deg`, 45° rotator,
 /// analyzer at `angle_deg + 45`. The rotation is about `n` for both directions, so it is non-reciprocal.
 pub fn isolator(f: Field, d: DVec3, n: DVec3, frame_x: DVec3, angle_deg: f64) -> Field {
     let a = plate_axis(n, frame_x, angle_deg, d);
     let b = plate_axis(n, frame_x, angle_deg + 45.0, d);
     let (first, last) = if d.dot(n) >= 0.0 { (a, b) } else { (b, a) };
-    let project = |f: Field, x: DVec3| Field { re: x * f.re.dot(x), im: x * f.im.dot(x) };
     let (s, c) = FRAC_PI_4.sin_cos();
     let rotated = project(f, first).map(|v| v * c + n.cross(v) * s);
     project(rotated, last)

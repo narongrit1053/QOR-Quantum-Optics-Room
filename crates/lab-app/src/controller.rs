@@ -141,6 +141,11 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
     let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.on_clear_selection(move || {
         let Some(ui) = w.upgrade() else { return };
+        if a.borrow_mut().aim_mirror.take().is_some() {
+            a.borrow().send(ViewportRequest::SetTool(Tool::Select));
+            set_hint(&ui, "");
+            return;
+        }
         select(&ui, &a, &m, None);
     });
 
@@ -266,6 +271,9 @@ pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiMo
     app.borrow_mut().update_hole_cache();
     crate::beams::retrace(&mut app.borrow_mut());
     refresh_all(ui, &app.borrow(), models);
+    if ui.get_parts_open() {
+        crate::parts_panel::refresh(ui, app);
+    }
 }
 
 /// Replaces the open document: sends `LoadDocument` + `Frame(All)`, clears the selection, refreshes.
@@ -277,6 +285,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         a.doc_token += 1;
         a.dragging = false;
         a.drag_refusal_shown = false;
+        a.aim_mirror = None;
         a.session.selection = None;
         a.session.extra.clear();
         a.hole_cache.clear();
@@ -293,6 +302,10 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
     }
     ui.set_inspector_error("".into());
     ui.set_paste_target("".into());
+    ui.set_beam_tip(Default::default());
+    crate::compare_panel::clear(ui, app);
+    set_hint(ui, "");
+    app.borrow().send(ViewportRequest::SetTool(Tool::Select));
     refresh(ui, app, models);
 }
 
@@ -436,6 +449,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 a.settings.clone()
             };
             ui.set_show_beams(settings.show_beams);
+            if !settings.show_beams {
+                ui.set_beam_tip(Default::default());
+            }
             if let Err(error) = lab_file::save_settings(&settings) {
                 eprintln!("settings not saved: {error}");
             }
@@ -520,6 +536,40 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             let outcome = crate::beams::toggle(&app.borrow());
             apply_outcome(ui, app, models, id, outcome);
         }
+        "edit.aim_mirror" => {
+            let (sel, first_extra, is_mirror, name) = {
+                let a = app.borrow();
+                let mirror = match a.session.selection {
+                    Some(SelectionTarget::Node(id)) => Some(id),
+                    _ => None,
+                };
+                let is_m = mirror.is_some_and(|id| crate::beams::is_mirror(&a, id));
+                let name = mirror.and_then(|id| a.session.doc.node(id)).map(|n| n.name.clone()).unwrap_or_default();
+                (mirror, a.session.extra.first().copied(), is_m, name)
+            };
+            if let (Some(mirror), Some(target)) = (sel, first_extra) {
+                match crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target)) {
+                    Ok((outcome, msg)) => {
+                        if apply_outcome(ui, app, models, id, Ok(outcome)) {
+                            app.borrow_mut().toast_undo = true;
+                            show_toast(ui, &app.borrow(), &msg, true);
+                        }
+                    }
+                    Err(e) => {
+                        apply_outcome(ui, app, models, id, Err(e));
+                    }
+                }
+            } else if let Some(mirror) = sel.filter(|_| is_mirror) {
+                let mut a = app.borrow_mut();
+                a.aim_mirror = Some(mirror);
+                a.send(ViewportRequest::SetTool(Tool::AimMirror));
+                set_hint(ui, &format!("Click an optic or table hole to aim {name} (Esc to cancel)"));
+            } else {
+                show_toast(ui, &app.borrow(), "Select a mirror first, then pick Aim Mirror.", false);
+            }
+        }
+        "view.beam_profile" => crate::profile_panel::open(ui, app),
+        "view.parts_list" => crate::parts_panel::open(ui, app),
         "view.frame_selection" => app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection)),
         "view.isolate" => {
             let app = app.borrow();
@@ -647,10 +697,18 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             refresh_all(ui, &app.borrow(), models);
         }
         "import.step" => crate::import::choose_file(ui, app, models),
+        "platform.import_dxf" => import_dxf_platform(ui, app, models),
         "import.url" => crate::import::choose_url(ui),
         "catalog.open" => crate::catalog_book::open(ui, &app.borrow()),
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
         "help.changelog" => crate::update::show_whats_new(ui),
+        "view.preflight" => crate::preflight_panel::open(ui, app),
+        _ if id.starts_with("preflight.select.") => {
+            if let Ok(i) = id["preflight.select.".len()..].parse() {
+                crate::preflight_panel::select(ui, app, models, i);
+            }
+        }
+        "help.about" => crate::update::show_about(ui),
         "agents.connect" => crate::settings_ui::connect_agents(ui, &app.borrow()),
         "app.check_updates" => crate::update::check_now(ui, app, true),
         "app.auto_updates" => {
@@ -683,6 +741,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 _ => (0, Tool::Select),
             };
             ui.set_tool(index);
+            app.borrow_mut().aim_mirror = None;
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
@@ -1258,6 +1317,46 @@ pub fn on_viewport_selection(
     refresh(ui, app, models);
 }
 
+/// `ViewportEvent::BeamHover`: the beam's height above the table beside the pointer.
+pub fn on_beam_hover(ui: &AppWindow, app: &Rc<RefCell<AppState>>, hit: Option<(lab_core::glam::DVec3, lab_viewport::Vec2)>) {
+    let app = app.borrow();
+    let tip = hit.and_then(|(at, pos)| {
+        let (height, table) = lab_app::profile::beam_height(&app.session.doc, &app.beams, at)?;
+        let pos = pos / ui.window().scale_factor();
+        let text = format!("Beam {} above {table}", lab_core::units::format_length_with_unit(height, app.units()));
+        Some(lab_ui::OverlayItem { x: pos.x, y: pos.y, text: text.into(), commands: "".into() })
+    });
+    ui.set_beam_tip(tip.unwrap_or_default());
+}
+
+/// `ViewportEvent::AimTarget`: finishes Aim Mirror after picking an optic or hole in the viewport.
+pub fn on_aim_target(
+    ui: &AppWindow,
+    app: &Rc<RefCell<AppState>>,
+    models: &Rc<UiModels>,
+    node: Option<NodeId>,
+    point: Option<lab_core::glam::DVec3>,
+) {
+    let mirror = app.borrow_mut().aim_mirror.take();
+    app.borrow().send(ViewportRequest::SetTool(Tool::Select));
+    set_hint(ui, "");
+    let Some(mirror) = mirror else { return };
+    let target = match (node, point) {
+        (Some(id), _) => lab_app::aim::Target::Node(id),
+        (None, Some(p)) => lab_app::aim::Target::Point(p),
+        (None, None) => return,
+    };
+    match crate::beams::aim_with_message(&app.borrow(), mirror, target) {
+        Ok((outcome, msg)) => {
+            if apply_outcome(ui, app, models, "edit.aim_mirror", Ok(outcome)) {
+                app.borrow_mut().toast_undo = true;
+                show_toast(ui, &app.borrow(), &msg, true);
+            }
+        }
+        Err(e) => show_toast(ui, &app.borrow(), &e.to_string(), false),
+    }
+}
+
 /// `ViewportEvent::SelectionToggled`: Ctrl+click in the viewport.
 pub fn on_viewport_toggle(
     ui: &AppWindow,
@@ -1320,4 +1419,57 @@ fn wall_index(display: WallDisplay) -> i32 {
         WallDisplay::Always => 1,
         WallDisplay::Hidden => 2,
     }
+}
+
+fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    use crate::dialogs::{self, DialogKind, DialogResult};
+    let initial_dir = files::initial_dir(&app.borrow());
+    let (ui_weak, app, models) = (ui.as_weak(), app.clone(), models.clone());
+    dialogs::show_file_dialog_local(dialogs::owner_hwnd(ui.window()), DialogKind::OpenDxf, initial_dir, move |result| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let path = match result {
+            DialogResult::Chosen(p) => p,
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => return,
+            DialogResult::Failed(message) => {
+                show_toast(&ui, &app.borrow(), &message, false);
+                return;
+            }
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                show_toast(&ui, &app.borrow(), &format!("Couldn't read DXF: {e}"), false);
+                return;
+            }
+        };
+        let imported = match lab_app::dxf::parse(&text) {
+            Ok(imp) => imp,
+            Err(e) => {
+                show_toast(&ui, &app.borrow(), &e, false);
+                return;
+            }
+        };
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let (command, pid) = {
+            let a = app.borrow();
+            let cmd = lab_app::dxf::add_platform(&a.session.doc, &imported, &stem);
+            let pid = match &cmd {
+                Command::AddPlatform { platform, .. } => platform.id,
+                _ => return,
+            };
+            (cmd, pid)
+        };
+        let zones = imported.zones.len();
+        let note = imported.notes.first().map(|n| format!(" ({n})")).unwrap_or_default();
+        let msg = if zones == 0 {
+            format!("Imported DXF platform ({:.0} × {:.0} mm){note}", imported.size.x, imported.size.y)
+        } else {
+            format!("Imported DXF platform ({:.0} × {:.0} mm, {zones} cut-out(s)){note}", imported.size.x, imported.size.y)
+        };
+        if execute(&ui, &app, &models, "platform.import_dxf", command, "Import DXF Platform".into(), Some(SelectionTarget::Platform(pid)), Vec::new()) {
+            app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection));
+            app.borrow_mut().toast_undo = true;
+            show_toast(&ui, &app.borrow(), &msg, true);
+        }
+    });
 }

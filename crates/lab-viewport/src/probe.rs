@@ -6,14 +6,16 @@
 use bevy::{math::DVec3, prelude::*};
 
 use crate::beams::Beams;
-use crate::camera::{Clicks, OrbitCamera, camera_at, handle_input};
-use crate::host::{PendingRequests, ViewportSize};
+use crate::camera::{Clicks, OrbitCamera, PointerState, camera_at, handle_input};
+use crate::host::{EventSender, PendingRequests, ViewportSize};
 use crate::picking::pick;
 use crate::scene::to_render;
-use crate::{FrameRequest, Tool, ViewMode};
+use crate::{FrameRequest, Tool, ViewMode, ViewportEvent, ViewportInput};
 
 /// Snap radius in physical px, as the measure tool's.
 const SNAP_PX: f32 = 12.0;
+/// How close the pointer must be to a beam to read its height.
+const HOVER_PX: f32 = 6.0;
 const MAX_PROBES: usize = 4;
 
 #[derive(Resource, Default)]
@@ -28,7 +30,8 @@ pub(crate) struct ProbePlugin;
 
 impl Plugin for ProbePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Probes>().add_systems(Update, probe_input.after(handle_input).before(pick));
+        app.init_resource::<Probes>()
+            .add_systems(Update, (probe_input.after(handle_input).before(pick), beam_hover.after(handle_input)));
     }
 }
 
@@ -78,6 +81,53 @@ fn probe_input(
         }
     }
     clicks.0 = others;
+}
+
+/// Tells the app when the pointer rests on a drawn beam (any camera), and when it leaves it.
+fn beam_hover(
+    pending: Res<PendingRequests>,
+    pointer: Res<PointerState>,
+    cameras: Query<(&OrbitCamera, &Camera, &GlobalTransform)>,
+    full: Res<ViewportSize>,
+    beams: Res<Beams>,
+    events: Res<EventSender>,
+    mut last: Local<Option<(DVec3, Vec2)>>,
+) {
+    let moved = pending.0.iter().any(|r| {
+        matches!(r, FrameRequest::Input(ViewportInput::PointerMove { .. } | ViewportInput::PointerLeave))
+    });
+    if !moved {
+        return;
+    }
+    let found = match pointer.position {
+        Some(pos) if !pointer.is_dragging() && !beams.trace.segments.is_empty() => {
+            camera_at(cameras.iter(), &full, pos).and_then(|(_, camera, transform, _)| {
+                let to_full = |v: Vec2| match camera.logical_target_size() {
+                    Some(size) if full.0.x > 0.0 && full.0.y > 0.0 => v * full.0 / size,
+                    _ => v,
+                };
+                let project = |p: DVec3| camera.world_to_viewport(transform, to_render(p)).ok().map(to_full);
+                let segments: Vec<_> = beams
+                    .trace
+                    .segments
+                    .iter()
+                    .filter_map(|s| Some((project(s.start)?, project(s.end)?, s.start, s.end)))
+                    .collect();
+                snap_to_beam(pos, &segments, HOVER_PX).map(|p| (p, pos))
+            })
+        }
+        _ => None,
+    };
+    // Re-send only when the point moved a pixel or more, or the beam was left.
+    let same = match (*last, found) {
+        (None, None) => true,
+        (Some((_, a)), Some((_, b))) => a.distance(b) < 1.0,
+        _ => false,
+    };
+    if !same {
+        *last = found;
+        events.send(ViewportEvent::BeamHover(found));
+    }
 }
 
 /// The nearest point on the projected segments `(a, b, world a, world b)` within `max_px` of

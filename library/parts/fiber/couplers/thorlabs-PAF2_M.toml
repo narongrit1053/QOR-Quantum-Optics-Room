@@ -22,3 +22,6 @@ name = "free_space"
 kind = "fiber"
 clear_aperture = 10
 frame = { origin = [0, -15, 25], z = [0, 1, 0], x = [1, 0, 0] }
+
+[meta]
+fiber_mfd_mm = "1.3"

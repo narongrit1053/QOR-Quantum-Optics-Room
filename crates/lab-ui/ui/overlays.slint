@@ -412,6 +412,16 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.open_demo"); }
             }
             MenuRow {
+                label: "Compare with…";
+                enabled: !root.busy;
+                clicked => { root.action("file.compare"); }
+            }
+            MenuRow {
+                label: "Import Platform Outline (DXF)…";
+                enabled: !root.busy;
+                clicked => { root.action("platform.import_dxf"); }
+            }
+            MenuRow {
                 label: "Start Page";
                 enabled: !root.busy;
                 clicked => { root.action("file.start_page"); }
@@ -445,14 +455,34 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.export_bom"); }
             }
             MenuRow {
+                label: "Parts List…";
+                clicked => { root.action("view.parts_list"); }
+            }
+            MenuRow {
                 label: "Export PNG…";
                 enabled: !root.busy;
                 clicked => { root.action("file.export_png"); }
             }
             MenuRow {
+                label: "Export SVG…";
+                enabled: !root.busy;
+                clicked => { root.action("file.export_svg"); }
+            }
+            MenuRow {
+                label: "Export Quantum Modes (JSON)…";
+                enabled: !root.busy;
+                clicked => { root.action("file.export_modes"); }
+            }
+            MenuRow {
                 label: "Settings…";
                 shortcut: "Ctrl+,";
                 clicked => { root.action("app.settings"); }
+            }
+            MenuRow { label: "Setup Preflight…"; clicked => { root.action("view.preflight"); } }
+            MenuRow { label: "Beam Profile…"; clicked => { root.action("view.beam_profile"); } }
+            MenuRow {
+                label: "About & Licenses…";
+                clicked => { root.action("help.about"); }
             }
         }
     }

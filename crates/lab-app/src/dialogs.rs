@@ -27,8 +27,10 @@ use std::path::PathBuf;
 pub enum DialogKind {
     /// Choose an existing `.labsetup` archive or a project folder's `project.json`.
     Open,
-    /// Choose one or more `.step`/`.stp` files (POLA-154); answers `ChosenMany`.
+    /// Choose a `.step`/`.stp` file; answers `ChosenMany`.
     OpenSteps,
+    /// Choose a `.dxf` CAD drawing to import as a custom platform outline.
+    OpenDxf,
     /// Choose a folder of STEP files by picking any file in it (POLA-163); answers the folder.
     OpenFolder,
     /// Choose a `.labsetup` file to save to; `suggested` pre-fills the name field.
@@ -39,6 +41,10 @@ pub enum DialogKind {
     SaveCsv { suggested: String },
     /// Choose a `.png` file to export to (POLA-66); `suggested` pre-fills the name field.
     SavePng { suggested: String },
+    /// Choose an `.svg` file to export to (vector top view).
+    SaveSvg { suggested: String },
+    /// Choose a `.json` file to export quantum modes to.
+    SaveJson { suggested: String },
 }
 
 /// What the user answered.
@@ -72,10 +78,13 @@ fn parse_multi(buffer: &[u16]) -> Vec<PathBuf> {
 
 const OPEN_FILTER: &str = "LabSetup projects (*.labsetup; project.json)\0*.labsetup;project.json\0All files\0*.*\0\0";
 const STEP_FILTER: &str = "STEP files (*.step; *.stp)\0*.step;*.stp\0All files\0*.*\0\0";
+const DXF_FILTER: &str = "DXF drawing (*.dxf)\0*.dxf\0All files\0*.*\0\0";
 const ARCHIVE_FILTER: &str = "LabSetup project (*.labsetup)\0*.labsetup\0\0";
 const FOLDER_FILTER: &str = "Project folder\0*.*\0\0";
 const CSV_FILTER: &str = "CSV file (*.csv)\0*.csv\0\0";
 const PNG_FILTER: &str = "PNG image (*.png)\0*.png\0\0";
+const SVG_FILTER: &str = "SVG vector drawing (*.svg)\0*.svg\0\0";
+const JSON_FILTER: &str = "JSON file (*.json)\0*.json\0\0";
 const ARCHIVE_EXTENSION: &str = "labsetup";
 
 /// Shows a modal file dialog owned by `owner` (an `HWND` as `isize`, because `HWND` is not
@@ -265,6 +274,7 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
     let (filter, flags, default_ext, suggested) = match kind {
         DialogKind::Open => (wide(OPEN_FILTER), base | OFN_FILEMUSTEXIST, None, None),
         DialogKind::OpenSteps => (wide(STEP_FILTER), base | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT, None, None),
+        DialogKind::OpenDxf => (wide(DXF_FILTER), base | OFN_FILEMUSTEXIST, None, None),
         DialogKind::OpenFolder => (wide(STEP_FILTER), base | OFN_FILEMUSTEXIST, None, None),
         DialogKind::SaveArchive { suggested } => {
             (wide(ARCHIVE_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z(ARCHIVE_EXTENSION)), Some(suggested))
@@ -274,6 +284,8 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
             (wide(CSV_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("csv")), Some(suggested))
         }
         DialogKind::SavePng { suggested } => (wide(PNG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("png")), Some(suggested)),
+        DialogKind::SaveSvg { suggested } => (wide(SVG_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("svg")), Some(suggested)),
+        DialogKind::SaveJson { suggested } => (wide(JSON_FILTER), base | OFN_OVERWRITEPROMPT, Some(wide_z("json")), Some(suggested)),
     };
     // Shows which kind of save this is; both save kinds would otherwise be titled "Save As".
     let title = match kind {
@@ -310,8 +322,13 @@ fn run_dialog(owner: isize, kind: &DialogKind, initial_dir: Option<PathBuf>) -> 
     // length of `buffer`.
     let chosen = unsafe {
         match kind {
-            DialogKind::Open | DialogKind::OpenSteps | DialogKind::OpenFolder => GetOpenFileNameW(&mut ofn),
-            DialogKind::SaveArchive { .. } | DialogKind::SaveFolder { .. } | DialogKind::SaveCsv { .. } | DialogKind::SavePng { .. } => GetSaveFileNameW(&mut ofn),
+            DialogKind::Open | DialogKind::OpenSteps | DialogKind::OpenFolder | DialogKind::OpenDxf => GetOpenFileNameW(&mut ofn),
+            DialogKind::SaveArchive { .. }
+            | DialogKind::SaveFolder { .. }
+            | DialogKind::SaveCsv { .. }
+            | DialogKind::SavePng { .. }
+            | DialogKind::SaveSvg { .. }
+            | DialogKind::SaveJson { .. } => GetSaveFileNameW(&mut ofn),
         }
     };
     if chosen == 0 {
@@ -342,7 +359,7 @@ mod tests {
 
     #[test]
     fn filters_are_double_nul_terminated() {
-        for filter in [OPEN_FILTER, STEP_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, PNG_FILTER] {
+        for filter in [OPEN_FILTER, STEP_FILTER, DXF_FILTER, ARCHIVE_FILTER, FOLDER_FILTER, CSV_FILTER, PNG_FILTER, SVG_FILTER, JSON_FILTER] {
             // Non-empty (description, pattern) pairs, then the terminating empty string.
             let pairs = filter.strip_suffix("\0\0").unwrap_or_else(|| panic!("{filter:?}"));
             let parts: Vec<&str> = pairs.split('\0').collect();

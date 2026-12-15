@@ -248,6 +248,8 @@ pub enum Tool {
     Joint,
     /// Beam Profiler: in Top view a click near a beam pins a probe there (up to 4).
     Probe,
+    /// Aim Mirror: one click on a part or table hole aims the chosen mirror at it.
+    AimMirror,
 }
 
 /// What a library drag carries.
@@ -312,6 +314,11 @@ pub enum ViewportEvent {
     SelectionToggled(SelectionTarget),
     /// Nodes only in M1.
     HoverChanged(Option<SelectionTarget>),
+    /// The pointer is over a drawn beam: the world point on it (mm) and the pointer position in
+    /// physical px of the viewport. `None` when it leaves the beam.
+    BeamHover(Option<(bevy::math::DVec3, Vec2)>),
+    /// Aim Mirror picked a target part or world point (snapped to a hole when on a platform).
+    AimTarget { node: Option<lab_core::NodeId>, point: Option<bevy::math::DVec3> },
     /// An item could not be built and was skipped. The text is a complete sentence.
     SceneError(String),
     /// A library drag was dropped where the item can go.
@@ -360,7 +367,8 @@ pub enum ViewportEvent {
     Collisions(Vec<(lab_core::NodeId, lab_core::NodeId)>),
     /// Sent after a beam trace runs when `blocking_current` changed or a full mesh-blocking trace
     /// completed (`full_ms` is `Some(ms)` for a full trace, `None` for a fast optical-only trace).
-    BeamsTraced { blocking_current: bool, full_ms: Option<f64> },
+    /// A full trace carries the mesh-blocked `trace` it drew, so the app can show the same beams.
+    BeamsTraced { blocking_current: bool, full_ms: Option<f64>, trace: Option<lab_optics::Trace> },
 }
 
 #[derive(Clone, Debug, PartialEq)]

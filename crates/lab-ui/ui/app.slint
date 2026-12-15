@@ -8,7 +8,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine } from "types.slint";
+import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow } from "types.slint";
 import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
@@ -22,6 +22,10 @@ import { CommandPalette } from "palette.slint";
 import { LibraryMenu } from "library_menu.slint";
 import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
+import { PreflightSheet } from "preflight.slint";
+import { ProfileSheet } from "profile.slint";
+import { PartsDrawer } from "parts_drawer.slint";
+import { ComparePanel } from "compare.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -32,7 +36,7 @@ import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, ChangelogLine } from "types.slint";
+export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
@@ -369,9 +373,11 @@ export component AppWindow inherits Window {
     in property <string> paste-target;
     // POLA-66 export sheet.
     in property <bool> export-open;
+    in-out property <bool> export-svg-mode;
     in property <int> export-screen-width;
     in property <int> export-screen-height;
     callback export-png(int /* width */, int /* height */);
+    callback export-svg(bool /* holes */, bool /* labels */);
     callback export-cancel();
     in property <string> toast;
     // "" = no button
@@ -392,6 +398,7 @@ export component AppWindow inherits Window {
     in-out property <bool> show-labels: true;
     in property <[OverlayItem]> overlay-labels;
     in property <[OverlayItem]> overlay-dimensions;
+    in property <OverlayItem> beam-tip;
     in property <[ProbeCard]> probe-cards;
 
     // ── Callbacks ────────────────────────────────────────────────────────────
@@ -422,6 +429,34 @@ export component AppWindow inherits Window {
     in property <[ChangelogLine]> changelog-lines;
     in property <string> changelog-button;
     in property <bool> changelog-busy;
+    in property <bool> changelog-about;
+    in-out property <bool> preflight-open;
+    in property <[PreflightRow]> preflight-rows;
+    in property <string> preflight-note;
+    in-out property <bool> profile-open;
+    in property <string> profile-title;
+    in property <string> profile-beam-path;
+    in property <string> profile-aperture-path;
+    in property <string> profile-dots-path;
+    in property <string> profile-x-label;
+    in property <string> profile-y-label;
+    in property <[PreflightRow]> profile-rows;
+    in-out property <bool> parts-open;
+    in property <[PartListRow]> parts-rows;
+    in property <string> parts-summary;
+    callback parts-select(int);
+    callback parts-set-stock(int, string) -> bool;
+    callback parts-set-price(int, string) -> bool;
+    callback parts-open-url(string);
+    callback parts-export-order();
+    in-out property <bool> compare-open;
+    in property <string> compare-title;
+    in property <string> compare-summary;
+    in property <[CompareRow]> compare-rows;
+    in property <int> compare-touched-count;
+    callback compare-select(int);
+    callback compare-highlight-all();
+    callback compare-choose();
     in property <string> update-version;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
@@ -566,7 +601,7 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
     forward-focus: shortcuts;
 
-    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
+    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.preflight-open || root.profile-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
     changed shortcuts-open => {
         if (!root.shortcuts-open) {
             EditState.focus-viewport += 1;
@@ -941,6 +976,20 @@ export component AppWindow inherits Window {
                 y: pointer.mouse-y + 16px;
                 text: root.drag-value;
                 unit: root.drag-value-unit;
+            }
+
+            if root.beam-tip.text != "": Rectangle {
+                x: clamp(root.beam-tip.x + 12px, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(root.beam-tip.y + 12px, 4px, max(4px, parent.height - self.height - 4px));
+                width: beam-tip-text.preferred-width + 12px;
+                height: beam-tip-text.preferred-height + 4px;
+                border-radius: self.height / 2;
+                background: Theme.overlay-bg-2;
+                beam-tip-text := Text {
+                    text: root.beam-tip.text;
+                    color: Theme.text;
+                    font-size: Theme.font-caption;
+                }
             }
 
             if root.isolated-name != "": Rectangle {
@@ -1803,6 +1852,38 @@ export component AppWindow inherits Window {
             define-connectors(id) => { root.import-define-connectors(id); }
         }
 
+        PartsDrawer {
+            x: root.width - self.width - Theme.inset;
+            y: Theme.inset;
+            width: min(640px, max(420px, root.width - 310px));
+            height: root.height - 2 * Theme.inset;
+            open: root.parts-open;
+            rows: root.parts-rows;
+            summary: root.parts-summary;
+            select(i) => { root.parts-select(i); }
+            set-stock(i, t) => { return root.parts-set-stock(i, t); }
+            set-price(i, t) => { return root.parts-set-price(i, t); }
+            open-url(u) => { root.parts-open-url(u); }
+            export-order => { root.parts-export-order(); }
+            close => { root.parts-open = false; }
+        }
+
+        ComparePanel {
+            x: root.width - self.width - Theme.inset;
+            y: Theme.inset;
+            width: min(560px, max(380px, root.width - 310px));
+            height: root.height - 2 * Theme.inset;
+            open: root.compare-open;
+            title: root.compare-title;
+            summary: root.compare-summary;
+            rows: root.compare-rows;
+            touched-count: root.compare-touched-count;
+            select(i) => { root.compare-select(i); }
+            highlight-all => { root.compare-highlight-all(); }
+            choose => { root.compare-choose(); }
+            close => { root.compare-open = false; }
+        }
+
         CommandPalette {
             width: root.width;
             height: root.height;
@@ -1849,8 +1930,34 @@ export component AppWindow inherits Window {
             lines: root.changelog-lines;
             button: root.changelog-button;
             busy: root.changelog-busy;
+            about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
+        }
+
+        PreflightSheet {
+            width: root.width;
+            height: root.height;
+            open: root.preflight-open;
+            rows: root.preflight-rows;
+            note: root.preflight-note;
+            close => { root.preflight-open = false; }
+            select(i) => { root.action("preflight.select." + i); }
+            rerun => { root.action("view.preflight"); }
+        }
+
+        ProfileSheet {
+            width: root.width;
+            height: root.height;
+            open: root.profile-open;
+            title: root.profile-title;
+            beam-path: root.profile-beam-path;
+            aperture-path: root.profile-aperture-path;
+            dots-path: root.profile-dots-path;
+            x-label: root.profile-x-label;
+            y-label: root.profile-y-label;
+            rows: root.profile-rows;
+            close => { root.profile-open = false; }
         }
 
         StartPage {
@@ -1884,9 +1991,11 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             open: root.export-open;
+            svg-mode <=> root.export-svg-mode;
             screen-width: root.export-screen-width;
             screen-height: root.export-screen-height;
             export(w, h) => { root.export-png(w, h); }
+            export-svg(holes, labels) => { root.export-svg(holes, labels); }
             cancel => { root.export-cancel(); }
         }
     }

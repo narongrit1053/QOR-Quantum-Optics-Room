@@ -30,6 +30,7 @@ Copy-Item $cli $stage
 Copy-Item (Join-Path $repo 'third_party/dxc/dxcompiler.dll') $stage
 Copy-Item (Join-Path $repo 'third_party/dxc/LICENSE.txt') (Join-Path $stage 'dxc-LICENSE.txt')
 Copy-Item (Join-Path $repo 'library') (Join-Path $stage 'library') -Recurse
+Copy-Item (Join-Path $repo 'third_party/licenses') (Join-Path $stage 'licenses') -Recurse
 Get-ChildItem $sidecar -File | Where-Object { $_.Extension -in '.exe', '.dll', '.txt' } | Copy-Item -Destination "$stage/step2glb"
 
 $zip = Join-Path $pkgRoot "LabSetup-$version-portable.zip"

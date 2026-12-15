@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { PillButton } from "components.slint";
 import { ChangelogLine } from "types.slint";
+import { AboutSlint } from "std-widgets.slint";
 
 export component ChangelogSheet inherits Rectangle {
     in property <bool> open;
@@ -11,6 +12,8 @@ export component ChangelogSheet inherits Rectangle {
     // Empty: no button (What's new). Otherwise the update prompt's install button.
     in property <string> button;
     in property <bool> busy;
+    // Help > About: the Slint credit above the notices.
+    in property <bool> about;
     callback close();
     callback confirm();
 
@@ -50,6 +53,7 @@ export component ChangelogSheet inherits Rectangle {
             padding: 16px;
             spacing: 10px;
             Text { text: root.title; color: Theme.text; font-size: Theme.font-body; font-weight: 700; }
+            if root.about: AboutSlint { height: 96px; }
             Flickable {
                 vertical-stretch: 1;
                 mouse-drag-pan-enabled: false;

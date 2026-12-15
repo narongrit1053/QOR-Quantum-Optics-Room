@@ -28,12 +28,16 @@ struct Measure {
     hover: Option<DVec3>,
 }
 
+#[derive(Resource, Default)]
+struct AimTool(bool);
+
 pub(crate) struct MeasurePlugin;
 
 impl Plugin for MeasurePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Measure>()
-            .add_systems(Update, (measure_input.after(handle_input).before(pick), draw_measure.after(measure_input)));
+            .init_resource::<AimTool>()
+            .add_systems(Update, (measure_input.after(handle_input).before(pick), aim_input.after(handle_input).before(pick), draw_measure.after(measure_input)));
     }
 }
 
@@ -54,6 +58,46 @@ fn hole_near(doc: &Document, pid: PlatformId, point: DVec3) -> Option<DVec3> {
     let local = DQuat::from_rotation_z(-angle) * (point - origin);
     let hit = lab_mates::snap(&holes, local.truncate(), holes.pitch.max_element())?;
     Some(origin + DQuat::from_rotation_z(angle) * hit.position.extend(0.0))
+}
+
+/// Picks one optic or platform hole when `Tool::AimMirror` is active.
+#[allow(clippy::too_many_arguments)]
+fn aim_input(
+    pending: Res<PendingRequests>,
+    mut clicks: ResMut<Clicks>,
+    cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
+    targets: Query<&PickId>,
+    mut ray_cast: MeshRayCast,
+    mut aim: ResMut<AimTool>,
+    (index, events, full): (Res<SceneIndex>, Res<EventSender>, Res<ViewportSize>),
+) {
+    for request in &pending.0 {
+        if let FrameRequest::SetTool(tool) = request {
+            aim.0 = *tool == Tool::AimMirror;
+        }
+    }
+    if !aim.0 {
+        return;
+    }
+    let Some(doc) = &index.snapshot else { return };
+    let filter = |entity: Entity| targets.contains(entity);
+    let settings = MeshRayCastSettings::default().with_filter(&filter);
+    for click in std::mem::take(&mut clicks.0) {
+        let Some(((), camera, camera_transform, p)) = camera_at(cameras.iter().map(|(c, t)| ((), c, t)), &full, click) else {
+            continue;
+        };
+        let Ok(ray) = camera.viewport_to_world(camera_transform, p) else { continue };
+        match ray_cast.cast_ray(ray, &settings).first().map(|(e, h)| (targets.get(*e).ok(), from_render(h.point))) {
+            Some((Some(PickId(SelectionTarget::Node(id))), _)) => {
+                events.send(ViewportEvent::AimTarget { node: Some(*id), point: None });
+            }
+            Some((Some(PickId(SelectionTarget::Platform(pid))), hit)) => {
+                let point = hole_near(doc, *pid, hit).unwrap_or(hit);
+                events.send(ViewportEvent::AimTarget { node: None, point: Some(point) });
+            }
+            _ => {}
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

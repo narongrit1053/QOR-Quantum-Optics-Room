@@ -293,6 +293,21 @@ const TOOLS: &[Tool] = &[
         schema: || obj(json!({"nodes": {"type": "array", "items": {"type": "integer"}, "description": "node ids"}}), &["nodes"]),
     },
     Tool {
+        cmd: "aim-mirror",
+        group: Group::Write,
+        usage: "--node ID (--target ID | --hole LABEL [--platform ID] | --point \"[x,y,z]\")",
+        summary: "turn a mirror so its reflected beam hits a part, table hole, or world point",
+        example: "live aim-mirror --node 7 --target 12 --doc TOKEN",
+        example_args: || json!({"node": 7, "target": 12}),
+        schema: || obj(json!({
+            "node": int("mirror node id"),
+            "target": int("node id to hit"),
+            "hole": hole(),
+            "platform": int("platform id for hole (defaults to the mirror's platform)"),
+            "point": vec3("[x,y,z] mm to hit, instead of target or hole")
+        }), &["node"]),
+    },
+    Tool {
         cmd: "undo",
         group: Group::Write,
         usage: "",
@@ -429,7 +444,7 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "undo", "redo",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror", "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload",
     ];
 

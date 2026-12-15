@@ -6,3 +6,6 @@
 
 # Vendor manuals/CAD, kept in a separate private repo
 vendor-parts/
+
+# graphify knowledge graph (regenerate with: graphify update .)
+graphify-out/

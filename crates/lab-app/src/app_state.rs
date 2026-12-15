@@ -104,6 +104,13 @@ pub struct AppState {
     pub pending_exports: Vec<PendingExport>,
     /// M6: the beam trace of `session.doc`, refreshed by `beams::retrace`.
     pub beams: lab_optics::Trace,
+    /// The viewport's mesh-blocked trace with the `(doc_token, state id)` it was drawn for; `retrace`
+    /// keeps it while the document is unchanged so the inspector matches the drawn beams.
+    pub beams_full: Option<((u64, u64), lab_optics::Trace)>,
+    /// Part pairs the viewport found overlapping (Setup Preflight).
+    pub collisions: Vec<(lab_core::NodeId, lab_core::NodeId)>,
+    /// The issues the Setup Preflight panel lists (row `i` of the panel is `preflight[i]`).
+    pub preflight: Vec<lab_app::preflight::Issue>,
     /// M7 A: copied set nodes (in-app clipboard).
     pub clipboard: Vec<lab_core::Node>,
     /// M9 D: hidden nodes (view state: not saved, not undoable).
@@ -126,6 +133,16 @@ pub struct AppState {
     pub agent_snapshots: u32,
     /// True after the user requested a manual beam recalculation, cleared on the next full trace.
     pub beams_recalc_requested: bool,
+    /// Mirror being aimed (`Tool::AimMirror` waiting for the target click).
+    pub aim_mirror: Option<lab_core::NodeId>,
+    /// Current rows displayed in the Parts List drawer (for click/stock/price indexing).
+    pub parts_rows: Vec<lab_app::bom_rows::BomRow>,
+    /// Per-user on-hand counts and unit prices from `%APPDATA%\LabSetup\stock.json`.
+    pub stock: lab_app::stock::StockBook,
+    /// Node IDs backing the `Compare with…` drawer (`None` for Removed parts).
+    pub compare_nodes: Vec<Option<lab_core::NodeId>>,
+    /// Distinct added/moved/changed nodes in the open document for `Highlight All`.
+    pub compare_touched: Vec<lab_core::NodeId>,
 }
 
 fn now_nanos() -> u128 {
@@ -165,6 +182,9 @@ impl AppState {
             viewport_ready: false,
             pending_exports: Vec::new(),
             beams: Default::default(),
+            beams_full: None,
+            collisions: Vec::new(),
+            preflight: Vec::new(),
             clipboard: Vec::new(),
             hidden: Default::default(),
             isolated_nodes: false,
@@ -176,6 +196,11 @@ impl AppState {
             drag_refusal_shown: false,
             agent_snapshots: 0,
             beams_recalc_requested: false,
+            aim_mirror: None,
+            parts_rows: Vec::new(),
+            stock: lab_app::stock::StockBook::new(),
+            compare_nodes: Vec::new(),
+            compare_touched: Vec::new(),
         }
     }
 
