@@ -1,14 +1,1 @@
-title: LabSetup
-description: Free offline optical-table and lab-layout planner for Windows.
-url: https://narongrit1053.github.io
-baseurl: /QOR-Quantum-Optics-Room
-
-# Keep internal docs and image metadata out of the published site.
-exclude:
-  - PRODUCT.md
-  - DESIGN.md
-  - .impeccable
-  - "img/*.json"
-  - "img/*.webp.json"
-  - README.md
-  - node_modules
+exclude: [PRODUCT.md, DESIGN.md]
