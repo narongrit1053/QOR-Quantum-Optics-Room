@@ -185,6 +185,17 @@ export struct PreflightRow {
     text: string,
 }
 
+// One part in the 2D SVG export panel.
+export struct SvgPartRow {
+    name: string,
+    selected: bool,
+    hidden: bool,
+    // Has a schematic symbol (otherwise it is drawn as its outline).
+    symbol: bool,
+    // Moved, turned, scaled or its label dragged.
+    edited: bool,
+}
+
 export struct PaletteItem {
     id: string,
     title: string,

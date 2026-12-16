@@ -19,7 +19,7 @@ usage:
   labsetup-cli bom      <project> [-o out.csv]
   labsetup-cli validate <project> [--physics]
                         (--physics also lists beam and placement problems, as the Setup Preflight panel)
-  labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]
+  labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels] [--symbols]
                         (top view with beams, scale bar and legend; no GPU needed)
   labsetup-cli export-modes <project> -o modes.json
                         (optical modes, elements in beam order and unitary matrix as JSON)
@@ -40,7 +40,7 @@ enum Cmd {
     List { path: PathBuf, json: bool },
     Bom { path: PathBuf, out: Option<PathBuf> },
     Validate { path: PathBuf, physics: bool },
-    ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool },
+    ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool, symbols: bool },
     ExportModes { path: PathBuf, out: PathBuf },
     Diff { a: PathBuf, b: PathBuf, json: bool },
     Catalog { search: Option<String> },
@@ -118,7 +118,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     let mut path = None;
     let mut path_b = None;
-    let (mut holes, mut no_labels) = (false, false);
+    let (mut holes, mut no_labels, mut symbols) = (false, false, false);
     let mut json = false;
     let mut physics = false;
     let mut out = None;
@@ -129,6 +129,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--json" if matches!(cmd.as_str(), "info" | "list" | "diff") => json = true,
             "--holes" if cmd == "export-svg" => holes = true,
             "--no-labels" if cmd == "export-svg" => no_labels = true,
+            "--symbols" if cmd == "export-svg" => symbols = true,
             "--physics" if cmd == "validate" => physics = true,
             "-o" | "--output" if matches!(cmd.as_str(), "bom" | "export-svg" | "export-modes") => {
                 out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?))
@@ -148,7 +149,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         "list" => Cmd::List { path: need(path)?, json },
         "bom" => Cmd::Bom { path: need(path)?, out },
         "validate" => Cmd::Validate { path: need(path)?, physics },
-        "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels },
+        "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels, symbols },
         "export-modes" => Cmd::ExportModes { path: need(path)?, out: out.ok_or("'export-modes' needs -o <file.json>")? },
         "diff" => Cmd::Diff { a: path.ok_or("'diff' needs two project files")?, b: path_b.ok_or("'diff' needs a second project file")?, json },
         "catalog" => Cmd::Catalog { search },
@@ -353,11 +354,18 @@ fn run(cmd: Cmd) -> Result<u8, String> {
                 None => print!("{csv}"),
             }
         }
-        Cmd::ExportSvg { path, out, holes, labels } => {
+        Cmd::ExportSvg { path, out, holes, labels, symbols } => {
             let (doc, _) = load(&path)?;
             let catalog = catalog();
             let trace = lab_optics::trace_document(&doc, &|id: &str| catalog.get(id).cloned());
-            let svg = lab_app::svg::top_view_svg(&doc, &catalog, &trace, lab_app::svg::SvgOptions { holes, labels });
+            let svg = lab_app::svg::top_view_svg(&doc, &catalog, &trace, {
+                // The project's saved export settings (mode, adjustments); the flags only switch things on or labels off.
+                let mut options = lab_app::svg::SvgOptions::from(&doc.svg_export);
+                options.holes |= holes;
+                options.symbols |= symbols;
+                options.labels &= labels;
+                options
+            });
             lab_file::atomic_write(&out, svg.as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("wrote {}", out.display());
         }
@@ -456,11 +464,15 @@ mod tests {
         assert!(parse(&args("bom x --physics")).is_err());
         assert_eq!(
             parse(&args("export-svg p -o o.svg --holes")),
-            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: true, labels: true })
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: true, labels: true, symbols: false })
         );
         assert_eq!(
             parse(&args("export-svg p -o o.svg --no-labels")),
-            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false })
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false, symbols: false })
+        );
+        assert_eq!(
+            parse(&args("export-svg p -o o.svg --symbols")),
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: true, symbols: true })
         );
         assert!(parse(&args("export-svg p")).is_err());
         assert_eq!(parse(&args("export-modes p -o modes.json")), Ok(Cmd::ExportModes { path: "p".into(), out: "modes.json".into() }));

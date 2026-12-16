@@ -19,6 +19,7 @@ pub mod profile;
 pub mod session;
 pub mod stock;
 pub mod svg;
+pub mod svg_symbols;
 pub mod views;
 
 pub use edit::*;

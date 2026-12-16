@@ -8,7 +8,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow } from "types.slint";
+import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
@@ -36,7 +36,7 @@ import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
+export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
@@ -377,7 +377,17 @@ export component AppWindow inherits Window {
     in property <int> export-screen-width;
     in property <int> export-screen-height;
     callback export-png(int /* width */, int /* height */);
-    callback export-svg(bool /* holes */, bool /* labels */);
+    // 2D SVG export panel: preview, settings and the part list.
+    in property <image> export-svg-preview;
+    in property <bool> export-svg-symbols;
+    in property <bool> export-svg-holes;
+    in property <bool> export-svg-labels;
+    in property <string> export-svg-margin;
+    in property <[SvgPartRow]> export-svg-parts;
+    in property <string> export-svg-selection;
+    callback export-svg();
+    callback export-svg-action(string);
+    callback export-svg-pointer(string /* down | move | up */, float, float, float, float /* x, y, width, height of the preview, px */);
     callback export-cancel();
     in property <string> toast;
     // "" = no button
@@ -1995,7 +2005,16 @@ export component AppWindow inherits Window {
             screen-width: root.export-screen-width;
             screen-height: root.export-screen-height;
             export(w, h) => { root.export-png(w, h); }
-            export-svg(holes, labels) => { root.export-svg(holes, labels); }
+            svg-preview: root.export-svg-preview;
+            svg-symbols: root.export-svg-symbols;
+            svg-holes: root.export-svg-holes;
+            svg-labels: root.export-svg-labels;
+            svg-margin: root.export-svg-margin;
+            svg-parts: root.export-svg-parts;
+            svg-selection: root.export-svg-selection;
+            export-svg() => { root.export-svg(); }
+            svg-action(a) => { root.export-svg-action(a); }
+            svg-pointer(kind, x, y, w, h) => { root.export-svg-pointer(kind, x, y, w, h); }
             cancel => { root.export-cancel(); }
         }
     }

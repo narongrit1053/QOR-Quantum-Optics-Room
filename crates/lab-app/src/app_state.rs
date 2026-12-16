@@ -102,6 +102,8 @@ pub struct AppState {
     pub viewport_ready: bool,
     /// POLA-66. `ExportImage` requests waiting for `ImageExported`, matched by path.
     pub pending_exports: Vec<PendingExport>,
+    /// Draft of the open 2D SVG export panel.
+    pub svg_edit: Option<crate::svg_panel::SvgEditor>,
     /// M6: the beam trace of `session.doc`, refreshed by `beams::retrace`.
     pub beams: lab_optics::Trace,
     /// The viewport's mesh-blocked trace with the `(doc_token, state id)` it was drawn for; `retrace`
@@ -181,6 +183,7 @@ impl AppState {
             scene_collapsed: Default::default(),
             viewport_ready: false,
             pending_exports: Vec::new(),
+            svg_edit: None,
             beams: Default::default(),
             beams_full: None,
             collisions: Vec::new(),

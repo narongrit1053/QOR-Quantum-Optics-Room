@@ -39,6 +39,7 @@ mod update;
 mod thumbs;
 mod scene;
 mod settings_ui;
+mod svg_panel;
 mod ui_models;
 mod view_cube;
 mod wizard;
@@ -124,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bridge::listen_to_io(&ui, &app, &models);
     bridge::connect_input(&ui, &app);
     controller::connect(&ui, &app, &models);
-    export_png::connect(&ui, &app);
+    export_png::connect(&ui, &app, &models);
     library::connect(&ui, &app, &models);
     scene::connect(&ui, &app, &models);
     file_drop::connect(&ui, &app, &models);

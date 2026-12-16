@@ -74,7 +74,7 @@ labsetup-cli info     <project> [--json]   title, format version, counts (platfo
 labsetup-cli list     <project> [--json]   one line per part: id, name, vendor/part number, parent, position mm, rotation deg (Z-Y-X)
 labsetup-cli bom      <project> [-o out.csv]   same CSV the app's BOM export writes; stdout when no -o
 labsetup-cli validate <project> [--physics]  load and report problems (`--physics` checks beams & placement); exit 0 ok, 1 problems, 2 usage/IO error
-labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]  vector top-view SVG with beams, scale bar and legend (no GPU)
+labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels] [--symbols]  vector top-view SVG with beams, scale bar and legend (no GPU); --symbols draws parts as schematic symbols
 labsetup-cli export-modes <project> -o modes.json  optical modes, elements in beam order and unitary matrix as JSON
 labsetup-cli diff     <old> <new> [--json]   parts added, removed, moved and changed, matched by node id
 labsetup-cli catalog  [--search <text>]    built-in + user catalog parts (vendor, part number, name)
