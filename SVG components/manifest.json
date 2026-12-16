@@ -1,0 +1,1147 @@
+{
+ "version": 1,
+ "unit": "mm",
+ "note": "Symbols are drawn with the beam entering from the left along +x. beam_axis says which part-local axis the symbol +x follows.",
+ "symbols": [
+  {
+   "id": "laser",
+   "name": "Laser head",
+   "kinds": [
+    "source"
+   ],
+   "generators": [
+    "laser_head",
+    "cel_head"
+   ],
+   "parts": [
+    "generic:laser-head"
+   ],
+   "size": [
+    60,
+    26
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mirror",
+   "name": "Mirror",
+   "kinds": [
+    "mirror"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:mirror-0.5in",
+    "generic:mirror-1in",
+    "generic:mirror-2in"
+   ],
+   "size": [
+    10,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "-y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "flip-mirror",
+   "name": "Flip mirror",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    14,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "-y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "pass",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dichroic",
+   "name": "Dichroic mirror",
+   "kinds": [
+    "dichroic"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:dichroic-1in"
+   ],
+   "size": [
+    10,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "-y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "reflect",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "pass",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bs-plate",
+   "name": "Plate beam splitter",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    25.4,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "through",
+     "dir": [
+      1,
+      0
+     ]
+    },
+    {
+     "name": "reflect",
+     "dir": [
+      0,
+      -1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bs-cube",
+   "name": "Beam splitter cube",
+   "kinds": [
+    "bs",
+    "splitter"
+   ],
+   "generators": [
+    "cube"
+   ],
+   "parts": [
+    "generic:bs-cube-0.5in",
+    "generic:bs-cube-1in"
+   ],
+   "size": [
+    25.4,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "through",
+     "dir": [
+      1,
+      0
+     ]
+    },
+    {
+     "name": "reflect",
+     "dir": [
+      0,
+      -1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pbs-cube",
+   "name": "Polarising beam splitter cube",
+   "kinds": [
+    "pbs"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:pbs-cube-0.5in",
+    "generic:pbs-cube-1in"
+   ],
+   "size": [
+    25.4,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "p-through",
+     "dir": [
+      1,
+      0
+     ]
+    },
+    {
+     "name": "s-reflect",
+     "dir": [
+      0,
+      -1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-convex",
+   "name": "Convex lens",
+   "kinds": [
+    "lens"
+   ],
+   "generators": [
+    "lens"
+   ],
+   "parts": [
+    "generic:lens-0.5in",
+    "generic:lens-1in",
+    "generic:lens-2in"
+   ],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-concave",
+   "name": "Concave lens",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "objective",
+   "name": "Microscope objective",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    30,
+    18
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hwp",
+   "name": "Half-wave plate",
+   "kinds": [
+    "hwp"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:hwp-1in"
+   ],
+   "size": [
+    5,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "qwp",
+   "name": "Quarter-wave plate",
+   "kinds": [
+    "qwp"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:qwp-1in"
+   ],
+   "size": [
+    5,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "polarizer",
+   "name": "Polariser",
+   "kinds": [
+    "polarizer"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:polarizer-1in"
+   ],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "nd-filter",
+   "name": "ND filter",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    5,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bandpass-filter",
+   "name": "Bandpass filter",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iris",
+   "name": "Iris diaphragm",
+   "kinds": [],
+   "generators": [
+    "iris"
+   ],
+   "parts": [],
+   "size": [
+    8,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pinhole",
+   "name": "Pinhole",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    5,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "beam-dump",
+   "name": "Beam dump",
+   "kinds": [
+    "dump"
+   ],
+   "generators": [
+    "beam_dump"
+   ],
+   "parts": [],
+   "size": [
+    20,
+    20
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "prism",
+   "name": "Prism",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    25.4,
+    22
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grating",
+   "name": "Diffraction grating",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    10,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "-y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "aom",
+   "name": "Acousto-optic modulator",
+   "kinds": [
+    "aom"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:aom",
+    "generic:aom-first-order"
+   ],
+   "size": [
+    30,
+    28
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "eom",
+   "name": "Electro-optic modulator",
+   "kinds": [
+    "eom"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:eom"
+   ],
+   "size": [
+    30,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "crystal",
+   "name": "Nonlinear crystal in oven",
+   "kinds": [
+    "crystal"
+   ],
+   "generators": [
+    "crystal_oven"
+   ],
+   "parts": [
+    "generic:crystal-oven"
+   ],
+   "size": [
+    36,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "isolator",
+   "name": "Optical isolator",
+   "kinds": [
+    "isolator"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:isolator"
+   ],
+   "size": [
+    40,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fiber-coupler",
+   "name": "Fibre coupler",
+   "kinds": [
+    "fiber"
+   ],
+   "generators": [
+    "fiber_coupler"
+   ],
+   "parts": [
+    "generic:fiber-output"
+   ],
+   "size": [
+    36,
+    14
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "fiber",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fiber-cable",
+   "name": "Optical fibre",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    44,
+    12
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "photodiode",
+   "name": "Photodiode",
+   "kinds": [
+    "detector"
+   ],
+   "generators": [
+    "photodiode"
+   ],
+   "parts": [],
+   "size": [
+    20,
+    20
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "spcm",
+   "name": "Single-photon counting module",
+   "kinds": [],
+   "generators": [
+    "spcm"
+   ],
+   "parts": [
+    "generic:spcm"
+   ],
+   "size": [
+    28,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "camera",
+   "name": "Camera",
+   "kinds": [],
+   "generators": [
+    "camera"
+   ],
+   "parts": [],
+   "size": [
+    28,
+    22
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "spectrometer",
+   "name": "Spectrometer",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    40,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shutter",
+   "name": "Shutter",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    16,
+    20
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cavity",
+   "name": "Fabry-Perot cavity",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    44,
+    26
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "vapor-cell",
+   "name": "Vapour cell",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    36,
+    24
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  }
+ ]
+}
