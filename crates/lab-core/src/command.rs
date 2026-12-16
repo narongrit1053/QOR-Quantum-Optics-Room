@@ -7,7 +7,7 @@
 use glam::{DQuat, DVec3};
 
 use crate::limits::MAX_ID;
-use crate::model::{Attach, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support};
+use crate::model::{Attach, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support, SvgExport};
 use crate::part::Params;
 use crate::room::Room;
 use crate::selection::SelectionTarget;
@@ -82,6 +82,8 @@ pub enum Command {
         platform: Box<Platform>,
     },
     SetRoom(Box<Room>),
+    /// Replaces the 2D SVG export settings (export only, never the 3D scene).
+    SetSvgExport(Box<SvgExport>),
     AddGroup {
         group: Group,
         index: Option<usize>,
@@ -174,6 +176,7 @@ pub struct ChangeSet {
     pub platforms_updated: Vec<(PlatformId, PlatformAspects)>,
     pub room_changed: bool,
     pub groups_changed: bool,
+    pub export_changed: bool,
 }
 
 fn union<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
@@ -194,6 +197,7 @@ impl ChangeSet {
             && self.platforms_updated.is_empty()
             && !self.room_changed
             && !self.groups_changed
+            && !self.export_changed
     }
 
     /// Union of both change sets, deduplicated by id; aspects of the same platform are OR-ed.
@@ -211,6 +215,7 @@ impl ChangeSet {
         }
         self.room_changed |= other.room_changed;
         self.groups_changed |= other.groups_changed;
+        self.export_changed |= other.export_changed;
     }
 
     pub fn touches(&self, t: SelectionTarget) -> bool {
@@ -646,6 +651,11 @@ impl Command {
                 let room_changed = old != doc.room;
                 Ok((Command::SetRoom(Box::new(old)), ChangeSet { room_changed, ..Default::default() }))
             }
+            Command::SetSvgExport(export) => {
+                let old = std::mem::replace(&mut doc.svg_export, *export);
+                let export_changed = old != doc.svg_export;
+                Ok((Command::SetSvgExport(Box::new(old)), ChangeSet { export_changed, ..Default::default() }))
+            }
             Command::AddGroup { group, index } => {
                 let id = group.id;
                 check_new_id(doc, id.0)?;
@@ -777,6 +787,7 @@ impl Command {
                 format!("Edit {}", doc.platform(platform.id).map_or(platform.name.as_str(), |p| p.name.as_str()))
             }
             Command::SetRoom(_) => "Edit Room".into(),
+            Command::SetSvgExport(_) => "Edit SVG export".into(),
             Command::AddGroup { group, .. } => {
                 if group.name == "Group" || group.name.starts_with("Group ") {
                     group.name.clone()
@@ -1110,6 +1121,12 @@ mod tests {
         });
         let changes = round_trip(&doc, Command::SetRoom(Box::new(room.clone())));
         assert!(changes.room_changed);
+
+        // SetSvgExport touches only the export settings.
+        let mut export = SvgExport { symbols: true, ..SvgExport::default() };
+        export.part_mut(NodeId(1)).dx = 12.0;
+        let changes = round_trip(&doc, Command::SetSvgExport(Box::new(export)));
+        assert!(changes.export_changed && changes.nodes_updated.is_empty());
 
         // RestorePlatform (the inverse of RemovePlatform) as a command of its own.
         let mut removed = doc.clone();

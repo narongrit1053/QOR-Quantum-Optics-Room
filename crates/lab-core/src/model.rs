@@ -36,6 +36,83 @@ pub struct Group {
     pub members: Vec<NodeId>,
 }
 
+/// Per-part adjustments of the 2D SVG export. Page space: millimetres, x right, y down;
+/// rotation in degrees clockwise on the page. Only the export reads these, never the 3D scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartExport {
+    pub id: NodeId,
+    pub dx: f64,
+    pub dy: f64,
+    pub rotation: f64,
+    pub scale: f64,
+    pub hidden: bool,
+    pub label_dx: f64,
+    pub label_dy: f64,
+}
+
+impl PartExport {
+    pub fn new(id: NodeId) -> Self {
+        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0 }
+    }
+
+    /// True when the entry changes nothing (so it can be dropped).
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::new(self.id)
+    }
+}
+
+impl Default for PartExport {
+    fn default() -> Self {
+        Self::new(NodeId(0))
+    }
+}
+
+/// Settings of the top-view SVG export, saved with the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SvgExport {
+    /// Draw parts with schematic symbols instead of their real outline.
+    pub symbols: bool,
+    pub holes: bool,
+    pub labels: bool,
+    /// Page margin as a percentage of the drawing size.
+    pub margin_pct: f64,
+    pub parts: Vec<PartExport>,
+}
+
+impl Default for SvgExport {
+    fn default() -> Self {
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, parts: Vec::new() }
+    }
+}
+
+impl SvgExport {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn part(&self, id: NodeId) -> Option<&PartExport> {
+        self.parts.iter().find(|p| p.id == id)
+    }
+
+    /// The entry for `id`, created neutral when missing.
+    pub fn part_mut(&mut self, id: NodeId) -> &mut PartExport {
+        match self.parts.iter().position(|p| p.id == id) {
+            Some(i) => &mut self.parts[i],
+            None => {
+                self.parts.push(PartExport::new(id));
+                self.parts.last_mut().expect("just pushed")
+            }
+        }
+    }
+
+    /// Drops neutral entries and entries of nodes that no longer exist.
+    pub fn prune(&mut self, doc: &Document) {
+        self.parts.retain(|p| !p.is_neutral() && doc.node(p.id).is_some());
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub schema_version: u32,
@@ -45,6 +122,9 @@ pub struct Document {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Optional so projects saved before the 2D export panel still load.
+    #[serde(default, skip_serializing_if = "SvgExport::is_default")]
+    pub svg_export: SvgExport,
     next_id: u64,
 }
 
@@ -58,6 +138,7 @@ impl Document {
             platforms: Vec::new(),
             nodes: Vec::new(),
             groups: Vec::new(),
+            svg_export: SvgExport::default(),
             next_id: 1,
         }
     }
@@ -253,6 +334,7 @@ impl Document {
             && self.platforms == other.platforms
             && self.nodes == other.nodes
             && self.groups == other.groups
+            && self.svg_export == other.svg_export
     }
 
     /// Pretty JSON.
@@ -812,5 +894,31 @@ mod tests {
         assert_eq!(doc.group_of(NodeId(2)), Some(&group));
         assert_eq!(doc.group_of(NodeId(3)), None);
         assert!(!doc.content_eq(&before));
+    }
+}
+
+#[cfg(test)]
+mod svg_export_tests {
+    use super::*;
+
+    #[test]
+    fn old_project_without_svg_export_loads_and_stays_clean() {
+        let mut doc = Document::new("old");
+        let json = doc.to_json().unwrap();
+        assert!(!json.contains("svg_export"), "default settings are not written");
+        let (loaded, _) = Document::from_json(&json).unwrap();
+        assert!(loaded.svg_export.is_default());
+
+        doc.svg_export.symbols = true;
+        doc.svg_export.part_mut(NodeId(7)).rotation = 90.0;
+        let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();
+        assert_eq!(back.svg_export, doc.svg_export);
+    }
+
+    #[test]
+    fn partial_settings_fill_in_defaults() {
+        let e: SvgExport = serde_json::from_str(r#"{"symbols":true,"parts":[{"id":3,"dx":5.0}]}"#).unwrap();
+        assert!(e.symbols && e.labels && e.margin_pct == 4.0);
+        assert_eq!(e.parts[0].scale, 1.0);
     }
 }
