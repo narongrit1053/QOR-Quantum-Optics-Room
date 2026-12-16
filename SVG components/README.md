@@ -32,9 +32,12 @@ next to the exe. Rebuild LabSetup after changing anything here.
 - `viewBox` centred on the optical axis: `-w/2 -h/2 w h`. 1 unit = 1 mm at nominal size
   (a 1-inch optic is 25.4 across).
 - The beam enters from the left, travelling along +x (y=0).
-- Colour with `currentColor` (`stroke="currentColor"`, `fill="currentColor"` plus
-  `fill-opacity` for glass). Do not set `stroke-width` on inner elements: the export sets
-  one line weight for the whole page.
+- Outlines and details use `currentColor` (the export sets the line colour and one line
+  weight for the whole page, so do not set `stroke-width` on inner elements). Bodies are
+  filled with a fixed colour plus `fill-opacity`, one colour per kind of part: glass
+  blue (cubes, lenses, prisms), silver (mirrors), red (laser), amber and orange
+  (half- and quarter-wave plates), teal (dichroic), green (filters, detectors), purple
+  (modulators), grey (blockers, objectives, cameras). Only `#rrggbb` fills, no `rgb()`.
 - No text, no external references, no scripts, no `<defs>`.
 - One root `<g id="<id>">` that wraps all the drawing; the id equals the file name.
 
@@ -54,12 +57,30 @@ next to the exe. Rebuild LabSetup after changing anything here.
 3. Run `python make_preview.py` and open `preview.html`.
 4. Run `cargo test -p lab-app` (the tests check that every manifest entry has a valid file).
 
+### Lens variants
+
+A lens part gets one of six drawings. The part's `lens_shape` meta (for example
+`lens_shape = "plano-concave"`) wins; otherwise its name is read ("Plano-Convex Lens",
+"Biconcave", "Meniscus", "Negative", ...); otherwise the sign of its focal length decides
+(negative is concave).
+
+| Symbol id | Drawing |
+| --- | --- |
+| `lens-convex` | biconvex (also the default) |
+| `lens-concave` | biconcave |
+| `lens-plano-convex` | flat on the right, curved side towards the incoming beam |
+| `lens-plano-concave` | flat on the right |
+| `lens-meniscus-convex` | positive meniscus |
+| `lens-meniscus-concave` | negative meniscus |
+
+Flip a plano lens in the export panel (rotate 180) when the beam runs the other way.
+
 Matching order: exact part id, then kind and generator together, then kind, then
 generator. The first symbol in the manifest wins a tie.
 
 ## How the SVGs were made
 
-VectorCraft was not available for this task, so the 33 symbols were written by hand
+VectorCraft was not available for this task, so the 37 symbols were written by hand
 with a small throwaway script and checked visually in `preview.html`.
 
 ## Licence

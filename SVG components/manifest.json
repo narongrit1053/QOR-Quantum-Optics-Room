@@ -287,7 +287,7 @@
   },
   {
    "id": "lens-convex",
-   "name": "Convex lens",
+   "name": "Convex lens (biconvex)",
    "kinds": [
     "lens"
    ],
@@ -327,12 +327,140 @@
   },
   {
    "id": "lens-concave",
-   "name": "Concave lens",
+   "name": "Concave lens (biconcave)",
    "kinds": [],
    "generators": [],
    "parts": [],
    "size": [
     6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-plano-convex",
+   "name": "Plano-convex lens",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-plano-concave",
+   "name": "Plano-concave lens",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    6,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-meniscus-convex",
+   "name": "Positive meniscus lens",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    8,
+    25.4
+   ],
+   "anchor": [
+    0,
+    0
+   ],
+   "beam_axis": "+y",
+   "ports": [
+    {
+     "name": "in",
+     "dir": [
+      -1,
+      0
+     ]
+    },
+    {
+     "name": "out",
+     "dir": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lens-meniscus-concave",
+   "name": "Negative meniscus lens",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "size": [
+    8,
     25.4
    ],
    "anchor": [

@@ -10,7 +10,7 @@ use lab_core::model::{Document, NodeId, PartExport, Shape, SvgExport};
 use lab_core::part::{Geometry, PartDef};
 use lab_optics::Trace;
 
-use crate::svg_symbols::{Symbol, symbol_for};
+use crate::svg_symbols::{Symbol, lens_shape, symbol_for};
 
 /// What the SVG shows besides outlines and beams, and the per-part adjustments of the export.
 #[derive(Clone, Debug)]
@@ -240,7 +240,8 @@ impl SvgScene {
                     .get("focal_length_mm")
                     .and_then(|v| v.as_f64())
                     .or_else(|| d.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()));
-                symbol_for(&node.part, d.optical_ports.first().map(|p| p.kind.as_str()), generator, focal.is_some_and(|f| f < 0.0))
+                let lens = Some(lens_shape(&d.name, d.meta.get("lens_shape").map(String::as_str), focal));
+                symbol_for(&node.part, d.optical_ports.first().map(|p| p.kind.as_str()), generator, lens)
             });
             // The beam runs along the part's +Y (-Y for reflective parts); on the page y is flipped.
             let beam = pose.transform_vector3(DVec3::new(0.0, if symbol.is_some_and(|s| s.reversed) { -1.0 } else { 1.0 }, 0.0));
@@ -589,6 +590,9 @@ mod tests {
         }
         // The mirror gets the mirror symbol; the parts without one keep their outline path.
         assert!(svg.contains("href=\"#sym-mirror\""));
+        // The demo lens is a "Plano-Convex Lens" in the library, so it gets that variant, in colour.
+        assert!(svg.contains("href=\"#sym-lens-plano-convex\"") && !svg.contains("sym-lens-convex"));
+        assert!(svg.contains("fill=\"#"), "symbols carry their own fill colours");
         let parts = &svg[svg.find("<g id=\"parts\"").unwrap()..svg.find("<g id=\"symbols\"").unwrap()];
         assert!(parts.contains("<path"), "posts and mounts fall back to outlines");
     }

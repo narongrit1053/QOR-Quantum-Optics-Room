@@ -1,3 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -12 30 24" width="30mm" height="24mm" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
-  <g id="eom"><rect x="-15" y="-8" width="30" height="16" fill="currentColor" fill-opacity=".14"/><line x1="-12" y1="-11" x2="12" y2="-11"/><line x1="-12" y1="11" x2="12" y2="11"/><line x1="-12" y1="-11" x2="-12" y2="-8"/><line x1="12" y1="-11" x2="12" y2="-8"/><line x1="-12" y1="11" x2="-12" y2="8"/><line x1="12" y1="11" x2="12" y2="8"/></g>
+  <g id="eom"><rect x="-15" y="-8" width="30" height="16" fill="#a78bfa" fill-opacity="0.5"/><line x1="-12" y1="-11" x2="12" y2="-11"/><line x1="-12" y1="11" x2="12" y2="11"/><line x1="-12" y1="-11" x2="-12" y2="-8"/><line x1="12" y1="-11" x2="12" y2="-8"/><line x1="-12" y1="11" x2="-12" y2="8"/><line x1="12" y1="11" x2="12" y2="8"/></g>
 </svg>
