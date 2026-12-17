@@ -134,6 +134,9 @@ fn part_points(def: &PartDef, node: &lab_core::Node) -> Vec<DVec3> {
     all.into_iter().step_by(step).collect()
 }
 
+/// Two mirror ports closer than this on the table (mm) are one stack, like a periscope, not a cavity.
+const MIN_CAVITY_SPREAD: f64 = 20.0;
+
 /// Whether `p` lies inside the convex polygon `outer` (either winding, 0.05 mm tolerance).
 fn point_in_convex(p: DVec2, outer: &[DVec2]) -> bool {
     const TOL: f64 = 0.05;
@@ -436,8 +439,15 @@ impl SvgScene {
                 continue;
             }
             let ports = def.map(|d| d.optical_ports.as_slice()).unwrap_or(&[]);
-            // A compound part (a cavity: two mirror ports) is one object, not the first port's kind.
-            let compound = ports.len() > 1 && (ports.iter().all(|p| p.kind == "mirror") || def.is_some_and(|d| d.category.contains("cavit")));
+            // A compound part is one object, not the first port's kind: a cavity is a part in a
+            // cavity category, or one whose mirror ports are spread apart along the table. A
+            // periscope (two mirrors one above the other) or a mount is not.
+            let port_at = |p: &lab_core::part::OpticalPort| pose.transform_point3(p.frame.origin);
+            let spread = ports.first().map_or(0.0, |f| ports.iter().map(|p| port_at(p).truncate().distance(port_at(f).truncate())).fold(0.0, f64::max));
+            let category = def.map_or("", |d| d.category.as_str());
+            let compound = ports.len() > 1
+                && (category.contains("cavit")
+                    || (ports.iter().all(|p| p.kind == "mirror") && spread > MIN_CAVITY_SPREAD && !category.contains("periscope") && !category.starts_with("mounts")));
             let kind = if compound { Some("cavity") } else { ports.first().map(|p| p.kind.as_str()) };
             let auto = def.filter(|_| matches!(node.shape, Shape::Part)).and_then(|d| {
                 let generator = match &d.geometry {
@@ -473,12 +483,13 @@ impl SvgScene {
             let mut length = None;
             let (origin, angle) = match (symbol, ports.first()) {
                 (Some(sym), Some(port)) if sym.length.is_some() && ports.len() > 1 => {
-                    // A stretching symbol starts at the first port and ends at the farthest one.
-                    let at = |p: &lab_core::part::OpticalPort| pose.transform_point3(p.frame.origin);
-                    let first = at(port);
-                    length = Some(ports[1..].iter().map(|p| at(p).distance(first)).fold(0.0, f64::max)).filter(|l| *l > 1.0).map(|l| (l * 10.0).round() / 10.0);
-                    let dir = flip(pose.transform_vector3(port.frame.z).truncate()).try_normalize().unwrap_or(axis);
-                    (flip(first.truncate()), dir.y.atan2(dir.x))
+                    // A stretching symbol starts at the first port and ends at the farthest one,
+                    // measured on the table (x and y), and looks from the first towards it.
+                    let first = port_at(port).truncate();
+                    let (far, reach) = ports[1..].iter().map(|p| port_at(p).truncate()).map(|p| (p, p.distance(first))).fold((first, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+                    length = Some(reach).filter(|l| *l > 1.0).map(|l| (l * 10.0).round() / 10.0);
+                    let dir = flip(far - first).try_normalize().or_else(|| flip(pose.transform_vector3(port.frame.z).truncate()).try_normalize()).unwrap_or(axis);
+                    (flip(first), dir.y.atan2(dir.x))
                 }
                 (Some(sym), Some(port)) => {
                     let mean = ports.iter().map(|p| pose.transform_point3(p.frame.origin)).sum::<DVec3>() / ports.len() as f64;
@@ -1085,18 +1096,32 @@ mod tests {
     }
 
     #[test]
-    fn a_cavity_is_drawn_as_a_cavity_stretched_between_its_two_ports() {
+    fn a_cavity_is_drawn_as_the_open_cavity_stretched_between_its_two_ports() {
         let (doc, id, catalog) = demo_with_cavity();
         let svg = render_symbols(&doc, &catalog);
-        let def = svg.find("id=\"sym-cavity-150.0\"").expect("a cavity symbol stretched to the 150 mm port distance");
+        assert_geometry_on_the_ports(&doc, id, &svg, "cavity-open");
+        let def = svg.find("id=\"sym-cavity-open-150.0\"").expect("a cavity symbol stretched to the 150 mm port distance");
         let drawing = &svg[def..def + svg[def..].find("</g></defs>").unwrap_or(4000).min(4000)];
-        assert!(drawing.contains("width=\"150\""), "the body is 150 mm long");
+        assert!(drawing.contains("id=\"cavity-mode\" transform=\"scale(1.5 1)\""), "the beam mode spans 150 mm");
         assert!(drawing.contains("id=\"cavity-out\" transform=\"translate(50 0)\""), "the far mirror moves by the growth");
+        // The spacer and the PZT looks are picked by hand and stretch to the same ports.
+        let mut doc = doc;
+        for (pick, body) in [("cavity", "width=\"150\""), ("cavity-open-pzt", "scale(1.5 1)")] {
+            doc.node_mut(id).unwrap().symbol_2d = Some(pick.into());
+            let svg = render_symbols(&doc, &catalog);
+            assert_geometry_on_the_ports(&doc, id, &svg, pick);
+            let def = svg.find(&format!("id=\"sym-{pick}-150.0\"")).unwrap();
+            assert!(svg[def..].contains(body), "{pick} is stretched");
+        }
+    }
+
+    /// The `symbol` drawn for the cavity `id` starts at its `in` port and its far end is on `out`.
+    fn assert_geometry_on_the_ports(doc: &Document, id: NodeId, svg: &str, symbol: &str) {
         // Both mirrors land on the part's own ports: the symbol starts at `in` and its +x reaches `out`.
-        let pose = lab_optics::world_pose(&doc, id).unwrap();
+        let pose = lab_optics::world_pose(doc, id).unwrap();
         let flip = |p: lab_core::glam::DVec3| DVec2::new(p.x, -p.y);
         let (at, rot, scale) = {
-            let i = svg.find("<use href=\"#sym-cavity-150.0\" transform=\"").expect("the cavity is drawn");
+            let i = svg.find(&format!("<use href=\"#sym-{symbol}-150.0\" transform=\"")).expect("the cavity is drawn");
             let t = &svg[i..];
             let num = |after: &str| -> Vec<f64> {
                 let k = t.find(after).unwrap() + after.len();
@@ -1110,11 +1135,32 @@ mod tests {
         assert!(at.distance(p_in) < 0.01, "the symbol starts at the input port: {at} vs {p_in}");
         let far = at + DVec2::from_angle(rot.to_radians()) * 150.0;
         assert!(far.distance(p_out) < 0.1, "the far mirror lands on the output port: {far} vs {p_out}");
-        // Not a mirror (the demo has M1 and M2 only), and the tag says what it is.
+        // Not a mirror (the demo has M1 and M2 only).
         assert_eq!(svg.matches("<use href=\"#sym-mirror\"").count(), 2);
-        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
-        let scene = SvgScene::new(&doc, &catalog, &trace);
-        assert_eq!(scene.part_tag(id), Some("Cavity"));
+    }
+
+    #[test]
+    fn the_cavity_is_tagged_and_a_periscope_is_not_a_cavity() {
+        let (mut doc, id, catalog) = demo_with_cavity();
+        let tag = |doc: &Document, id| {
+            let trace = lab_optics::trace_document(doc, &|p| catalog.get(p).cloned());
+            SvgScene::new(doc, &catalog, &trace).part_tag(id).map(str::to_string)
+        };
+        assert_eq!(tag(&doc, id).as_deref(), Some("Cavity"));
+        // A periscope has two mirror ports too, one above the other: still a mirror stack.
+        let rs99 = catalog.get("thorlabs:RS99").expect("the periscope is in the catalog");
+        assert_eq!(rs99.optical_ports.len(), 2);
+        let mut node = doc.nodes.iter().find(|n| n.name == "M1").unwrap().clone();
+        node.id = NodeId(doc.allocate_id());
+        node.name = "Periscope".into();
+        node.part = "thorlabs:RS99".into();
+        node.position = lab_core::glam::DVec3::new(100.0, -200.0, 0.0);
+        let pid = node.id;
+        doc.nodes.push(node);
+        assert_ne!(tag(&doc, pid).as_deref(), Some("Cavity"), "a periscope is not a cavity");
+        let svg = render_symbols(&doc, &catalog);
+        assert_eq!(svg.matches("id=\"sym-cavity-open-150.0\"").count(), 1, "only the real cavity is drawn as one");
+        assert!(!svg.contains("sym-cavity-open-90"), "no 90 mm cavity from the periscope's height");
     }
 
     #[test]

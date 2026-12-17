@@ -19,7 +19,7 @@ const FILES: &[(&str, &str)] = symbol_files!(
     "plate-filter", "cube-bs", "cube-pbs", "lens-convex", "lens-concave", "lens-plano-convex",
     "lens-plano-concave", "lens-meniscus-convex", "lens-meniscus-concave", "aperture", "block",
     "prism", "grating", "box-aom", "box-eom", "box-crystal", "box-iso", "box-cell", "coupler",
-    "detector-pd", "detector-spcm", "detector-cam", "cavity"
+    "detector-pd", "detector-spcm", "detector-cam", "cavity-open", "cavity", "cavity-open-pzt"
 );
 
 #[derive(Debug, Deserialize)]
@@ -101,10 +101,10 @@ impl Symbol {
         [self.bbox[0], self.bbox[1], self.bbox[2] + grow, self.bbox[3]]
     }
 
-    /// The drawing stretched along +x to `length` mm between its two mirrors: the body gets
-    /// longer, the far mirror moves with it and the label stays centred. The numbers are
-    /// rewritten, not scaled, so strokes and corners keep their real size. A fixed symbol, or a
-    /// `length` equal to its own, comes back unchanged.
+    /// The drawing stretched along +x to `length` mm between its two mirrors: the body (or the
+    /// beam mode, which has a fill and no outline) gets longer, the far mirror moves with it and
+    /// a label stays centred. Outlines are rewritten, not scaled, so strokes and corners keep
+    /// their real size. A fixed symbol, or a `length` equal to its own, comes back unchanged.
     pub fn stretched(&self, length: f64) -> String {
         let Some(base) = self.length.filter(|b| (length - b).abs() > 1e-6 && length > 0.0) else { return self.inner.to_string() };
         let num = |v: f64| format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string();
@@ -114,6 +114,9 @@ impl Symbol {
             .inner
             .replace(&format!("width=\"{}\"", num(base)), &format!("width=\"{}\"", num(length)))
             .replace(&format!("L{} ", num(base - 2.0)), &format!("L{} ", num(length - 2.0)));
+        // The beam mode is fill only, so it can be scaled about the first mirror.
+        let scale = format!("{:.4}", length / base);
+        out = out.replacen("<g id=\"cavity-mode\"", &format!("<g id=\"cavity-mode\" transform=\"scale({} 1)\"", scale.trim_end_matches('0').trim_end_matches('.')), 1);
         // The far mirror moves by the growth, the label by half of it.
         for (group, by) in [("cavity-out", grow), ("cavity-label", grow / 2.0)] {
             out = out.replacen(&format!("<g id=\"{group}\""), &format!("<g id=\"{group}\" transform=\"translate({} 0)\"", num(by)), 1);
@@ -192,7 +195,7 @@ mod tests {
     #[test]
     fn every_manifest_entry_has_a_valid_file() {
         let manifest: Manifest = serde_json::from_str(MANIFEST).unwrap();
-        assert_eq!(manifest.symbols.len(), 30);
+        assert_eq!(manifest.symbols.len(), 32);
         assert_eq!(symbols().len(), manifest.symbols.len(), "a manifest id has no embedded file");
         for s in symbols() {
             assert!(s.size[0] > 0.0 && s.size[1] > 0.0, "{} has no size", s.id);
@@ -212,6 +215,10 @@ mod tests {
     #[test]
     fn every_symbol_is_reachable_from_a_part() {
         for s in symbols() {
+            // Picked by hand only: the open cavity is what a cavity gets automatically.
+            if ["cavity", "cavity-open-pzt"].contains(&s.id.as_str()) {
+                continue;
+            }
             let by_part = s.parts.first().and_then(|p| symbol_for(p, None, None, None));
             let by_kind = s.kinds.first().and_then(|k| symbol_for("x:any", Some(k), s.generators.first().map(String::as_str), None));
             let by_gen = s.generators.first().and_then(|g| symbol_for("x:any", None, Some(g), None));
@@ -219,6 +226,20 @@ mod tests {
             let concave_mirror = (s.id == "mirror-concave").then(|| symbol_for("generic:mirror-1in", Some("mirror"), None, Some("concave"))).flatten();
             let found = [by_part, by_kind, by_gen, by_shape, concave_mirror].into_iter().flatten().any(|f| f.id == s.id);
             assert!(found, "no part reaches the symbol {}", s.id);
+        }
+    }
+
+    #[test]
+    fn the_open_cavity_scales_its_beam_mode_and_moves_the_far_mirror() {
+        for id in ["cavity-open", "cavity-open-pzt"] {
+            let open = symbol(id).unwrap();
+            assert_eq!(open.length, Some(100.0));
+            assert_eq!(open.stretched(100.0), open.inner, "its own length changes nothing");
+            let long = open.stretched(150.0);
+            assert!(long.contains("<g id=\"cavity-mode\" transform=\"scale(1.5 1)\""), "{id}: the beam mode scales");
+            assert!(long.contains("id=\"cavity-out\" transform=\"translate(50 0)\""), "{id}: the far mirror moves");
+            assert!(!long.contains("id=\"cavity-in\" transform"), "{id}: the input mirror stays");
+            assert_eq!(open.bbox_for(Some(150.0))[2], open.bbox[2] + 50.0);
         }
     }
 
@@ -250,8 +271,8 @@ mod tests {
         assert_eq!(id("x:cam", Some("detector"), Some("camera")), Some("detector-cam"));
         assert_eq!(id("x:pd", Some("detector"), Some("photodiode")), Some("detector-pd"));
         assert_eq!(id("x:m", Some("mirror"), None), Some("mirror"));
-        assert_eq!(id("generic:cavity-62", Some("mirror"), Some("modulator_box")), Some("cavity"));
-        assert_eq!(id("x:two-mirror-part", Some("cavity"), None), Some("cavity"));
+        assert_eq!(id("generic:cavity-62", Some("mirror"), Some("modulator_box")), Some("cavity-open"));
+        assert_eq!(id("x:two-mirror-part", Some("cavity"), None), Some("cavity-open"));
         assert_eq!(id("x:iris", Some("iris"), Some("iris")), Some("aperture"));
         assert_eq!(id("x:dump", Some("dump"), Some("beam_dump")), Some("block"));
         assert_eq!(id("x:hwp", Some("hwp"), Some("waveplate")), Some("plate-wave"));

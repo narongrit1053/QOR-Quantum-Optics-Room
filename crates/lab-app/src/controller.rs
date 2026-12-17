@@ -249,8 +249,10 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
                 let part = matches!(node.shape, lab_core::Shape::Part);
                 let choices: Vec<slint::SharedString> = if part { lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect() } else { Vec::new() };
                 ui.set_symbol_options(slint::ModelRc::new(slint::VecModel::from(choices)));
+                // Where the part's symbol sits in that list (0 is Auto), set on every refresh.
                 let picked = node.symbol_2d.as_deref().and_then(lab_app::svg_symbols::symbol).map_or(lab_app::svg_symbols::AUTO, |s| s.name.as_str());
-                ui.set_symbol_current(picked.into());
+                let index = lab_app::svg_symbols::symbol_choices().iter().position(|c| *c == picked).unwrap_or(0);
+                ui.set_symbol_index(index as i32);
                 1
             }
             None => 0,

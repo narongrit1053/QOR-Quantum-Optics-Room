@@ -660,8 +660,8 @@
    ]
   },
   {
-   "id": "cavity",
-   "name": "Optical cavity (two concave mirrors on a spacer)",
+   "id": "cavity-open",
+   "name": "Optical cavity (two mirrors and beam mode)",
    "family": "cavity",
    "kinds": [
     "cavity"
@@ -672,6 +672,31 @@
    ],
    "beam_axis": "+y",
    "bbox": [
+    -4.43,
+    -12.7,
+    104.43,
+    12.7
+   ],
+   "size": [
+    108.86,
+    25.4
+   ],
+   "length": 100,
+   "stretch": {
+    "axis": "x",
+    "from": 0,
+    "to": 100
+   }
+  },
+  {
+   "id": "cavity",
+   "name": "Optical cavity (spacer body)",
+   "family": "cavity",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
     -6.35,
     -15,
     106.35,
@@ -680,6 +705,31 @@
    "size": [
     112.7,
     30
+   ],
+   "length": 100,
+   "stretch": {
+    "axis": "x",
+    "from": 0,
+    "to": 100
+   }
+  },
+  {
+   "id": "cavity-open-pzt",
+   "name": "Optical cavity (two mirrors, beam mode, PZT)",
+   "family": "cavity",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -4.43,
+    -12.7,
+    110.43,
+    12.7
+   ],
+   "size": [
+    114.86,
+    25.4
    ],
    "length": 100,
    "stretch": {

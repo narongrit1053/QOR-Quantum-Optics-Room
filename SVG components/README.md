@@ -4,9 +4,9 @@ Schematic symbols for LabSetup's **Export SVG** (top view). The drawings are ori
 artwork in a flat, optics-paper style. They are not copied from ComponentLibrary, Thorlabs
 or any other vendor catalogue or CAD model.
 
-The 30 symbols here are the 29 approved in Phase 1 (two-block iris, CCD camera, blue fibre
-coupler, three-box isolator, simple top-view photodiode, 0.5 roundness) plus the stretching
-`cavity`.
+The 32 symbols here are the 29 approved in Phase 1 (two-block iris, CCD camera, blue fibre
+coupler, three-box isolator, simple top-view photodiode, 0.5 roundness) plus three stretching
+cavity drawings: `cavity-open` (the default), `cavity` (spacer body) and `cavity-open-pzt`.
 
 ## Export modes
 
@@ -71,7 +71,7 @@ the exe. Rebuild LabSetup after changing anything here.
 - `beam_axis`: `"+y"` when the symbol's +x follows the port normal, `"-y"` for reflective
   parts whose symbol +x is the opposite (mirrors, dichroic plate, grating)
 - `bbox`, `size`: extent in mm
-- `length`, `stretch`: only for a symbol that stretches (`cavity`): its drawn port-to-port
+- `length`, `stretch`: only for a symbol that stretches (the cavities): its drawn port-to-port
   length in mm (100) and the stretched axis
 
 Matching order: exact part id, then kind and generator together, then kind, then generator.
@@ -87,12 +87,19 @@ The first symbol in the manifest wins a tie. A `mirror` whose `shape` is `concav
 
 ### Cavity (stretching symbol)
 
-A part with two or more optical ports that are all `mirror` (or in a `cavit...` category) is a
-cavity, not a mirror: `generic:cavity-62` and any part like it get `cavity`. The symbol starts
-at the first port (its origin), looks along that port's normal, and is stretched to the
-distance to the farthest port, so both drawn mirrors land on the part's real ports. Stretching
-rewrites numbers (body width, bore lines, far-mirror and label offset) instead of scaling, so
-strokes and corners keep their size.
+A part is a cavity, not a mirror, when it has two or more optical ports and either its
+category contains `cavit`, or all its ports are `mirror`, they are more than 20 mm apart (in
+the table plane) and the category is not a mount or periscope. So `generic:cavity-62` is a
+cavity, while a periscope such as `thorlabs:RS99` (category `mounts/periscopes`, two mirror
+ports) is drawn as an ordinary part.
+
+A cavity gets `cavity-open` by default (two mirrors with the beam mode between them). `cavity`
+(spacer body) and `cavity-open-pzt` (adds a PZT) are picked from the **2D symbol** list. The
+symbol starts at the first port (its origin), points from there to the farthest port, and is
+stretched to that distance measured in the table plane, so both drawn mirrors land on the
+part's real ports. Stretching rewrites numbers (body width, bore lines, far-mirror and label
+offset) instead of scaling, so strokes and corners keep their size. The one exception is the
+fill-only `cavity-mode` group (the beam mode), which is scaled along the beam.
 
 ### Lens variants
 

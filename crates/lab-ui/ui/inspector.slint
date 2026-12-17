@@ -1,6 +1,6 @@
 // Inspector content for nodes, platforms and the room, and the outline preview card
-// (spec §6.1, §6.4). No std-widgets here (D20): their style clashes with the dark theme. One
-// exception: the constraint kind ComboBox (POLA-182).
+// (spec §6.1, §6.4). No std-widgets here (D20): their style clashes with the dark theme. Two
+// exceptions: the constraint kind ComboBox (POLA-182) and the 2D symbol list (SymbolPicker).
 
 import { ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -169,15 +169,40 @@ component Note inherits Text {
 }
 
 // Node inspector: editable name, placement and part parameters (M2), read-only facts.
+// The "2D symbol" list. A ComboBox that the user has changed no longer follows its `current-index`
+// binding, so a change of the part's value (another part selected, undo) is copied in by hand.
+component SymbolPicker inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <int> index;
+    callback picked(string);
+    padding-left: 9px;
+    spacing: 8px;
+    height: 34px;
+    changed index => { box.current-index = root.index; }
+    Text {
+        text: "2D symbol";
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    box := ComboBox {
+        width: 168px;
+        model: root.options;
+        current-index: root.index;
+        selected(v) => { root.picked(v); }
+    }
+}
+
 export component NodeInspector inherits Rectangle {
     in property <string> title;
     in property <string> detail;
     in property <[InspectorField]> fields;
     in property <[EditField]> edit-fields;
-    // The 2D symbol the SVG export draws for the part ("Auto" or one of `symbol-options`);
-    // no options hides the row.
+    // The 2D symbol the SVG export draws for the part ("Auto" or one of `symbol-options`, at
+    // `symbol-index`); no options hides the row.
     in property <[string]> symbol-options;
-    in property <string> symbol-current;
+    in property <int> symbol-index;
     in property <[SetRow]> set-rows;
     // M8 Constraints section (constrained nodes only).
     in property <[ConstraintRow]> constraint-rows;
@@ -275,23 +300,10 @@ export component NodeInspector inherits Rectangle {
                 edited(i, t) => { root.field-edited(i, t); }
             }
         }
-        if root.symbol-options.length > 0: HorizontalLayout {
-            padding-left: 9px;
-            spacing: 8px;
-            height: 34px;
-            Text {
-                text: "2D symbol";
-                color: Theme.text-secondary;
-                font-size: Theme.font-body;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            ComboBox {
-                width: 168px;
-                model: root.symbol-options;
-                current-value: root.symbol-current;
-                selected(v) => { root.action("node.symbol2d." + v); }
-            }
+        if root.symbol-options.length > 0: SymbolPicker {
+            options: root.symbol-options;
+            index: root.symbol-index;
+            picked(v) => { root.action("node.symbol2d." + v); }
         }
         if root.beam-laser || root.beam-text != "": Divider { }
         if root.beam-laser || root.beam-text != "": HorizontalLayout {

@@ -245,7 +245,7 @@ export component AppWindow inherits Window {
     in property <[EditField]> beam-fields;
     in property <string> beam-text;
     in property <[string]> symbol-options;
-    in property <string> symbol-current;
+    in property <int> symbol-index;
     in property <bool> beam-laser;
     in property <bool> beam-on;
     // M6 `view.beams` (saved in Settings).
@@ -1304,7 +1304,7 @@ export component AppWindow inherits Window {
                     fields: root.inspector;
                     edit-fields: root.node-fields;
                     symbol-options: root.symbol-options;
-                    symbol-current: root.symbol-current;
+                    symbol-index: root.symbol-index;
                     set-rows: root.set-rows;
                     constraint-rows: root.constraint-rows;
                     joint-kind: root.joint-editing ? "" : root.joint-kind;
