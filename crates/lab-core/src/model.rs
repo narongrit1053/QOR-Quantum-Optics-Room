@@ -49,11 +49,16 @@ pub struct PartExport {
     pub hidden: bool,
     pub label_dx: f64,
     pub label_dy: f64,
+    /// Mirrored across the part's own axis (2D diagram).
+    pub flip: bool,
+    /// Label text in place of the automatic tag; empty keeps the tag.
+    pub label: String,
+    pub label_pos: LabelPos,
 }
 
 impl PartExport {
     pub fn new(id: NodeId) -> Self {
-        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0 }
+        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto }
     }
 
     /// True when the entry changes nothing (so it can be dropped).
@@ -65,6 +70,61 @@ impl PartExport {
 impl Default for PartExport {
     fn default() -> Self {
         Self::new(NodeId(0))
+    }
+}
+
+/// Where a part's label sits in the 2D diagram.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelPos {
+    /// Placed clear of parts and beams.
+    #[default]
+    Auto,
+    Above,
+    Below,
+    Left,
+    Right,
+    Hidden,
+}
+
+/// A free note on the 2D diagram. Page millimetres, like [`PartExport`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagramNote {
+    pub kind: NoteKind,
+    /// Text position, or the start of an arrow or dimension.
+    pub x: f64,
+    pub y: f64,
+    /// End of an arrow (its head) or dimension.
+    pub x2: f64,
+    pub y2: f64,
+    /// Shown text; a dimension with no text shows its length.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    #[default]
+    Text,
+    Arrow,
+    Dimension,
+}
+
+/// A page of the 2D diagram: a named area of the drawing at a print scale.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagramPage {
+    pub name: String,
+    /// `[x, y, width, height]` of the drawing on this page (mm); `None` fits the whole drawing.
+    pub area: Option<[f64; 4]>,
+    /// Print scale as 1 : `scale`; 0 fits the paper.
+    pub scale: f64,
+}
+
+impl Default for DiagramPage {
+    fn default() -> Self {
+        Self { name: "Page 1".into(), area: None, scale: 0.0 }
     }
 }
 
@@ -95,11 +155,17 @@ pub struct SvgExport {
     /// Draw an arrowhead on each beam.
     pub arrows: bool,
     pub parts: Vec<PartExport>,
+    /// Free text, arrows and dimensions of the 2D diagram.
+    pub notes: Vec<DiagramNote>,
+    /// Pages of the 2D diagram; none means one page with the whole drawing.
+    pub pages: Vec<DiagramPage>,
+    /// The page shown and exported (index into `pages`).
+    pub page: usize,
 }
 
 impl Default for SvgExport {
     fn default() -> Self {
-        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new() }
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
     }
 }
 
@@ -954,5 +1020,22 @@ mod svg_export_tests {
         let e: SvgExport = serde_json::from_str(r#"{"symbols":true,"parts":[{"id":3,"dx":5.0}]}"#).unwrap();
         assert!(e.symbols && e.labels && e.margin_pct == 4.0);
         assert_eq!(e.parts[0].scale, 1.0);
+        // Files from before the 2D diagram have no flip, label, notes or pages.
+        let p = &e.parts[0];
+        assert!(!p.flip && p.label.is_empty() && p.label_pos == LabelPos::Auto);
+        assert!(e.notes.is_empty() && e.pages.is_empty() && e.page == 0);
+    }
+
+    #[test]
+    fn diagram_data_round_trips() {
+        let mut doc = Document::new("diagram");
+        let p = doc.svg_export.part_mut(NodeId(4));
+        (p.flip, p.label, p.label_pos) = (true, "Pump".into(), LabelPos::Below);
+        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, text: String::new() });
+        doc.svg_export.pages.push(DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 100.0, 80.0]), scale: 2.0 });
+        doc.svg_export.page = 0;
+        let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();
+        assert_eq!(back.svg_export, doc.svg_export);
+        assert!(!back.svg_export.parts[0].is_neutral());
     }
 }

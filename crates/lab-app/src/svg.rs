@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 use lab_catalog::Catalog;
 use lab_core::glam::{DVec2, DVec3};
-use lab_core::model::{Document, NodeId, PartExport, Shape, SvgExport, SvgTheme};
+use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteKind, PartExport, Shape, SvgExport, SvgTheme};
 use lab_core::part::{Geometry, PartDef};
 use lab_optics::Trace;
 
@@ -32,17 +32,54 @@ pub struct SvgOptions {
     pub selected: Option<NodeId>,
     /// Preview only: keep this page rectangle `[x, y, w, h]`, so the picture does not rescale mid-drag.
     pub page: Option<[f64; 4]>,
+    /// Free text, arrows and dimensions drawn on top.
+    pub notes: Vec<DiagramNote>,
+    /// Preview only: frame this note.
+    pub selected_note: Option<usize>,
+    /// The diagram page's area `[x, y, w, h]` (mm); `None` fits the drawing.
+    pub area: Option<[f64; 4]>,
+    /// Print scale 1 : `scale` of the page; 0 prints the drawing at 1 : 1.
+    pub scale: f64,
 }
 
 impl Default for SvgOptions {
     fn default() -> Self {
-        Self { holes: false, labels: true, symbols: false, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new(), selected: None, page: None }
+        Self {
+            holes: false,
+            labels: true,
+            symbols: false,
+            margin_pct: 4.0,
+            theme: SvgTheme::Light,
+            crop: true,
+            arrows: false,
+            parts: Vec::new(),
+            selected: None,
+            page: None,
+            notes: Vec::new(),
+            selected_note: None,
+            area: None,
+            scale: 0.0,
+        }
     }
 }
 
 impl From<&SvgExport> for SvgOptions {
     fn from(e: &SvgExport) -> Self {
-        Self { holes: e.holes, labels: e.labels, symbols: e.symbols, margin_pct: e.margin_pct, theme: e.theme, crop: e.crop, arrows: e.arrows, parts: e.parts.clone(), selected: None, page: None }
+        let page = e.pages.get(e.page);
+        Self {
+            holes: e.holes,
+            labels: e.labels,
+            symbols: e.symbols,
+            margin_pct: e.margin_pct,
+            theme: e.theme,
+            crop: e.crop,
+            arrows: e.arrows,
+            parts: e.parts.clone(),
+            notes: e.notes.clone(),
+            area: page.and_then(|p| p.area),
+            scale: page.map_or(0.0, |p| p.scale),
+            ..Self::default()
+        }
     }
 }
 
@@ -224,6 +261,8 @@ pub struct SvgScene {
     parts: Vec<ScenePart>,
     /// (start, end, wavelength nm, ends in free space)
     beams: Vec<(DVec2, DVec2, f64, bool)>,
+    /// The parts each beam starts and ends on: a moved part takes its beam ends along.
+    beam_parts: Vec<[Option<NodeId>; 2]>,
 }
 
 /// A drawn part, for hit-testing in the preview. Page coordinates, y down.
@@ -243,10 +282,19 @@ pub struct Rendered {
     pub fit: [f64; 4],
     /// Visible parts in drawing order (hit-test from the back).
     pub hits: Vec<PartHit>,
+    /// Box (min, max) of each note, in `options.notes` order.
+    pub notes: Vec<(DVec2, DVec2)>,
 }
 
-fn adjust(p: DVec2, pivot: DVec2, a: &PartExport) -> DVec2 {
-    pivot + DVec2::from_angle(a.rotation.to_radians()).rotate((p - pivot) * a.scale) + DVec2::new(a.dx, a.dy)
+/// A point of a part's outline after its adjustment: mirrored across the part's own axis
+/// (`axis`, radians) when flipped, then turned and scaled about `pivot`, then moved.
+fn adjust(p: DVec2, pivot: DVec2, axis: f64, a: &PartExport) -> DVec2 {
+    let mut d = p - pivot;
+    if a.flip {
+        let along = DVec2::from_angle(axis);
+        d = 2.0 * d.dot(along) * along - d;
+    }
+    pivot + DVec2::from_angle(a.rotation.to_radians()).rotate(d * a.scale) + DVec2::new(a.dx, a.dy)
 }
 
 /// Tag text height, mm at unit scale `u`.
@@ -545,7 +593,16 @@ impl SvgScene {
                 (flip(s.start.truncate()), flip(s.end.truncate()), wavelength.get(&s.source).copied().unwrap_or(780.0), open)
             })
             .collect();
-        Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams }
+        // A beam starts where the one before it hit a part (else at its source) and ends on what it hits.
+        let beam_parts = trace
+            .segments
+            .iter()
+            .map(|s| {
+                let from = trace.segments.iter().find(|o| o.hit.is_some() && o.end.distance(s.start) < 1e-6).and_then(|o| o.hit.as_ref().map(|h| h.0));
+                [from.or(Some(s.source)), s.hit.as_ref().map(|h| h.0).or(s.blocked)]
+            })
+            .collect();
+        Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams, beam_parts }
     }
 
     /// The parts the panel lists: those on the optical path.
@@ -587,12 +644,13 @@ impl SvgScene {
                 Some(sym) => {
                     let turn = DVec2::from_angle(p.angle + a.rotation.to_radians());
                     let [x0, y0, x1, y1] = sym.bbox_for(p.length);
+                    let mirror = if a.flip { -1.0 } else { 1.0 };
                     [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
                         .iter()
-                        .map(|(x, y)| p.origin + DVec2::new(a.dx, a.dy) + turn.rotate(DVec2::new(*x, *y) * a.scale))
+                        .map(|(x, y)| p.origin + DVec2::new(a.dx, a.dy) + turn.rotate(DVec2::new(*x, *y * mirror) * a.scale))
                         .collect()
                 }
-                None => p.hull.iter().map(|q| adjust(*q, p.pivot, &a)).collect(),
+                None => p.hull.iter().map(|q| adjust(*q, p.pivot, p.angle, &a)).collect(),
             };
             shown.push((p, a, poly));
         }
@@ -616,14 +674,17 @@ impl SvgScene {
         let bounds = |pts: &mut dyn Iterator<Item = DVec2>| pts.fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)));
         let outline_pts = self.outlines.iter().flatten().copied().filter(|_| !crop);
         let drawn = outline_pts.chain(shown.iter().filter(|(p, ..)| p.optical || !crop).flat_map(|(_, _, poly)| poly.iter().copied()));
-        let beam_pts = self.beams.iter().flat_map(|b| if b.3 { vec![b.0] } else { vec![b.0, b.1] });
+        // Beams follow the parts they start and end on.
+        let shift = |id: Option<NodeId>| id.map_or(DVec2::ZERO, |id| options.parts.iter().find(|a| a.id == id).map_or(DVec2::ZERO, |a| DVec2::new(a.dx, a.dy)));
+        let moved: Vec<(DVec2, DVec2, f64, bool)> = self.beams.iter().zip(&self.beam_parts).map(|(&(a, b, nm, open), [from, to])| (a + shift(*from), b + shift(*to), nm, open)).collect();
+        let beam_pts = moved.iter().flat_map(|b| if b.3 { vec![b.0] } else { vec![b.0, b.1] });
         let (mut min, mut max) = bounds(&mut drawn.clone().chain(beam_pts));
         if min.x > max.x {
             (min, max) = (DVec2::splat(-500.0), DVec2::splat(500.0));
         }
         if drawn.clone().next().is_none() {
             // Nothing but beams: they are the drawing.
-            (min, max) = bounds(&mut self.beams.iter().flat_map(|b| [b.0, b.1]));
+            (min, max) = bounds(&mut moved.iter().flat_map(|b| [b.0, b.1]));
             if min.x > max.x {
                 (min, max) = (DVec2::splat(-500.0), DVec2::splat(500.0));
             }
@@ -631,8 +692,7 @@ impl SvgScene {
         let extent = (max - min).max_element().max(1.0);
         let margin = extent * options.margin_pct.clamp(0.0, 40.0) / 100.0;
         let (clip_lo, clip_hi) = (min - DVec2::splat(margin), max + DVec2::splat(margin));
-        let beam: Vec<(DVec2, DVec2, f64, bool)> = self
-            .beams
+        let beam: Vec<(DVec2, DVec2, f64, bool)> = moved
             .iter()
             .filter_map(|&(a, b, nm, open)| if open { clip_line(a, b, clip_lo, clip_hi).map(|(a, b)| (a, b, nm, open)) } else { Some((a, b, nm, open)) })
             .collect();
@@ -642,14 +702,31 @@ impl SvgScene {
         let tag_font = TAG_FONT * u;
         let (font, stroke) = (extent / 70.0, extent / 900.0);
 
-        // Tags: placed automatically, then moved by the part's manual offset.
-        let tagged: Vec<&(&ScenePart, PartExport, Vec<DVec2>)> = if options.labels { shown.iter().filter(|(p, ..)| p.optical && !p.tag.is_empty()).collect() } else { Vec::new() };
-        let items: Vec<(DVec2, &str, &[DVec2])> = tagged.iter().map(|(p, _, poly)| (DVec2::from_angle(p.angle), p.tag.as_str(), poly.as_slice())).collect();
+        // Tags: the part's own label text or its automatic tag, placed automatically or on the
+        // side the user chose, then moved by the part's manual offset.
+        let text_of = |p: &ScenePart, a: &PartExport| if a.label.is_empty() { p.tag.clone() } else { a.label.clone() };
+        let tagged: Vec<(&ScenePart, &PartExport, &[DVec2], String)> = if options.labels {
+            shown.iter().filter(|(p, a, _)| p.optical && a.label_pos != LabelPos::Hidden).map(|(p, a, poly)| (*p, a, poly.as_slice(), text_of(p, a))).filter(|t| !t.3.is_empty()).collect()
+        } else {
+            Vec::new()
+        };
+        let items: Vec<(DVec2, &str, &[DVec2])> = tagged.iter().map(|(p, _, poly, text)| (DVec2::from_angle(p.angle), text.as_str(), *poly)).collect();
         let segments: Vec<(DVec2, DVec2)> = beam.iter().map(|b| (b.0, b.1)).collect();
         let tags: Vec<(NodeId, &str, DVec2)> = tagged
             .iter()
             .zip(place_tags(&items, &segments, u))
-            .map(|((p, a, _), at)| (p.id, p.tag.as_str(), at + DVec2::new(a.label_dx, a.label_dy)))
+            .map(|((p, a, poly, text), auto)| {
+                let (lo, hi) = box_of(poly);
+                let (mid, half) = ((lo + hi) / 2.0, tag_size(text, tag_font) / 2.0 + DVec2::splat(2.0 * u));
+                let at = match a.label_pos {
+                    LabelPos::Above => DVec2::new(mid.x, lo.y - half.y),
+                    LabelPos::Below => DVec2::new(mid.x, hi.y + half.y),
+                    LabelPos::Left => DVec2::new(lo.x - half.x, mid.y),
+                    LabelPos::Right => DVec2::new(hi.x + half.x, mid.y),
+                    LabelPos::Auto | LabelPos::Hidden => auto,
+                };
+                (p.id, text.as_str(), at + DVec2::new(a.label_dx, a.label_dy))
+            })
             .collect();
         let tag_box = |text: &str, at: DVec2| {
             let half = tag_size(text, tag_font) / 2.0;
@@ -659,6 +736,30 @@ impl SvgScene {
             let (lo, hi) = tag_box(text, *at);
             (min, max) = (min.min(lo), max.max(hi));
         }
+        // Notes: a text's box, or the box around an arrow's or a dimension's ends and its text.
+        let note_text = |n: &DiagramNote| match n.kind {
+            NoteKind::Dimension if n.text.is_empty() => format!("{:.0} mm", DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2))),
+            _ => n.text.clone(),
+        };
+        let note_boxes: Vec<(DVec2, DVec2)> = options
+            .notes
+            .iter()
+            .map(|n| {
+                let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+                match n.kind {
+                    NoteKind::Text => tag_box(&n.text, a),
+                    NoteKind::Arrow | NoteKind::Dimension => {
+                        let pad = DVec2::splat(tag_font);
+                        let (lo, hi) = (a.min(b) - pad, a.max(b) + pad);
+                        let label = if n.kind == NoteKind::Arrow { tag_box(&n.text, a - (b - a).normalize_or_zero() * tag_font) } else { tag_box(&note_text(n), (a + b) / 2.0) };
+                        (lo.min(label.0), hi.max(label.1))
+                    }
+                }
+            })
+            .collect();
+        for (lo, hi) in &note_boxes {
+            (min, max) = (min.min(*lo), max.max(*hi));
+        }
 
         let legend: BTreeMap<u64, f64> = beam.iter().map(|b| (b.2.round() as u64, b.2)).collect();
         let look = |nm: f64| beam_look(nm, legend.keys().position(|k| *k == nm.round() as u64).unwrap_or(0), options.theme);
@@ -667,14 +768,16 @@ impl SvgScene {
         let footer = font * 4.0;
         let (x0, y0) = (min.x - margin, min.y - margin - header);
         let (w, h) = (max.x - min.x + 2.0 * margin, max.y - min.y + 2.0 * margin + header + footer);
-        let fit = [x0, y0, w, h];
+        let fit = options.area.unwrap_or([x0, y0, w, h]);
         let [x0, y0, w, h] = options.page.unwrap_or(fit);
+        let print = if options.scale > 0.0 { options.scale } else { 1.0 };
 
         let mut svg = String::new();
         let _ = writeln!(
             svg,
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x0:.1} {y0:.1} {w:.1} {h:.1}\" width=\"{:.0}mm\" height=\"{:.0}mm\" font-family=\"Inter, 'Helvetica Neue', Arial, sans-serif\">",
-            w, h
+            w / print,
+            h / print
         );
         let _ = writeln!(svg, "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"{}\"/>", pal.bg);
         let poly = |pts: &[DVec2]| {
@@ -737,9 +840,10 @@ impl SvgScene {
             for (p, a, _) in &shown {
                 let Some(sym) = using(p) else { continue };
                 let s = a.scale;
+                let sy = if a.flip { -s } else { s };
                 let _ = writeln!(
                     svg,
-                    "<use href=\"#sym-{}\" transform=\"translate({:.2} {:.2}) rotate({:.2}) scale({s:.4})\" stroke-width=\"{:.3}\"/>",
+                    "<use href=\"#sym-{}\" transform=\"translate({:.2} {:.2}) rotate({:.2}) scale({s:.4} {sy:.4})\" stroke-width=\"{:.3}\"/>",
                     def_id(p, sym),
                     p.origin.x + a.dx,
                     p.origin.y + a.dy,
@@ -777,6 +881,31 @@ impl SvgScene {
             }
             let _ = writeln!(svg, "</g>");
         }
+        if !options.notes.is_empty() {
+            let _ = writeln!(svg, "<g id=\"notes\" font-size=\"{tag_font:.1}\" fill=\"{ink}\" stroke=\"{ink}\" stroke-width=\"{:.2}\" text-anchor=\"middle\">", 0.8 * u, ink = pal.ink);
+            for n in &options.notes {
+                let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+                let text = |at: DVec2, s: &str| format!("<text x=\"{:.1}\" y=\"{:.1}\" stroke=\"none\">{}</text>", at.x, at.y + tag_font * 0.35, escape(s));
+                let line = |p: DVec2, q: DVec2| format!("<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>", p.x, p.y, q.x, q.y);
+                let d = (b - a).normalize_or_zero();
+                let item = match n.kind {
+                    NoteKind::Text => text(a, &n.text),
+                    NoteKind::Arrow => {
+                        let (back, wing) = (b - d * 4.0 * u, d.perp() * 2.0 * u);
+                        let head = format!("<path d=\"{}\" stroke=\"none\"/>", poly(&[b, back + wing, back - wing]));
+                        let label = if n.text.is_empty() { String::new() } else { text(a - d * tag_font, &n.text) };
+                        line(a, back) + &head + &label
+                    }
+                    NoteKind::Dimension => {
+                        let tick = d.perp() * 3.0 * u;
+                        let mid = (a + b) / 2.0 + d.perp() * -tag_font * 0.8;
+                        line(a, b) + &line(a - tick, a + tick) + &line(b - tick, b + tick) + &text(mid, &note_text(n))
+                    }
+                };
+                let _ = writeln!(svg, "<g>{item}</g>");
+            }
+            let _ = writeln!(svg, "</g>");
+        }
         // Title and legend above the drawing; scale bar below it.
         let _ = writeln!(svg, "<g id=\"legend\" font-size=\"{font:.1}\" fill=\"{}\">", pal.ink);
         let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" font-weight=\"bold\">{}</text>", min.x, y0 + font * 2.0, font * 1.4, escape(&self.name));
@@ -803,6 +932,10 @@ impl SvgScene {
         if let Some((_, _, shape)) = options.selected.and_then(|id| shown.iter().find(|(p, ..)| p.id == id)) {
             let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(shape), stroke * 3.0, font * 0.5, font * 0.4);
         }
+        if let Some((lo, hi)) = options.selected_note.and_then(|i| note_boxes.get(i)) {
+            let r = [*lo, DVec2::new(hi.x, lo.y), *hi, DVec2::new(lo.x, hi.y)];
+            let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(&r), stroke * 3.0, font * 0.5, font * 0.4);
+        }
         svg.push_str("</svg>\n");
 
         let hits = shown
@@ -812,7 +945,7 @@ impl SvgScene {
                 PartHit { id: p.id, outline: shape.clone(), label }
             })
             .collect();
-        Rendered { svg, view_box: [x0, y0, w, h], fit, hits }
+        Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes }
     }
 }
 
@@ -1048,7 +1181,7 @@ mod tests {
 
     #[test]
     fn saved_settings_become_options() {
-        let mut e = SvgExport { symbols: true, holes: true, labels: false, margin_pct: 9.0, theme: SvgTheme::Dark, crop: false, arrows: true, parts: Vec::new() };
+        let mut e = SvgExport { symbols: true, holes: true, labels: false, margin_pct: 9.0, theme: SvgTheme::Dark, crop: false, arrows: true, ..Default::default() };
         e.part_mut(NodeId(5)).hidden = true;
         let o = SvgOptions::from(&e);
         assert!(o.symbols && o.holes && !o.labels && o.margin_pct == 9.0 && o.parts.len() == 1 && o.selected.is_none());
@@ -1319,7 +1452,7 @@ mod tests {
     }
 
     #[test]
-    fn arrows_are_off_by_default_and_beams_stay_real_when_parts_move() {
+    fn arrows_are_off_by_default_and_beams_follow_moved_parts() {
         let (doc, scene) = demo_scene();
         let plain = scene.render(&SvgOptions { symbols: true, ..Default::default() }).svg;
         assert!(!plain.contains("id=\"arrows\""));
@@ -1333,6 +1466,50 @@ mod tests {
         a.dx = 4.0;
         a.dy = -3.0;
         let moved = scene.render(&SvgOptions { symbols: true, parts: vec![a], ..Default::default() }).svg;
-        assert_eq!(beams(&moved), beams(&plain), "a moved drawing never bends the traced beams");
+        // The 2D diagram keeps the beams on the parts: the ends on M1 move with it, nothing else.
+        let (was, now) = (beams(&plain), beams(&moved));
+        assert_ne!(was, now, "the beams follow M1");
+        let changed = was.lines().zip(now.lines()).filter(|(a, b)| a != b).count();
+        assert!(changed >= 1 && changed <= 3, "only the beams touching M1 move ({changed})");
+        assert_eq!(was.lines().count(), now.lines().count());
+    }
+
+    #[test]
+    fn diagram_labels_flip_notes_and_pages() {
+        let (doc, scene) = demo_scene();
+        let m1 = id_of(&doc, "M1");
+        let base = scene.render(&SvgOptions { symbols: true, ..Default::default() });
+        let with = |f: &dyn Fn(&mut PartExport)| {
+            let mut a = PartExport::new(m1);
+            f(&mut a);
+            scene.render(&SvgOptions { symbols: true, parts: vec![a], ..Default::default() })
+        };
+        // A label override replaces the tag; Hidden drops it; a side puts it next to the part.
+        let named = with(&|a| a.label = "Pump <1>".into());
+        assert!(named.svg.contains(">Pump &lt;1&gt;<") && !named.svg.contains(">M1<"));
+        assert!(!with(&|a| a.label_pos = LabelPos::Hidden).svg.contains(">M1<"));
+        let hit = |r: &Rendered| r.hits.iter().find(|h| h.id == m1).unwrap().clone();
+        let below = hit(&with(&|a| a.label_pos = LabelPos::Below));
+        let (lo, hi) = box_of(&below.outline);
+        let label = below.label.unwrap();
+        assert!(label.0.y >= hi.y - 1e-6 && label.0.x < hi.x && label.1.x > lo.x, "the label sits under the part");
+        // Flip mirrors the symbol.
+        let flipped = with(&|a| a.flip = true);
+        assert!(flipped.svg.contains("scale(1.0000 -1.0000)") && !base.svg.contains("scale(1.0000 -1.0000)"));
+        // Notes are drawn and hit-tested; a dimension without text shows its length.
+        let notes = vec![
+            DiagramNote { kind: NoteKind::Text, x: 0.0, y: 0.0, text: "Hello".into(), ..Default::default() },
+            DiagramNote { kind: NoteKind::Arrow, x: 0.0, y: 0.0, x2: 40.0, y2: 0.0, text: "in".into() },
+            DiagramNote { kind: NoteKind::Dimension, x: 0.0, y: 50.0, x2: 120.0, y2: 50.0, text: String::new() },
+        ];
+        let r = scene.render(&SvgOptions { notes, selected_note: Some(1), ..Default::default() });
+        assert!(r.svg.contains("id=\"notes\"") && r.svg.contains(">Hello<") && r.svg.contains(">120 mm<") && r.svg.contains("id=\"selection\""));
+        assert_eq!(r.notes.len(), 3);
+        // A page shows its own area at its print scale.
+        let mut e = SvgExport::default();
+        e.pages.push(lab_core::model::DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 200.0, 100.0]), scale: 2.0 });
+        let paged = scene.render(&SvgOptions::from(&e));
+        assert_eq!(paged.view_box, [0.0, 0.0, 200.0, 100.0]);
+        assert!(paged.svg.contains("width=\"100mm\" height=\"50mm\""));
     }
 }
