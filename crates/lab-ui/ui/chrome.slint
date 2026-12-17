@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { PaletteItem } from "types.slint";
 import { Icon } from "icons.slint";
-import { Spinner } from "components.slint";
+import { Spinner, SegmentedControl } from "components.slint";
 import { ContextMenu } from "context_menu.slint";
 import { ProjectMenu } from "overlays.slint";
 
@@ -94,6 +94,8 @@ export component MenuBar inherits Rectangle {
     in property <bool> busy;
     in property <[string]> recent;
     in property <bool> maximized;
+    // 0 = 3D Layout, 1 = 2D Diagram.
+    in property <int> workspace;
     callback action(string /* command id */);
     callback window-minimize();
     callback window-toggle-maximize();
@@ -167,6 +169,43 @@ export component MenuBar inherits Rectangle {
             help-title := MenuTitle { text: "Help"; clicked => { help-menu.show(); } }
         }
         Rectangle { horizontal-stretch: 1; }
+        // Command search: opens the palette.
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(220px, root.width * 0.18);
+                height: 22px;
+                border-radius: 6px;
+                background: search-touch.has-hover ? Theme.control-hover : Theme.control-bg;
+                accessible-role: button;
+                accessible-label: "Search commands and parts (Ctrl+K)";
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon { name: "search"; tint: Theme.text-secondary; width: 14px; height: 14px; }
+                    }
+                    Text {
+                        text: "Search";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "Ctrl K";
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                    }
+                }
+                search-touch := TouchArea { clicked => { root.action("palette.open"); } }
+            }
+        }
+        Rectangle { width: 12px; }
         VerticalLayout {
             alignment: center;
             Text {
@@ -182,39 +221,16 @@ export component MenuBar inherits Rectangle {
         WindowButton { kind: 3; clicked => { root.window-close(); } }
     }
 
-    // Command search, centred in the bar: opens the palette.
-    Rectangle {
+    // Workspace switch, centred in the bar (Ctrl+1 / Ctrl+2).
+    SegmentedControl {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: min(320px, parent.width * 0.32);
-        height: 22px;
-        border-radius: 6px;
-        background: search-touch.has-hover ? Theme.control-hover : Theme.control-bg;
-        accessible-role: button;
-        accessible-label: "Search commands and parts (Ctrl+K)";
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 6px;
-            VerticalLayout {
-                alignment: center;
-                Icon { name: "search"; tint: Theme.text-secondary; width: 14px; height: 14px; }
-            }
-            Text {
-                text: "Search commands and parts";
-                color: Theme.text-secondary;
-                font-size: Theme.font-caption;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Text {
-                text: "Ctrl K";
-                color: Theme.text-tertiary;
-                font-size: Theme.font-caption;
-                vertical-alignment: center;
-            }
-        }
-        search-touch := TouchArea { clicked => { root.action("palette.open"); } }
+        width: 240px;
+        compact: true;
+        floating: false;
+        items: ["□  3D Layout", "✎  2D Diagram"];
+        current: root.workspace;
+        selected(i) => { root.action(i == 0 ? "workspace.layout" : "workspace.diagram"); }
     }
 
     file-menu := ProjectMenu {
@@ -250,6 +266,9 @@ export component MenuBar inherits Rectangle {
         y: root.height;
         menu-width: 240px;
         rows: [
+            { id: "workspace.layout", title: "3D Layout", group: "", shortcut: "Ctrl+1" },
+            { id: "workspace.diagram", title: "2D Diagram", group: "", shortcut: "Ctrl+2" },
+            { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.3d", title: "3D View", group: "", shortcut: "P" },
             { id: "view.top", title: "Top View", group: "", shortcut: "T" },
             { id: "view.split", title: "Split View", group: "", shortcut: "" },
@@ -441,6 +460,16 @@ export component Ribbon inherits Rectangle {
     in property <bool> beams-stale;
     in property <bool> blueprint;
     in property <int> view-mode;
+    // 0 = 3D Layout, 1 = 2D Diagram (its own tabs: Draw, Insert, Page, Output).
+    in property <int> workspace;
+    in-out property <int> diagram-tab: 0;
+    // Diagram page toggles, for the active state of their buttons.
+    in property <bool> diagram-outline;
+    in property <bool> diagram-bw;
+    in property <bool> diagram-labels;
+    in property <bool> diagram-holes;
+    in property <bool> diagram-arrows;
+    in property <bool> diagram-crop;
     callback action(string /* command id */);
 
     height: ChromeMetrics.tabs-h + ChromeMetrics.body-h;
@@ -452,18 +481,28 @@ export component Ribbon inherits Rectangle {
             padding-left: 8px;
             padding-top: 1px;
             spacing: 2px;
-            RibbonTab { text: "Home"; active: root.tab == 0; clicked => { root.tab = 0; } }
-            RibbonTab { text: "Insert"; active: root.tab == 1; clicked => { root.tab = 1; } }
-            RibbonTab { text: "Beam"; active: root.tab == 2; clicked => { root.tab = 2; } }
-            RibbonTab { text: "Analyze"; active: root.tab == 3; clicked => { root.tab = 3; } }
-            RibbonTab { text: "Export"; active: root.tab == 4; clicked => { root.tab = 4; } }
+            if root.workspace == 0: HorizontalLayout {
+                spacing: 2px;
+                RibbonTab { text: "Home"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                RibbonTab { text: "Insert"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                RibbonTab { text: "Beam"; active: root.tab == 2; clicked => { root.tab = 2; } }
+                RibbonTab { text: "Analyze"; active: root.tab == 3; clicked => { root.tab = 3; } }
+                RibbonTab { text: "Export"; active: root.tab == 4; clicked => { root.tab = 4; } }
+            }
+            if root.workspace == 1: HorizontalLayout {
+                spacing: 2px;
+                RibbonTab { text: "Draw"; active: root.diagram-tab == 0; clicked => { root.diagram-tab = 0; } }
+                RibbonTab { text: "Insert"; active: root.diagram-tab == 1; clicked => { root.diagram-tab = 1; } }
+                RibbonTab { text: "Page"; active: root.diagram-tab == 2; clicked => { root.diagram-tab = 2; } }
+                RibbonTab { text: "Output"; active: root.diagram-tab == 3; clicked => { root.diagram-tab = 3; } }
+            }
             Rectangle { horizontal-stretch: 1; }
         }
         Rectangle {
             height: 1px;
             background: Theme.hairline;
         }
-        if root.tab == 0: HorizontalLayout {
+        if root.workspace == 0 && root.tab == 0: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;
@@ -493,7 +532,7 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show selection (H)"; clicked => { root.action("view.hide"); } }
             }
         }
-        if root.tab == 1: HorizontalLayout {
+        if root.workspace == 0 && root.tab == 1: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;
@@ -519,7 +558,7 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "bundle"; label: "Bundle"; tip: "Save selection as bundle"; clicked => { root.action("library.save_bundle"); } }
             }
         }
-        if root.tab == 2: HorizontalLayout {
+        if root.workspace == 0 && root.tab == 2: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;
@@ -536,7 +575,7 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "chart"; label: "Beam profile"; clicked => { root.action("view.beam_profile"); } }
             }
         }
-        if root.tab == 3: HorizontalLayout {
+        if root.workspace == 0 && root.tab == 3: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;
@@ -550,7 +589,78 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "matrix"; label: "Modes JSON"; tip: "Export quantum modes (JSON)"; clicked => { root.action("file.export_modes"); } }
             }
         }
-        if root.tab == 4: HorizontalLayout {
+        if root.workspace == 1 && root.diagram-tab == 0: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Edit";
+                RibbonButton { icon: "undo"; label: "Undo"; tip: root.undo-label; enabled: root.can-undo; clicked => { root.action("edit.undo"); } }
+                RibbonButton { icon: "redo"; label: "Redo"; tip: root.redo-label; enabled: root.can-redo; clicked => { root.action("edit.redo"); } }
+            }
+            RibbonGroup {
+                title: "Arrange";
+                RibbonButton { icon: "rotate"; label: "Rotate 90°"; tip: "Rotate 90° (R)"; clicked => { root.action("diagram.rotate"); } }
+                RibbonButton { icon: "compare"; label: "Flip"; tip: "Flip (F)"; clicked => { root.action("diagram.flip"); } }
+                RibbonButton { icon: "list"; label: "Label"; tip: "Edit label (F2)"; clicked => { root.action("diagram.label"); } }
+                RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show the part in the diagram"; clicked => { root.action("diagram.hide"); } }
+            }
+            RibbonGroup {
+                title: "Layout";
+                last: true;
+                RibbonButton { icon: "refresh"; label: "Back to 3D"; tip: "Back to 3D position"; clicked => { root.action("diagram.back3d"); } }
+                RibbonButton { icon: "refresh"; label: "Reset all"; tip: "Put every part back to its 3D position"; clicked => { root.action("diagram.reset_all"); } }
+            }
+        }
+        if root.workspace == 1 && root.diagram-tab == 1: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Annotate";
+                RibbonButton { icon: "list"; label: "Text"; tip: "Add a text note"; clicked => { root.action("diagram.note.text"); } }
+                RibbonButton { icon: "chevron-right"; label: "Arrow"; tip: "Add an arrow"; clicked => { root.action("diagram.note.arrow"); } }
+                RibbonButton { icon: "measure"; label: "Dimension"; tip: "Add a dimension"; clicked => { root.action("diagram.note.dimension"); } }
+            }
+            RibbonGroup {
+                title: "Parts";
+                last: true;
+                RibbonButton { icon: "library"; label: "Symbols"; tip: "Show the symbols palette"; clicked => { root.action("diagram.palette"); } }
+            }
+        }
+        if root.workspace == 1 && root.diagram-tab == 2: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Style";
+                RibbonButton { icon: "square"; label: "Outline"; tip: "Real outline instead of symbols"; active: root.diagram-outline; clicked => { root.action("diagram.toggle.outline"); } }
+                RibbonButton { icon: "theme"; label: "B&W"; tip: "Black and white"; active: root.diagram-bw; clicked => { root.action("diagram.toggle.bw"); } }
+                RibbonButton { icon: "list"; label: "Labels"; active: root.diagram-labels; clicked => { root.action("diagram.toggle.labels"); } }
+                RibbonButton { icon: "circle"; label: "Holes"; tip: "Table holes"; active: root.diagram-holes; clicked => { root.action("diagram.toggle.holes"); } }
+                RibbonButton { icon: "chevron-right"; label: "Arrows"; tip: "Beam arrows"; active: root.diagram-arrows; clicked => { root.action("diagram.toggle.arrows"); } }
+                RibbonButton { icon: "frame"; label: "Crop"; tip: "Crop to the parts"; active: root.diagram-crop; clicked => { root.action("diagram.toggle.crop"); } }
+            }
+            RibbonGroup {
+                title: "Pages";
+                last: true;
+                RibbonButton { icon: "plus"; label: "New page"; clicked => { root.action("diagram.page.add"); } }
+                RibbonButton { icon: "target"; label: "Use view"; tip: "Use the current view as the page area"; clicked => { root.action("diagram.page.area"); } }
+                RibbonButton { icon: "frame"; label: "Fit"; tip: "Fit the page to all parts"; clicked => { root.action("diagram.page.fit"); } }
+            }
+        }
+        if root.workspace == 1 && root.diagram-tab == 3: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Output";
+                last: true;
+                RibbonButton { icon: "blueprint"; label: "Export SVG"; tip: "Save the diagram as SVG"; clicked => { root.action("diagram.export"); } }
+                RibbonButton { icon: "check-circle"; label: "Check"; tip: "Diagram check"; clicked => { root.action("diagram.check"); } }
+            }
+        }
+        if root.workspace == 0 && root.tab == 4: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;

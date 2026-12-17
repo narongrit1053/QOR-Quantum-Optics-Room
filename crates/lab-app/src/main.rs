@@ -14,6 +14,7 @@ mod compare_panel;
 mod constrain;
 mod context_menu;
 mod controller;
+mod diagram;
 mod dialogs;
 mod embed;
 mod export_png;
@@ -128,6 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bridge::connect_input(&ui, &app);
     controller::connect(&ui, &app, &models);
     export_png::connect(&ui, &app, &models);
+    diagram::connect(&ui, &app, &models);
     library::connect(&ui, &app, &models);
     scene::connect(&ui, &app, &models);
     file_drop::connect(&ui, &app, &models);

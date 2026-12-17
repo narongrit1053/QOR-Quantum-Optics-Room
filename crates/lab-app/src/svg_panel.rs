@@ -4,7 +4,7 @@
 
 use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene};
 use lab_core::glam::DVec2;
-use lab_core::model::{NodeId, PartExport, SvgExport, SvgTheme};
+use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteKind, PartExport, SvgExport, SvgTheme};
 use lab_ui::{AppWindow, SvgPartRow};
 use slint::{Image, ModelRc, VecModel};
 
@@ -21,6 +21,21 @@ struct Drag {
     grab: Grab,
     start: DVec2,
     original: PartExport,
+}
+
+/// A note drag in progress: the note's original position.
+struct NoteDrag {
+    index: usize,
+    start: DVec2,
+    original: DiagramNote,
+}
+
+/// One finding of the diagram check: text, the action that fixes it, level (1 warning, 2 error).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Issue {
+    pub text: String,
+    pub fix: String,
+    pub level: i32,
 }
 
 /// A pan in progress: the page under the pointer stays under the pointer.
@@ -45,6 +60,9 @@ pub struct SvgEditor {
     zoom: f64,
     centre: DVec2,
     pan: Option<Pan>,
+    /// The selected diagram note (index into `draft.notes`); a part and a note are never both selected.
+    selected_note: Option<usize>,
+    note_drag: Option<NoteDrag>,
 }
 
 impl SvgEditor {
@@ -52,7 +70,91 @@ impl SvgEditor {
         // Entries of parts that no longer exist would only sit in the file.
         draft.parts.retain(|p| scene.has_part(p.id));
         let last = scene.render(&SvgOptions::from(&draft));
-        Self { scene, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, pan: None }
+        Self { scene, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, pan: None, selected_note: None, note_drag: None }
+    }
+
+    /// Takes a new scene and settings (after an edit, undo or a 3D change), keeping the
+    /// selection, zoom and pan where they still make sense.
+    pub fn reload(&mut self, scene: SvgScene, mut draft: SvgExport) {
+        draft.parts.retain(|p| scene.has_part(p.id));
+        self.selected = self.selected.filter(|id| scene.has_part(*id));
+        self.selected_note = self.selected_note.filter(|i| *i < draft.notes.len());
+        self.scene = scene;
+        self.draft = draft;
+        self.drag = None;
+        self.note_drag = None;
+        self.frozen = None;
+    }
+
+    pub fn scene(&self) -> &SvgScene {
+        &self.scene
+    }
+
+    pub fn selected(&self) -> Option<NodeId> {
+        self.selected
+    }
+
+    pub fn selected_note(&self) -> Option<usize> {
+        self.selected_note
+    }
+
+    pub fn select(&mut self, id: Option<NodeId>) {
+        self.selected = id.filter(|id| self.scene.has_part(*id));
+        if self.selected.is_some() {
+            self.selected_note = None;
+        }
+    }
+
+    pub fn zoom(&self) -> f64 {
+        self.zoom
+    }
+
+    /// A drag is going on (the settings are not final yet).
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some() || self.note_drag.is_some()
+    }
+
+    /// The current page, created when the diagram has none yet.
+    fn page_mut(&mut self) -> &mut DiagramPage {
+        if self.draft.pages.is_empty() {
+            self.draft.pages.push(DiagramPage::default());
+        }
+        self.draft.page = self.draft.page.min(self.draft.pages.len() - 1);
+        &mut self.draft.pages[self.draft.page]
+    }
+
+    /// Renders the drawing (with the selection frame) and keeps it for hit tests.
+    pub fn render_image(&mut self, fast: bool) -> Option<Image> {
+        let rendered = self.scene.render(&self.options(fast));
+        let image = Image::load_from_svg_data(rendered.svg.as_bytes()).ok();
+        self.last = rendered;
+        image
+    }
+
+    /// Problems of the diagram, each with the action that fixes it.
+    pub fn checks(&self) -> Vec<Issue> {
+        let mut out = Vec::new();
+        let name = |id| self.scene.part_name(id).unwrap_or("?").to_string();
+        let overlap = |a: (DVec2, DVec2), b: (DVec2, DVec2)| a.0.cmple(b.1).all() && b.0.cmple(a.1).all();
+        let labels: Vec<(NodeId, (DVec2, DVec2))> = self.last.hits.iter().filter_map(|h| h.label.map(|l| (h.id, l))).collect();
+        for (i, (a, la)) in labels.iter().enumerate() {
+            if let Some((b, _)) = labels[i + 1..].iter().find(|(_, lb)| overlap(*la, *lb)) {
+                out.push(Issue { text: format!("Labels of {} and {} overlap", name(*a), name(*b)), fix: format!("fix-label:{}", b.0), level: 1 });
+            }
+        }
+        let area = self.draft.pages.get(self.draft.page).and_then(|p| p.area);
+        if let Some([x, y, w, h]) = area {
+            for hit in &self.last.hits {
+                let inside = hit.outline.iter().all(|p| p.x >= x && p.y >= y && p.x <= x + w && p.y <= y + h);
+                if !inside {
+                    out.push(Issue { text: format!("{} is outside the page area", name(hit.id)), fix: "page:fit".into(), level: 1 });
+                }
+            }
+        }
+        for p in self.draft.parts.iter().filter(|p| p.hidden && self.scene.beam_touches(p.id)) {
+            out.push(Issue { text: format!("{} is hidden but beams reach it", name(p.id)), fix: format!("show:{}", p.id.0), level: 2 });
+        }
+        out
     }
 
     /// The drawing as it will be saved (no selection frame).
@@ -73,6 +175,7 @@ impl SvgEditor {
         // The hole grid can be thousands of circles: leave it out while dragging.
         o.holes &= !fast;
         o.page = self.frozen.or_else(|| self.zoom_page());
+        o.selected_note = self.selected_note;
         o
     }
 
@@ -125,17 +228,33 @@ impl SvgEditor {
         let at = self.to_page(x, y, w, h);
         match kind {
             "down" => {
+                let note = self.last.notes.iter().rposition(|(lo, hi)| at.cmpge(*lo).all() && at.cmple(*hi).all());
+                if let Some(index) = note.filter(|i| *i < self.draft.notes.len()) {
+                    self.selected = None;
+                    self.selected_note = Some(index);
+                    self.frozen = Some(self.last.view_box);
+                    self.note_drag = Some(NoteDrag { index, start: at, original: self.draft.notes[index].clone() });
+                    return true;
+                }
                 let hit = self.pick(at);
                 // A drag on empty paper moves a zoomed drawing, keeping the selection.
                 self.pan = (hit.is_none() && self.zoom > 1.0).then_some(Pan { start: at, centre: self.centre, view: self.last.view_box });
                 if self.pan.is_none() {
                     self.selected = hit.map(|(id, _)| id);
+                    self.selected_note = None;
                 }
                 self.frozen = hit.map(|_| self.last.view_box);
                 self.drag = hit.map(|(id, grab)| Drag { id, grab, start: at, original: self.draft.part(id).cloned().unwrap_or_else(|| PartExport::new(id)) });
                 true
             }
             "move" => {
+                if let Some(d) = &self.note_drag {
+                    let delta = at - d.start;
+                    let (i, o) = (d.index, d.original.clone());
+                    let n = &mut self.draft.notes[i];
+                    (n.x, n.y, n.x2, n.y2) = (o.x + delta.x, o.y + delta.y, o.x2 + delta.x, o.y2 + delta.y);
+                    return true;
+                }
                 if let Some(pan) = &self.pan {
                     let here = Self::to_page_in(pan.view, x, y, w, h);
                     self.centre = pan.centre - (here - pan.start);
@@ -153,7 +272,7 @@ impl SvgEditor {
             }
             "up" => {
                 self.frozen = None;
-                self.pan.take().is_some() | self.drag.take().is_some()
+                self.pan.take().is_some() | self.drag.take().is_some() | self.note_drag.take().is_some()
             }
             _ => false,
         }
@@ -190,6 +309,82 @@ impl SvgEditor {
                 self.selected = arg.parse::<usize>().ok().and_then(|i| rows.get(i).copied());
             }
             "reset-all" => self.draft.parts.clear(),
+            "bw" => {
+                self.draft.theme = if self.draft.theme == SvgTheme::BlackWhite { SvgTheme::Light } else { SvgTheme::BlackWhite };
+            }
+            "select-id" => {
+                let id = arg.parse().ok().map(NodeId);
+                self.select(id);
+                if id.is_none() {
+                    self.selected = None;
+                    self.selected_note = None;
+                }
+            }
+            "select-note" => {
+                self.selected_note = arg.parse().ok().filter(|i| *i < self.draft.notes.len());
+                self.selected = None;
+            }
+            "note" => {
+                let [vx, vy, vw, vh] = self.last.view_box;
+                let c = DVec2::new(vx + vw / 2.0, vy + vh / 2.0);
+                let half = vw * 0.08;
+                let (kind, text) = match arg {
+                    "arrow" => (NoteKind::Arrow, ""),
+                    "dimension" => (NoteKind::Dimension, ""),
+                    _ => (NoteKind::Text, "Note"),
+                };
+                let (a, b) = if kind == NoteKind::Text { (c, c) } else { (c - DVec2::X * half, c + DVec2::X * half) };
+                self.draft.notes.push(DiagramNote { kind, x: a.x, y: a.y, x2: b.x, y2: b.y, text: text.into() });
+                self.selected_note = Some(self.draft.notes.len() - 1);
+                self.selected = None;
+            }
+            "note-text" => {
+                let Some(n) = self.selected_note.and_then(|i| self.draft.notes.get_mut(i)) else { return false };
+                n.text = arg.into();
+            }
+            "note-delete" => {
+                let Some(i) = self.selected_note.filter(|i| *i < self.draft.notes.len()) else { return false };
+                self.draft.notes.remove(i);
+                self.selected_note = None;
+            }
+            "show" => {
+                let Ok(id) = arg.parse().map(NodeId) else { return false };
+                self.draft.part_mut(id).hidden = false;
+            }
+            "fix-label" => {
+                let Ok(id) = arg.parse().map(NodeId) else { return false };
+                let p = self.draft.part_mut(id);
+                (p.label_dx, p.label_dy, p.label_pos) = (0.0, 0.0, LabelPos::Below);
+            }
+            "page" => {
+                let (what, value) = arg.split_once(':').unwrap_or((arg, ""));
+                match what {
+                    "add" => {
+                        self.page_mut();
+                        let name = format!("Page {}", self.draft.pages.len() + 1);
+                        self.draft.pages.push(DiagramPage { name, ..Default::default() });
+                        self.draft.page = self.draft.pages.len() - 1;
+                    }
+                    "select" => {
+                        let Some(i) = value.parse::<usize>().ok().filter(|i| *i < self.draft.pages.len().max(1)) else { return false };
+                        self.draft.page = i;
+                    }
+                    "area" => {
+                        let view = self.last.view_box;
+                        self.page_mut().area = Some(view);
+                    }
+                    "fit" => self.page_mut().area = None,
+                    "rename" if !value.trim().is_empty() => self.page_mut().name = value.trim().into(),
+                    "scale" => self.page_mut().scale = number(value).unwrap_or(0.0).max(0.0),
+                    "delete" if self.draft.pages.len() > 1 => {
+                        let i = self.draft.page.min(self.draft.pages.len() - 1);
+                        self.draft.pages.remove(i);
+                        self.draft.page = i.saturating_sub(1);
+                    }
+                    _ => return false,
+                }
+                self.zoom = 1.0;
+            }
             _ => {
                 let Some(id) = self.selected else { return false };
                 match name {
@@ -212,6 +407,27 @@ impl SvgEditor {
                         p.hidden = !p.hidden;
                     }
                     "reset" => self.draft.parts.retain(|p| p.id != id),
+                    "flip" => {
+                        let p = self.draft.part_mut(id);
+                        p.flip = !p.flip;
+                    }
+                    "label" => self.draft.part_mut(id).label = arg.trim().into(),
+                    "labelpos" => {
+                        self.draft.part_mut(id).label_pos = match arg {
+                            "above" => LabelPos::Above,
+                            "below" => LabelPos::Below,
+                            "left" => LabelPos::Left,
+                            "right" => LabelPos::Right,
+                            "hidden" => LabelPos::Hidden,
+                            _ => LabelPos::Auto,
+                        }
+                    }
+                    "rot" => self.draft.part_mut(id).rotation = number(arg).unwrap_or(0.0).rem_euclid(360.0),
+                    // Back to where the 3D layout puts it; the label text and side stay.
+                    "back3d" => {
+                        let p = self.draft.part_mut(id);
+                        (p.dx, p.dy, p.rotation, p.scale, p.flip) = (0.0, 0.0, 0.0, 1.0, false);
+                    }
                     _ => return false,
                 }
             }
@@ -244,11 +460,9 @@ impl SvgEditor {
 
     /// Redraws the preview and the panel's properties. `fast` while a drag is going on.
     pub fn refresh(&mut self, ui: &AppWindow, fast: bool) {
-        let rendered = self.scene.render(&self.options(fast));
-        if let Ok(image) = Image::load_from_svg_data(rendered.svg.as_bytes()) {
+        if let Some(image) = self.render_image(fast) {
             ui.set_export_svg_preview(image);
         }
-        self.last = rendered;
         ui.set_export_svg_symbols(self.draft.symbols);
         ui.set_export_svg_holes(self.draft.holes);
         ui.set_export_svg_labels(self.draft.labels);
@@ -373,6 +587,78 @@ mod tests {
         e.pointer("up", 100.0, 150.0, 400.0, 300.0);
         // The paper followed the pointer to the left, so the view moved right.
         assert!(e.centre.x > before.x && (e.centre.y - before.y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn diagram_actions_edit_the_selected_part_and_back3d_keeps_the_label() {
+        let mut e = demo_editor();
+        let id = e.scene.optical_parts().next().unwrap().0;
+        // Nothing selected: part actions do nothing.
+        assert!(!e.action("flip"));
+        assert!(e.action(&format!("select-id:{}", id.0)));
+        assert_eq!(e.selected(), Some(id));
+        for a in ["flip", "rot:90", "label:Main laser", "labelpos:below", "move:5,0"] {
+            assert!(e.action(a), "{a}");
+        }
+        let p = e.draft.part(id).unwrap().clone();
+        assert!(p.flip && p.rotation == 90.0 && p.label == "Main laser" && p.label_pos == LabelPos::Below && p.dx == 5.0);
+        assert!(e.action("back3d"));
+        let p = e.draft.part(id).unwrap();
+        assert!(!p.flip && p.rotation == 0.0 && p.dx == 0.0 && p.label == "Main laser" && p.label_pos == LabelPos::Below);
+        // Esc clears the selection.
+        e.action("select-id:");
+        assert_eq!(e.selected(), None);
+    }
+
+    #[test]
+    fn notes_are_added_selected_edited_and_deleted() {
+        let mut e = demo_editor();
+        e.render_image(false);
+        for kind in ["text", "arrow", "dimension"] {
+            assert!(e.action(&format!("note:{kind}")));
+        }
+        assert_eq!(e.draft.notes.len(), 3);
+        assert_eq!(e.draft.notes[1].kind, NoteKind::Arrow);
+        assert_eq!(e.selected_note(), Some(2));
+        e.action("select-note:0");
+        e.action("note-text:Lock point");
+        assert_eq!(e.draft.notes[0].text, "Lock point");
+        e.action("note-delete");
+        assert_eq!(e.draft.notes.len(), 2);
+        assert_eq!(e.selected_note(), None);
+        // The saved drawing has the notes.
+        assert!(e.final_svg().contains("id=\"notes\""));
+    }
+
+    #[test]
+    fn pages_are_added_renamed_selected_and_deleted() {
+        let mut e = demo_editor();
+        e.render_image(false);
+        assert!(e.action("page:add"));
+        assert_eq!((e.draft.pages.len(), e.draft.page), (2, 1));
+        assert!(e.action("page:rename:Cavity detail"));
+        assert!(e.action("page:area"));
+        assert!(e.draft.pages[1].area.is_some());
+        assert!(e.action("page:select:0"));
+        assert_eq!(e.draft.page, 0);
+        assert!(!e.action("page:select:5"));
+        e.action("page:select:1");
+        assert!(e.action("page:delete"));
+        assert_eq!((e.draft.pages.len(), e.draft.page, e.draft.pages[0].name.as_str()), (1, 0, "Page 1"));
+        // The last page stays.
+        assert!(!e.action("page:delete"));
+    }
+
+    #[test]
+    fn hidden_part_on_a_beam_is_a_check_with_a_fix() {
+        let mut e = demo_editor();
+        let id = e.scene.optical_parts().map(|(id, ..)| id).find(|id| e.scene.beam_touches(*id)).unwrap();
+        e.action(&format!("select-id:{}", id.0));
+        e.action("hide");
+        e.render_image(false);
+        let issue = e.checks().into_iter().find(|i| i.level == 2).expect("hidden part with beams");
+        assert!(e.action(&issue.fix));
+        assert!(!e.draft.part(id).unwrap().hidden);
     }
 
     #[test]

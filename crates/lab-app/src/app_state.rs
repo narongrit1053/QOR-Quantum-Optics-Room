@@ -104,6 +104,9 @@ pub struct AppState {
     pub pending_exports: Vec<PendingExport>,
     /// Draft of the open 2D SVG export panel.
     pub svg_edit: Option<crate::svg_panel::SvgEditor>,
+    /// The 2D Diagram workspace's editor while that workspace is shown. A cell so the window
+    /// refresh (which only reads the state) can redraw it.
+    pub diagram: std::cell::RefCell<Option<crate::svg_panel::SvgEditor>>,
     /// M6: the beam trace of `session.doc`, refreshed by `beams::retrace`.
     pub beams: lab_optics::Trace,
     /// The viewport's mesh-blocked trace with the `(doc_token, state id)` it was drawn for; `retrace`
@@ -185,6 +188,7 @@ impl AppState {
             viewport_ready: false,
             pending_exports: Vec::new(),
             svg_edit: None,
+            diagram: Default::default(),
             beams: Default::default(),
             beams_full: None,
             collisions: Vec::new(),

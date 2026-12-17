@@ -53,6 +53,8 @@ export global Theme {
     out property <color> thumb-text: mode == 2 ? #000000 : text;
     // Menu bar, ribbon and status bar (the Studio chrome): opaque, a step off the window colour.
     // Opaque background of the docked side panels and the view bar.
+    // The 2D diagram page (always paper white, in every theme).
+    out property <color> paper: #FFFFFF;
     out property <color> dock-bg: mode == 1 ? #F7F7F9 : mode == 2 ? #000000 : #16171A;
     out property <color> chrome-bg: mode == 1 ? #ECECF0 : mode == 2 ? #000000 : #121316;
     out property <color> ribbon-bg: mode == 1 ? #F7F7F9 : mode == 2 ? #000000 : #1A1B1F;

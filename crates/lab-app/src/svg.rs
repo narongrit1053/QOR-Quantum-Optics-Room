@@ -614,6 +614,11 @@ impl SvgScene {
         self.parts.iter().find(|p| p.id == id).map(|p| p.name.as_str())
     }
 
+    /// Some beam starts or ends on the part.
+    pub fn beam_touches(&self, id: NodeId) -> bool {
+        self.beam_parts.iter().any(|ends| ends.contains(&Some(id)))
+    }
+
     pub fn has_part(&self, id: NodeId) -> bool {
         self.parts.iter().any(|p| p.id == id)
     }

@@ -31,6 +31,7 @@ import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 import { SceneDock } from "scene_dock.slint";
+import { DiagramView, DiagramLeftDock, DiagramPropsDock, DiagramBottomDock, Diagram, DiagramRow, DiagramIssue } from "diagram.slint";
 
 export { Theme }
 export { DockCard, ProfileMark }
@@ -39,6 +40,7 @@ export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, Const
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
 export { StartEntry } from "start_page.slint";
+export { Diagram, DiagramRow, DiagramIssue } from "diagram.slint";
 
 export component AppWindow inherits Window {
     icon: @image-url("assets/app-icon.png");
@@ -56,6 +58,8 @@ export component AppWindow inherits Window {
     // (and the sidebar and inspector) and gives the whole window to the viewport.
     in-out property <bool> focus-mode;
     in-out property <int> ribbon-tab;
+    // 0 = 3D Layout, 1 = 2D Diagram (the page and its own docks cover the 3D ones).
+    in-out property <int> workspace;
     in-out property <bool> window-maximized;
     callback window-minimize();
     callback window-toggle-maximize();
@@ -643,6 +647,28 @@ export component AppWindow inherits Window {
                     root.action(event.modifiers.shift ? "edit.ungroup" : "edit.group");
                     return accept;
                 }
+                if (event.text == "1" && !event.modifiers.shift) {
+                    root.action("workspace.layout");
+                    return accept;
+                }
+                if (event.text == "2" && !event.modifiers.shift) {
+                    root.action("workspace.diagram");
+                    return accept;
+                }
+                return reject;
+            }
+            // 2D Diagram keys: R / Shift+R turn 90°, F flips, F2 edits the label, Delete hides a
+            // part or deletes a note, arrows move it (Shift: 10 mm), Esc clears the selection.
+            if (root.workspace == 1 && !EditState.text-focused && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
+                if (event.text == "r" || event.text == "R") { Diagram.action(event.modifiers.shift ? "rotate:-90" : "rotate:90"); return accept; }
+                if (event.text == "f" || event.text == "F") { Diagram.action("flip"); return accept; }
+                if (event.text == Key.F2) { TableFocus.request = "diagram.label"; return accept; }
+                if (event.text == Key.Delete || event.text == Key.Backspace) { Diagram.action("delete"); return accept; }
+                if (event.text == Key.Escape) { Diagram.action("select-id:"); return accept; }
+                if (event.text == Key.LeftArrow) { Diagram.action(event.modifiers.shift ? "move:-10,0" : "move:-1,0"); return accept; }
+                if (event.text == Key.RightArrow) { Diagram.action(event.modifiers.shift ? "move:10,0" : "move:1,0"); return accept; }
+                if (event.text == Key.UpArrow) { Diagram.action(event.modifiers.shift ? "move:0,-10" : "move:0,-1"); return accept; }
+                if (event.text == Key.DownArrow) { Diagram.action(event.modifiers.shift ? "move:0,10" : "move:0,1"); return accept; }
                 return reject;
             }
             if (event.text == Key.Delete || event.text == Key.Backspace) {
@@ -1503,6 +1529,37 @@ export component AppWindow inherits Window {
             action-clicked => { root.toast-action-clicked(); }
         }
 
+        // ── 2D Diagram workspace: the page and its docks, over the 3D ones ───
+        DiagramView {
+            x: root.left-w;
+            y: root.top-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.area-h - root.dock-h;
+            visible: root.workspace == 1;
+        }
+        DiagramLeftDock {
+            x: 0;
+            y: root.top-h;
+            width: root.left-w;
+            height: root.area-h;
+            visible: root.workspace == 1 && !root.focus-mode;
+        }
+        DiagramBottomDock {
+            x: root.left-w;
+            y: root.top-h + root.area-h - root.dock-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.dock-h;
+            visible: root.workspace == 1 && root.dock-h > 0;
+            close => { root.bottom-open = false; }
+        }
+        DiagramPropsDock {
+            x: root.width - root.right-w;
+            y: root.top-h;
+            width: root.right-w;
+            height: root.area-h;
+            visible: root.workspace == 1 && !root.focus-mode;
+        }
+
         // ── Studio chrome: menu bar and ribbon on top, status bar below ───────
         MenuBar {
             y: 0;
@@ -1513,6 +1570,7 @@ export component AppWindow inherits Window {
             busy: root.busy;
             recent: root.recent-files;
             maximized: root.window-maximized;
+            workspace: root.workspace;
             action(id) => { root.action(id); }
             window-minimize => { root.window-minimize(); }
             window-toggle-maximize => { root.window-toggle-maximize(); }
@@ -1533,6 +1591,13 @@ export component AppWindow inherits Window {
             beams-stale: root.beams-stale;
             blueprint: root.blueprint;
             view-mode: root.view-mode;
+            workspace: root.workspace;
+            diagram-outline: Diagram.outline;
+            diagram-bw: Diagram.bw;
+            diagram-labels: Diagram.labels;
+            diagram-holes: Diagram.holes;
+            diagram-arrows: Diagram.arrows;
+            diagram-crop: Diagram.crop;
             action(id) => { root.action(id); }
         }
         StatusBar {

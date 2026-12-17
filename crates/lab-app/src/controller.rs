@@ -233,6 +233,9 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     crate::scene_dock::fill(app, models);
     crate::bottom_dock::fill(ui, app);
     crate::relations::fill(ui, &session.doc, session.selection);
+    if ui.get_workspace() == 1 {
+        crate::diagram::refresh(ui, app);
+    }
 }
 
 /// The inspector for the current selection, including every choice property.
@@ -694,6 +697,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             app.borrow().send(ViewportRequest::SetViewMode(ViewMode::Split));
         }
         "palette.open" => ui.set_palette_open(true),
+        "workspace.layout" => crate::diagram::set_workspace(ui, app, false),
+        "workspace.diagram" => crate::diagram::set_workspace(ui, app, true),
+        id if id.starts_with("diagram.") => crate::diagram::ribbon(ui, app, models, &id["diagram.".len()..]),
         "app.settings" => crate::settings_ui::open(ui, &app.borrow()),
         "help.shortcuts" => {
             let rows = crate::actions::ACTIONS

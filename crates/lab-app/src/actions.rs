@@ -42,6 +42,8 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("edit.duplicate", "Duplicate", "Edit", "copy clone repeat", "Ctrl+D"),
     a("edit.group", "Group", "Edit", "group folder block", "Ctrl+G"),
     a("edit.ungroup", "Ungroup", "Edit", "ungroup folder block", "Ctrl+Shift+G"),
+    a("workspace.layout", "3D Layout", "View", "workspace layout 3d", "Ctrl+1"),
+    a("workspace.diagram", "2D Diagram", "View", "workspace diagram 2d schematic symbols page", "Ctrl+2"),
     a("view.3d", "3D view", "View", "perspective orbit", "P"),
     a("view.top", "Top view", "View", "plan orthographic 2d", "T"),
     a("view.split", "Split view", "View", "side by side 3d top", ""),
