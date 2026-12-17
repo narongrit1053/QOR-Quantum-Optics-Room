@@ -134,22 +134,36 @@ fn part_points(def: &PartDef, node: &lab_core::Node) -> Vec<DVec3> {
     all.into_iter().step_by(step).collect()
 }
 
-/// Whether the convex polygon `inner` lies inside the convex polygon `outer` (either winding).
-fn inside_convex(inner: &[DVec2], outer: &[DVec2]) -> bool {
+/// Whether `p` lies inside the convex polygon `outer` (either winding, 0.05 mm tolerance).
+fn point_in_convex(p: DVec2, outer: &[DVec2]) -> bool {
     const TOL: f64 = 0.05;
-    if inner.len() < 3 || outer.len() < 3 {
+    if outer.len() < 3 {
         return false;
     }
     let area: f64 = (0..outer.len()).map(|i| outer[i].perp_dot(outer[(i + 1) % outer.len()])).sum();
     let sign = if area >= 0.0 { 1.0 } else { -1.0 };
-    inner.iter().all(|p| {
-        (0..outer.len()).all(|i| {
-            let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
-            let edge = b - a;
-            let len = edge.length();
-            len < 1e-9 || sign * edge.perp_dot(*p - a) / len >= -TOL
-        })
+    (0..outer.len()).all(|i| {
+        let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
+        let edge = b - a;
+        let len = edge.length();
+        len < 1e-9 || sign * edge.perp_dot(p - a) / len >= -TOL
     })
+}
+
+/// Whether the convex polygon `inner` lies inside the convex polygon `outer` (either winding).
+fn inside_convex(inner: &[DVec2], outer: &[DVec2]) -> bool {
+    inner.len() >= 3 && inner.iter().all(|p| point_in_convex(*p, outer))
+}
+
+/// Centre of area of a polygon (mean of the corners when it has no area).
+fn centroid(poly: &[DVec2]) -> DVec2 {
+    let n = poly.len();
+    let area2: f64 = (0..n).map(|i| poly[i].perp_dot(poly[(i + 1) % n])).sum();
+    if area2.abs() < 1e-9 {
+        return poly.iter().copied().sum::<DVec2>() / n.max(1) as f64;
+    }
+    let c: DVec2 = (0..n).map(|i| (poly[i] + poly[(i + 1) % n]) * poly[i].perp_dot(poly[(i + 1) % n])).sum();
+    c / (3.0 * area2)
 }
 
 /// A round length near `target` (1, 2 or 5 times a power of ten).
@@ -573,9 +587,15 @@ impl SvgScene {
         }
         // Top view: what is lower is drawn first, so a higher part covers it.
         shown.sort_by(|x, y| x.0.top.total_cmp(&y.0.top));
-        // An outline entirely under a higher part is not visible from above: not drawn.
+        // Only the top item of a stack is outlined: a part under a higher one (its centre, or all
+        // of it, is below that part) is the post, mount or plate it stands on, so it is not drawn.
         let covered: Vec<bool> = (0..shown.len())
-            .map(|i| shown[i].0.symbol.filter(|_| options.symbols).is_none() && shown[i + 1..].iter().any(|(_, _, over)| inside_convex(&shown[i].2, over)))
+            .map(|i| {
+                shown[i].0.symbol.filter(|_| options.symbols).is_none() && {
+                    let mid = centroid(&shown[i].2);
+                    shown[i + 1..].iter().any(|(_, _, over)| point_in_convex(mid, over) || inside_convex(&shown[i].2, over))
+                }
+            })
             .collect();
 
         // Bounds of what the page is fitted to: the optics (parts on the optical path and the
@@ -835,6 +855,17 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_base_under_a_smaller_part_is_hidden_but_a_neighbour_is_not() {
+        let rect = |x0: f64, x1: f64, y: f64| vec![DVec2::new(x0, -y), DVec2::new(x1, -y), DVec2::new(x1, y), DVec2::new(x0, y)];
+        let (base, post, next) = (rect(-45.0, 45.0, 15.0), rect(-10.0, 10.0, 10.0), rect(40.0, 80.0, 10.0));
+        assert!((centroid(&base) - DVec2::ZERO).length() < 1e-9);
+        assert!((centroid(&[base[3], base[2], base[1], base[0]]) - DVec2::ZERO).length() < 1e-9, "either winding");
+        assert!(point_in_convex(centroid(&base), &post), "the base is centred under the post");
+        assert!(!inside_convex(&base, &post), "yet it is wider than the post");
+        assert!(!point_in_convex(centroid(&next), &base), "a part beside it stays");
+    }
+
+    #[test]
     fn inside_convex_accepts_either_winding_and_rejects_overhang() {
         let square = |h: f64| vec![DVec2::new(-h, -h), DVec2::new(h, -h), DVec2::new(h, h), DVec2::new(-h, h)];
         let mut big = square(10.0);
@@ -859,6 +890,7 @@ mod tests {
         for (i, lower) in paths.iter().enumerate() {
             for upper in &paths[i + 1..] {
                 assert!(!inside_convex(lower, upper), "path {i} is hidden under a later one");
+                assert!(!point_in_convex(centroid(lower), upper), "path {i} is the base of a later one, only the top item is drawn");
             }
         }
         assert!(!svg.contains("fill-opacity=\"0.8\""), "parts are opaque, so nothing shows through");

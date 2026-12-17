@@ -12,7 +12,7 @@ coupler, three-box isolator, simple top-view photodiode, 0.5 roundness) plus the
 
 | Mode | What you get |
 | --- | --- |
-| **Real outline** | The part's real footprint seen from above (hull of its geometry), one outline per part. Parts are drawn lowest first with an opaque fill, so a post or mount hidden under an optic shows no lines; an outline entirely under a higher part is not drawn. |
+| **Real outline** | The part's real footprint seen from above (hull of its geometry), one outline per part. Parts are drawn lowest first with an opaque fill, so a post or mount hidden under an optic shows no lines; only the top item of a stack is outlined, so a part whose centre (or whole footprint) lies under a higher part (its post, mount or plate) is not drawn. |
 | **Symbols** | Each optical part is drawn with the symbol that matches it in `manifest.json`: origin on the part's optical port, turned to the beam direction, at its real size in mm. Parts with no symbol fall back to the outline. |
 
 Beams, platforms, legend and scale bar are drawn in both modes.
