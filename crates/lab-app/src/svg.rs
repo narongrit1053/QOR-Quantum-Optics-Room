@@ -708,6 +708,10 @@ impl SvgScene {
                 shown[i].0.symbol.filter(|_| options.symbols).is_none() && {
                     let mid = centroid(&shown[i].2);
                     shown[i + 1..].iter().any(|(_, _, over)| point_in_convex(mid, over) || inside_convex(&shown[i].2, over))
+                        // In symbols mode a part around a symbol's port is that optic's mount,
+                        // post or holder: the symbol alone stands for the stack.
+                        || (options.symbols
+                            && shown.iter().any(|(q, qa, _)| q.symbol.is_some() && point_in_convex(q.origin + DVec2::new(qa.dx, qa.dy), &shown[i].2)))
                 }
             })
             .collect();
@@ -1169,6 +1173,45 @@ mod tests {
         assert!(svg.contains("fill=\"#"), "symbols carry their own fill colours");
         let parts = &svg[svg.find("<g id=\"parts\"").unwrap()..svg.find("<g id=\"symbols\"").unwrap()];
         assert!(parts.contains("<path"), "posts and mounts fall back to outlines");
+    }
+
+    /// The `<path>` polygons of the `parts` group (the grey outlines).
+    fn part_outlines(svg: &str) -> Vec<Vec<DVec2>> {
+        let start = svg.find("<g id=\"parts\"").unwrap();
+        let group = &svg[start..start + svg[start..].find("</g>").unwrap()];
+        group
+            .split("<path d=\"")
+            .skip(1)
+            .map(|d| {
+                let n: Vec<f64> = d[..d.find('"').unwrap()].split(|c: char| c == ' ' || c.is_ascii_alphabetic()).filter_map(|t| t.parse().ok()).collect();
+                n.chunks(2).map(|c| DVec2::new(c[0], c[1])).collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn symbols_mode_hides_the_outline_under_a_symbol() {
+        let (doc, scene) = demo_scene();
+        // A mount under the mirror's port (lower than the mirror, bigger than its symbol).
+        let mut doc = doc;
+        let mirror = scene.parts.iter().find(|p| p.symbol.is_some_and(|s| s.id == "mirror")).unwrap();
+        let mut mount = doc.node(mirror.id).unwrap().clone();
+        mount.id = NodeId(9_999);
+        mount.name = "Mount".into();
+        mount.part = String::new();
+        mount.shape = Shape::Box { size: DVec3::new(40.0, 40.0, 5.0) };
+        doc.nodes.push(mount);
+        let catalog = Catalog::load_builtin().0;
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let scene = SvgScene::new(&doc, &catalog, &trace);
+        let ports: Vec<DVec2> = scene.parts.iter().filter(|p| p.symbol.is_some()).map(|p| p.origin).collect();
+        let symbols = scene.render(&SvgOptions { symbols: true, ..Default::default() }).svg;
+        for outline in part_outlines(&symbols) {
+            assert!(!ports.iter().any(|o| point_in_convex(*o, &outline)), "an outline is drawn under a symbol");
+        }
+        // Real outline mode still draws every top-of-stack outline.
+        let real = scene.render(&SvgOptions::default()).svg;
+        assert!(part_outlines(&real).len() > part_outlines(&symbols).len());
     }
 
     #[test]
