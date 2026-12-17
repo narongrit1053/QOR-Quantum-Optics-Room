@@ -10,7 +10,7 @@ import "../../../library/fonts/Inter-VariableFont.ttf";
 import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 import { Panel, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
-import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
+import { PropertiesDock, PlatformInspector, RoomInspector } from "inspector.slint";
 import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, ProbeCards, DragValueField } from "overlays.slint";
 import { ImportDialog } from "import.slint";
 import { CatalogBook } from "catalog_book.slint";
@@ -105,6 +105,13 @@ export component AppWindow inherits Window {
     in property <int> wall-display;
     // 0 none, 1 node, 2 platform, 3 room.
     in property <int> selection-kind;
+    // Properties dock (part selected): "library-id · category", worst preflight issue
+    // (level 1 problem, 2 warning), and the Hide/Lock button states.
+    in property <string> part-line;
+    in property <string> part-warning;
+    in property <int> part-warning-level;
+    in property <bool> part-hidden;
+    in property <bool> part-locked;
     // Banner under the inspector title; "" hides it.
     in property <string> inspector-error;
 
@@ -1019,14 +1026,18 @@ export component AppWindow inherits Window {
                 content-height: inspector-panel.content-height;
 
                 // The three inspectors cross-fade (180 ms) when the selection kind changes.
-                node-inspector := NodeInspector {
+                node-inspector := PropertiesDock {
                     y: 0;
                     height: self.preferred-height;
                     opacity: root.selection-kind == 1 ? 1 : 0;
                     visible: self.opacity > 0;
                     animate opacity { duration: 180ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
                     title: root.selection-title;
-                    detail: root.selection-detail;
+                    part-line: root.part-line;
+                    warning: root.part-warning;
+                    warning-level: root.part-warning-level;
+                    hidden: root.part-hidden;
+                    locked: root.part-locked;
                     fields: root.inspector;
                     edit-fields: root.node-fields;
                     symbol-options: root.symbol-options;

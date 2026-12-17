@@ -243,6 +243,13 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
             Some(node) => {
                 let holes = doc.root_platform(id).and_then(|p| doc.platform(p)).map(|p| app.holes_for(p));
                 ui_models::fill_node(ui, models, node_view(doc, &app.catalog, node, holes.as_deref(), units));
+                let category = app.catalog.get(&node.part).map_or(String::new(), |d| d.category.clone());
+                ui.set_part_line(if category.is_empty() { node.part.clone() } else { format!("{} · {category}", node.part) }.into());
+                let (warning, level) = crate::scene_dock::issue(app, id).unwrap_or_default();
+                ui.set_part_warning(warning.into());
+                ui.set_part_warning_level(level);
+                ui.set_part_hidden(app.hidden.contains(&id));
+                ui.set_part_locked(node.locked);
                 ui_models::sync(&models.constraint_rows, crate::constrain::rows(node, units));
                 crate::beams::fill(ui, app, models, id);
                 // The 2D symbol list: only for catalog parts (a plain box has no symbol).
@@ -575,6 +582,16 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
         }
         "view.beam_profile" => crate::profile_panel::open(ui, app),
+        "part.connectors" => {
+            let a = app.borrow();
+            let part = match a.session.selection {
+                Some(SelectionTarget::Node(id)) => a.session.doc.node(id).map(|n| n.part.clone()),
+                _ => None,
+            };
+            if let Some(part) = part {
+                crate::wizard::open(ui, &a, &part);
+            }
+        }
         "view.parts_list" => crate::parts_panel::open(ui, app),
         "view.frame_selection" => app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection)),
         "view.isolate" => {

@@ -80,6 +80,20 @@ pub fn owners(app: &AppState) -> HashMap<NodeId, NodeId> {
     out
 }
 
+/// The worst Setup Preflight issue on a part or anything folded into it: the message and
+/// the level (`PROBLEM` or `WARNING`), for the Properties dock chip.
+pub fn issue(app: &AppState, id: NodeId) -> Option<(String, i32)> {
+    let owners = owners(app);
+    let owner = |n: NodeId| owners.get(&n).copied().unwrap_or(n);
+    let catalog = app.catalog.clone();
+    let issues = lab_app::preflight::check_cached(&app.session.doc, &|p| catalog.get(p).cloned(), app.settings.show_beams.then_some(&app.beams), &app.collisions);
+    issues
+        .iter()
+        .filter(|i| !i.kind.is_note() && i.nodes.iter().any(|&n| owner(n) == owner(id)))
+        .map(|i| (i.kind.label().to_string(), if matches!(i.kind, Kind::Blocked | Kind::Collision | Kind::BackReflection) { PROBLEM } else { WARNING }))
+        .min_by_key(|(_, level)| *level)
+}
+
 pub fn rows(app: &AppState) -> Vec<DockRow> {
     let doc = &app.session.doc;
     let owners = owners(app);
