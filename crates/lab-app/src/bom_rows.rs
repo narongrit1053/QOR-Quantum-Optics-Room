@@ -234,6 +234,7 @@ mod tests {
             let mut n = Node {
                 select_lock: false,
                 note: String::new(),
+                symbol_2d: None,
                 id: NodeId(doc.nodes.len() as u64 + 1),
                 name: if part == "thorlabs:KM100" { "Mount".into() } else { part.into() },
                 part: part.into(),

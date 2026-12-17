@@ -213,6 +213,7 @@ mod tests {
         let node = |id, name: &str, part_id: &str, y: f64, z: f64| Node {
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: name.into(),
             part: part_id.into(),

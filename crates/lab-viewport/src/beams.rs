@@ -282,6 +282,7 @@ mod tests {
             locked: false,
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
         });
         id
     }

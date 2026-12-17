@@ -1320,6 +1320,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(10),
             name: "Laser · head".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -1347,6 +1348,7 @@ mod tests {
         Node {
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: format!("Part {id}"),
             parent,

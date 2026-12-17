@@ -110,6 +110,7 @@ pub fn new_part_node(
     Some(Node {
         select_lock: false,
         note: String::new(),
+        symbol_2d: None,
         id: NodeId(id),
         name: def.name.clone(),
         part: def.id.clone(),

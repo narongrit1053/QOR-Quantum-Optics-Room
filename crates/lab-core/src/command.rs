@@ -59,6 +59,11 @@ pub enum Command {
         id: NodeId,
         note: String,
     },
+    /// Picks the 2D symbol of the SVG export (`None`: automatic).
+    SetSymbol2d {
+        id: NodeId,
+        symbol: Option<String>,
+    },
     /// Selection lock: plain clicks pass through the target.
     SetSelectLock {
         target: SelectionTarget,
@@ -543,6 +548,12 @@ impl Command {
                 let old = std::mem::replace(&mut node.note, note);
                 Ok((Command::SetNote { id, note: old }, node_update(id, changed)))
             }
+            Command::SetSymbol2d { id, symbol } => {
+                let node = doc.node_mut(id).ok_or(CommandError::UnknownNode(id))?;
+                let changed = node.symbol_2d != symbol;
+                let old = std::mem::replace(&mut node.symbol_2d, symbol);
+                Ok((Command::SetSymbol2d { id, symbol: old }, node_update(id, changed)))
+            }
             Command::AddPlatform { platform, index } => {
                 let id = platform.id;
                 check_new_id(doc, id.0)?;
@@ -770,6 +781,7 @@ impl Command {
             Command::SetPlacement { id, .. } => format!("Move {}", node_name(id)),
             Command::Rename { id, .. } => format!("Rename {}", node_name(id)),
             Command::SetNote { .. } => "Edit Note".into(),
+            Command::SetSymbol2d { id, .. } => format!("Set 2D symbol of {}", node_name(id)),
             Command::SetSelectLock { target, on } => {
                 let name = match target {
                     SelectionTarget::Node(id) => node_name(id),
@@ -1399,6 +1411,7 @@ mod tests {
     fn part(id: u64, name: &str, parent: Parent, attach: Attach, z: f64) -> Node {
         Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: name.into(),
             part: format!("thorlabs:{name}"),
@@ -1474,6 +1487,7 @@ mod tests {
         round_trip(&doc, mate);
         round_trip(&doc, Command::SetLocked { id: ids[0], locked: true });
         round_trip(&doc, Command::SetNote { id: ids[0], note: "aligned 2026-10".into() });
+        round_trip(&doc, Command::SetSymbol2d { id: ids[0], symbol: Some("cavity".into()) });
         round_trip(&doc, Command::SetSelectLock { target: SelectionTarget::Node(ids[0]), on: true });
         let mut params = crate::part::Params::new();
         params.insert("length".into(), crate::part::ParamValue::Number(75.0));

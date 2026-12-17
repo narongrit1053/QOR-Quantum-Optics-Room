@@ -245,6 +245,12 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
                 ui_models::fill_node(ui, models, node_view(doc, &app.catalog, node, holes.as_deref(), units));
                 ui_models::sync(&models.constraint_rows, crate::constrain::rows(node, units));
                 crate::beams::fill(ui, app, models, id);
+                // The 2D symbol list: only for catalog parts (a plain box has no symbol).
+                let part = matches!(node.shape, lab_core::Shape::Part);
+                let choices: Vec<slint::SharedString> = if part { lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect() } else { Vec::new() };
+                ui.set_symbol_options(slint::ModelRc::new(slint::VecModel::from(choices)));
+                let picked = node.symbol_2d.as_deref().and_then(lab_app::svg_symbols::symbol).map_or(lab_app::svg_symbols::AUTO, |s| s.name.as_str());
+                ui.set_symbol_current(picked.into());
                 1
             }
             None => 0,

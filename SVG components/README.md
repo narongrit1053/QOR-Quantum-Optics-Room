@@ -4,17 +4,23 @@ Schematic symbols for LabSetup's **Export SVG** (top view). The drawings are ori
 artwork in a flat, optics-paper style. They are not copied from ComponentLibrary, Thorlabs
 or any other vendor catalogue or CAD model.
 
-The 29 symbols here are the set approved in Phase 1 (two-block iris, CCD camera, blue fibre
-coupler, three-box isolator, simple top-view photodiode, 0.5 roundness).
+The 30 symbols here are the 29 approved in Phase 1 (two-block iris, CCD camera, blue fibre
+coupler, three-box isolator, simple top-view photodiode, 0.5 roundness) plus the stretching
+`cavity`.
 
 ## Export modes
 
 | Mode | What you get |
 | --- | --- |
-| **Real outline** | The part's real footprint seen from above (hull of its geometry). |
+| **Real outline** | The part's real footprint seen from above (hull of its geometry), one outline per part. Parts are drawn lowest first with an opaque fill, so a post or mount hidden under an optic shows no lines; an outline entirely under a higher part is not drawn. |
 | **Symbols** | Each optical part is drawn with the symbol that matches it in `manifest.json`: origin on the part's optical port, turned to the beam direction, at its real size in mm. Parts with no symbol fall back to the outline. |
 
 Beams, platforms, legend and scale bar are drawn in both modes.
+
+**2D symbol per part.** The Item Properties panel of a part has a **2D symbol** list: `Auto`
+(the matching described below) or any symbol of this folder. The choice is saved with the part
+in the project (`symbol_2d`, the symbol id), is one undo step, wins over `Auto` in the
+export (GUI and CLI), and an id no symbol has is ignored.
 
 Also in both modes (settings of the **Export SVG** dialog, saved in the project as `svg_export`;
 they never change the 3D scene):
@@ -65,6 +71,8 @@ the exe. Rebuild LabSetup after changing anything here.
 - `beam_axis`: `"+y"` when the symbol's +x follows the port normal, `"-y"` for reflective
   parts whose symbol +x is the opposite (mirrors, dichroic plate, grating)
 - `bbox`, `size`: extent in mm
+- `length`, `stretch`: only for a symbol that stretches (`cavity`): its drawn port-to-port
+  length in mm (100) and the stretched axis
 
 Matching order: exact part id, then kind and generator together, then kind, then generator.
 The first symbol in the manifest wins a tie. A `mirror` whose `shape` is `concave` uses
@@ -76,6 +84,15 @@ The first symbol in the manifest wins a tie. A `mirror` whose `shape` is `concav
 2. Add an entry to `manifest.json`.
 3. Run `cargo test -p lab-app`: the tests check that every entry has a valid file, that
    `bbox` and `size` agree, and that every symbol is reachable from some part.
+
+### Cavity (stretching symbol)
+
+A part with two or more optical ports that are all `mirror` (or in a `cavit...` category) is a
+cavity, not a mirror: `generic:cavity-62` and any part like it get `cavity`. The symbol starts
+at the first port (its origin), looks along that port's normal, and is stretched to the
+distance to the farthest port, so both drawn mirrors land on the part's real ports. Stretching
+rewrites numbers (body width, bore lines, far-mirror and label offset) instead of scaling, so
+strokes and corners keep their size.
 
 ### Lens variants
 

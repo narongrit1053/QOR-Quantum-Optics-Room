@@ -653,6 +653,10 @@ pub struct Node {
     /// Free-text user note (M7 D).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The 2D symbol the SVG export draws for this part, by symbol id (`None`: picked from the
+    /// part automatically). An id no symbol has is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_2d: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -844,7 +848,21 @@ mod tests {
             locked: false,
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
         }
+    }
+
+    #[test]
+    fn symbol_2d_is_saved_only_when_set_and_old_files_load() {
+        let mut n = node(1, Parent::Platform(PlatformId(10)), Attach::Free);
+        let plain = serde_json::to_string(&n).unwrap();
+        assert!(!plain.contains("symbol_2d"), "an automatic symbol writes nothing");
+        // A node saved before the field existed loads with the automatic symbol.
+        assert_eq!(serde_json::from_str::<Node>(&plain).unwrap().symbol_2d, None);
+        n.symbol_2d = Some("cavity".into());
+        let saved = serde_json::to_string(&n).unwrap();
+        assert!(saved.contains("\"symbol_2d\":\"cavity\""));
+        assert_eq!(serde_json::from_str::<Node>(&saved).unwrap(), n);
     }
 
     #[test]

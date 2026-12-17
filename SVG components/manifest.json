@@ -658,6 +658,35 @@
     6.5,
     25.4
    ]
+  },
+  {
+   "id": "cavity",
+   "name": "Optical cavity (two concave mirrors on a spacer)",
+   "family": "cavity",
+   "kinds": [
+    "cavity"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:cavity-62"
+   ],
+   "beam_axis": "+y",
+   "bbox": [
+    -6.35,
+    -15,
+    106.35,
+    15
+   ],
+   "size": [
+    112.7,
+    30
+   ],
+   "length": 100,
+   "stretch": {
+    "axis": "x",
+    "from": 0,
+    "to": 100
+   }
   }
  ]
 }

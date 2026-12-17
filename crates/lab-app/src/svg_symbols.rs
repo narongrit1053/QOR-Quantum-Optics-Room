@@ -19,7 +19,7 @@ const FILES: &[(&str, &str)] = symbol_files!(
     "plate-filter", "cube-bs", "cube-pbs", "lens-convex", "lens-concave", "lens-plano-convex",
     "lens-plano-concave", "lens-meniscus-convex", "lens-meniscus-concave", "aperture", "block",
     "prism", "grating", "box-aom", "box-eom", "box-crystal", "box-iso", "box-cell", "coupler",
-    "detector-pd", "detector-spcm", "detector-cam"
+    "detector-pd", "detector-spcm", "detector-cam", "cavity"
 );
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +40,9 @@ struct Entry {
     size: [f64; 2],
     bbox: [f64; 4],
     beam_axis: String,
+    /// Drawn length along +x of a symbol that stretches (see [`Symbol::length`]).
+    #[serde(default)]
+    length: Option<f64>,
 }
 
 /// One symbol in real mm. Its origin is the part's optical port, +x is the beam direction and
@@ -55,6 +58,9 @@ pub struct Symbol {
     pub bbox: [f64; 4],
     /// The symbol's +x follows the part's -Y axis (mirrors and other reflective parts).
     pub reversed: bool,
+    /// Drawn port-to-port length (mm) of a symbol that stretches along +x to the part's real
+    /// length (a cavity); `None` for a fixed-size symbol. See [`Symbol::stretched`].
+    pub length: Option<f64>,
     /// The drawing inside the root `<svg>`.
     pub inner: &'static str,
 }
@@ -73,6 +79,7 @@ pub fn symbols() -> &'static [Symbol] {
                 let end = file.rfind("</svg>")?;
                 Some(Symbol {
                     reversed: e.beam_axis == "-y",
+                    length: e.length,
                     inner: file[start..end].trim(),
                     id: e.id,
                     name: e.name,
@@ -87,8 +94,49 @@ pub fn symbols() -> &'static [Symbol] {
     })
 }
 
+impl Symbol {
+    /// The symbol's box when stretched to `length` mm (this symbol's own box when it is fixed).
+    pub fn bbox_for(&self, length: Option<f64>) -> [f64; 4] {
+        let grow = self.length.zip(length).map_or(0.0, |(base, new)| new - base);
+        [self.bbox[0], self.bbox[1], self.bbox[2] + grow, self.bbox[3]]
+    }
+
+    /// The drawing stretched along +x to `length` mm between its two mirrors: the body gets
+    /// longer, the far mirror moves with it and the label stays centred. The numbers are
+    /// rewritten, not scaled, so strokes and corners keep their real size. A fixed symbol, or a
+    /// `length` equal to its own, comes back unchanged.
+    pub fn stretched(&self, length: f64) -> String {
+        let Some(base) = self.length.filter(|b| (length - b).abs() > 1e-6 && length > 0.0) else { return self.inner.to_string() };
+        let num = |v: f64| format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string();
+        let grow = length - base;
+        // Body: the rect's width and the end of its two bore lines (2 mm short of the far face).
+        let mut out = self
+            .inner
+            .replace(&format!("width=\"{}\"", num(base)), &format!("width=\"{}\"", num(length)))
+            .replace(&format!("L{} ", num(base - 2.0)), &format!("L{} ", num(length - 2.0)));
+        // The far mirror moves by the growth, the label by half of it.
+        for (group, by) in [("cavity-out", grow), ("cavity-label", grow / 2.0)] {
+            out = out.replacen(&format!("<g id=\"{group}\""), &format!("<g id=\"{group}\" transform=\"translate({} 0)\"", num(by)), 1);
+        }
+        out
+    }
+}
+
 pub fn symbol(id: &str) -> Option<&'static Symbol> {
     symbols().iter().find(|s| s.id == id)
+}
+
+/// The inspector's entry for "pick the symbol automatically".
+pub const AUTO: &str = "Auto";
+
+/// The symbol with this display name (`None` for [`AUTO`] or an unknown name).
+pub fn symbol_named(name: &str) -> Option<&'static Symbol> {
+    symbols().iter().find(|s| s.name == name)
+}
+
+/// The entries of the inspector's "2D symbol" list: [`AUTO`], then every symbol by name.
+pub fn symbol_choices() -> Vec<&'static str> {
+    std::iter::once(AUTO).chain(symbols().iter().map(|s| s.name.as_str())).collect()
 }
 
 /// Which lens drawing a lens part gets: `convex`, `concave`, `plano-convex`, `plano-concave`,
@@ -144,7 +192,7 @@ mod tests {
     #[test]
     fn every_manifest_entry_has_a_valid_file() {
         let manifest: Manifest = serde_json::from_str(MANIFEST).unwrap();
-        assert_eq!(manifest.symbols.len(), 29);
+        assert_eq!(manifest.symbols.len(), 30);
         assert_eq!(symbols().len(), manifest.symbols.len(), "a manifest id has no embedded file");
         for s in symbols() {
             assert!(s.size[0] > 0.0 && s.size[1] > 0.0, "{} has no size", s.id);
@@ -175,6 +223,22 @@ mod tests {
     }
 
     #[test]
+    fn the_cavity_stretches_by_rewriting_numbers_not_scaling() {
+        let cavity = symbol("cavity").unwrap();
+        assert_eq!(cavity.length, Some(100.0));
+        assert_eq!(cavity.stretched(100.0), cavity.inner, "its own length changes nothing");
+        let long = cavity.stretched(150.0);
+        assert!(long.contains("width=\"150\"") && long.contains("L148 -2.5") && long.contains("L148 2.5"), "body and bore lines reach the far mirror");
+        assert!(long.contains("id=\"cavity-out\" transform=\"translate(50 0)\"") && long.contains("id=\"cavity-label\" transform=\"translate(25 0)\""));
+        assert!(!long.contains("scale(") && !long.contains("stroke-width"));
+        assert_eq!(cavity.bbox_for(Some(150.0)), [-6.35, -15.0, 156.35, 15.0]);
+        // A fixed symbol is never stretched.
+        let mirror = symbol("mirror").unwrap();
+        assert_eq!(mirror.stretched(150.0), mirror.inner);
+        assert_eq!(mirror.bbox_for(Some(150.0)), mirror.bbox);
+    }
+
+    #[test]
     fn lookup_prefers_part_id_then_generator_then_kind() {
         let id = |p, k, g| symbol_for(p, k, g, None).map(|s| s.id.as_str());
         assert_eq!(id("generic:aom", Some("modulator"), Some("modulator_box")), Some("box-aom"));
@@ -186,6 +250,8 @@ mod tests {
         assert_eq!(id("x:cam", Some("detector"), Some("camera")), Some("detector-cam"));
         assert_eq!(id("x:pd", Some("detector"), Some("photodiode")), Some("detector-pd"));
         assert_eq!(id("x:m", Some("mirror"), None), Some("mirror"));
+        assert_eq!(id("generic:cavity-62", Some("mirror"), Some("modulator_box")), Some("cavity"));
+        assert_eq!(id("x:two-mirror-part", Some("cavity"), None), Some("cavity"));
         assert_eq!(id("x:iris", Some("iris"), Some("iris")), Some("aperture"));
         assert_eq!(id("x:dump", Some("dump"), Some("beam_dump")), Some("block"));
         assert_eq!(id("x:hwp", Some("hwp"), Some("waveplate")), Some("plate-wave"));

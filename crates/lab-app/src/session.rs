@@ -150,6 +150,7 @@ mod tests {
         });
         doc.nodes.push(lab_core::Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(1),
             name: "Initial".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
