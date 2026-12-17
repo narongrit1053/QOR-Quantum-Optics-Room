@@ -290,6 +290,20 @@ impl CatalogDb {
         self.query_strings("SELECT DISTINCT cat2 FROM items WHERE winner = 1 AND cat2 <> '' ORDER BY cat2")
     }
 
+    /// Shown Thorlabs items by section and second-level category: the update planner's prior.
+    pub fn second_level_counts(&self) -> crate::thorlabs::Known {
+        let mut known = crate::thorlabs::Known::new();
+        let sql = "SELECT cat1, cat2, count(*) FROM items WHERE winner = 1 AND vendor = 'Thorlabs' AND cat2 <> '' GROUP BY cat1, cat2";
+        if let Ok(mut stmt) = self.conn.prepare(sql)
+            && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as usize)))
+        {
+            for (section, cat2, n) in rows.flatten() {
+                known.entry(section).or_default().insert(cat2, n);
+            }
+        }
+        known
+    }
+
     pub fn find(&self, part: &str) -> Option<BookItem> {
         self.conn
             .query_row(&format!("SELECT {COLUMNS} FROM items WHERE winner = 1 AND part = ? LIMIT 1"), [part], book_item)

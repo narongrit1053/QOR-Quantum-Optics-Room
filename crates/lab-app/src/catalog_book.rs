@@ -26,7 +26,6 @@ const THUMB_PX: u32 = 128;
 const THUMBS_MAX: usize = 1000;
 /// How often decoded thumbnails reach the rows.
 const THUMB_BATCH: Duration = Duration::from_millis(200);
-const DURATION_NOTE: &str = "A full update takes one to two hours.";
 const START_FAILED: &str =
     "Update stopped: another LabSetup window is updating, or the update folder is not writable. Press Update to continue.";
 
@@ -383,7 +382,7 @@ fn load_meta(ui: &AppWindow) {
     ui.set_catalog_hint(hint.unwrap_or_default().into());
 }
 
-/// `Thorlabs parts updated <date> · A full update takes one to two hours.`
+/// `Thorlabs parts updated <date> · A full update takes about 20 min.`
 fn idle_status() -> String {
     let updated = with_db(CatalogDb::last_updated).map_or_else(
         || "Thorlabs parts never updated".to_string(),
@@ -393,7 +392,10 @@ fn idle_status() -> String {
             format!("Thorlabs parts updated {year:04}-{month:02}-{day:02}")
         },
     );
-    format!("{updated} · {DURATION_NOTE}")
+    match with_db(catalog_update::planned_requests) {
+        Some(n) => format!("{updated} · A full update takes {}.", catalog_update::duration_text(n)),
+        None => updated,
+    }
 }
 
 /// Opens the database and imports changed catalog JSON files on a background thread, then gives
@@ -464,8 +466,10 @@ fn on_update_event(ui: &AppWindow, generation: u64, event: UpdateEvent) {
         return; // an update the user cancelled
     }
     match event {
-        UpdateEvent::Progress { section, done, total } => ui
-            .set_catalog_update_status(format!("Updating Thorlabs: {section} {} / {}", thousands(done), thousands(total)).into()),
+        UpdateEvent::Progress { section, done, total } => ui.set_catalog_update_status(
+            format!("Updating Thorlabs: {section} · request {done} of about {total} · {} left", catalog_update::duration_text(total - done))
+                .into(),
+        ),
         UpdateEvent::Notice(text) => ui.set_catalog_update_status(text.into()),
         UpdateEvent::Finished(n) => {
             eprintln!("catalog update: {n} Thorlabs parts stored");

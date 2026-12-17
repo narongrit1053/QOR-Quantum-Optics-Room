@@ -1,13 +1,16 @@
 //! Thorlabs store-search requests, response parsing and the query plan for a full update.
 //! Mirrors `scripts/catalog/fetch-thorlabs.py`; no network code lives here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::book::BookItem;
 
 pub const SECTIONS: [&str; 3] = ["Optomechanical Components", "Fiber", "Optical Elements"];
 pub const EXCLUDE: [&str; 4] = ["Enclosure Systems", "Instrumentation Shelves", "Optomechanics Kits", "Optomechanics Capabilities"];
-pub const PAGE_SIZE: usize = 200;
+/// Items per request; 1000 works (measured 2026-12), and a full update needs ~45 requests instead of ~180.
+pub const PAGE_SIZE: usize = 1000;
+/// Fallback page size for the rest of an update after a large page failed.
+pub const SMALL_PAGE: usize = 200;
 pub const SEARCH_CAP: usize = 10_000;
 pub const GRAPHQL_URL: &str = "https://www.thorlabs.com/graphql";
 
@@ -20,13 +23,15 @@ pub struct FormatChanged(pub String);
 
 pub struct SearchPage {
     pub total: usize,
+    /// Items in the response before any were dropped (the request's offset advances by this).
+    pub raw: usize,
     pub items: Vec<BookItem>,
     /// Second-level categories of the kept items (index 1 of their category path).
     pub second_levels: BTreeSet<String>,
 }
 
-pub fn request_body(query: &str, offset: usize) -> String {
-    serde_json::json!({"query": QUERY, "variables": {"q": query, "n": PAGE_SIZE, "a": offset.to_string()}}).to_string()
+pub fn request_body(query: &str, offset: usize, page_size: usize) -> String {
+    serde_json::json!({"query": QUERY, "variables": {"q": query, "n": page_size, "a": offset.to_string()}}).to_string()
 }
 
 /// `{query slug}-{offset:06}.json`, the script's cache file name.
@@ -143,16 +148,22 @@ pub fn parse_page(json: &str, section: &str, exclude: &[&str]) -> Result<SearchP
     }
     let items: Vec<BookItem> = raw.iter().zip(crumbs).filter_map(|(i, c)| to_item(i, c?, section, exclude)).collect();
     let second_levels = items.iter().filter_map(|i| i.category.get(1).cloned()).collect();
-    Ok(SearchPage { total, items, second_levels })
+    Ok(SearchPage { total, raw: raw.len(), items, second_levels })
 }
 
 pub struct Request {
     pub section: String,
     pub query: String,
     pub offset: usize,
+    pub page_size: usize,
 }
 
-/// Which page to fetch next: each section's own query, then (over the search cap) its second-level categories.
+/// Item counts per section and second-level category, from the catalog database.
+pub type Known = BTreeMap<String, BTreeMap<String, usize>>;
+
+/// Which page to fetch next: each section's own query, then (over the search cap) its second-level
+/// categories. When `known` lists a section's categories, an over-cap section goes to them after
+/// its first page instead of paging its own query up to the cap first.
 pub struct Planner {
     sections: Vec<String>,
     sec: usize,
@@ -162,17 +173,38 @@ pub struct Planner {
     offset: usize,
     total: usize,
     second: BTreeSet<String>,
+    known: Known,
+    page_size: usize,
+    done: usize,
 }
 
 impl Planner {
-    pub fn new(sections: &[&str]) -> Planner {
+    pub fn new(sections: &[&str], known: Known) -> Planner {
         let sections: Vec<String> = sections.iter().map(|s| s.to_string()).collect();
         let queries = sections.first().cloned().into_iter().collect();
-        Planner { sections, sec: 0, queries, qi: 0, offset: 0, total: 0, second: BTreeSet::new() }
+        Planner { sections, sec: 0, queries, qi: 0, offset: 0, total: 0, second: BTreeSet::new(), known, page_size: PAGE_SIZE, done: 0 }
     }
 
     pub fn next(&self) -> Option<Request> {
-        Some(Request { section: self.sections.get(self.sec)?.clone(), query: self.queries.get(self.qi)?.clone(), offset: self.offset })
+        Some(Request {
+            section: self.sections.get(self.sec)?.clone(),
+            query: self.queries.get(self.qi)?.clone(),
+            offset: self.offset,
+            page_size: self.page_size,
+        })
+    }
+
+    /// Smaller pages for the rest of the update (after a large page failed).
+    pub fn use_small_pages(&mut self) {
+        self.page_size = SMALL_PAGE;
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    fn known_second(&self, sec: usize) -> impl Iterator<Item = (&String, &usize)> {
+        self.sections.get(sec).and_then(|s| self.known.get(s)).into_iter().flatten()
     }
 
     /// Record the page fetched for `next()` and advance.
@@ -180,15 +212,20 @@ impl Planner {
         if self.next().is_none() {
             return;
         }
+        self.done += 1;
         self.total = page.total;
         self.second.extend(page.second_levels.iter().cloned());
-        self.offset += PAGE_SIZE;
-        if self.offset < page.total.min(SEARCH_CAP) {
+        self.offset += page.raw;
+        let over_cap = self.qi == 0 && page.total > SEARCH_CAP;
+        let skip = over_cap && self.known_second(self.sec).next().is_some();
+        if !skip && page.raw > 0 && self.offset < page.total.min(SEARCH_CAP) {
             return;
         }
-        if self.qi == 0 && page.total > SEARCH_CAP {
-            let own = self.sections[self.sec].clone();
-            self.queries.extend(self.second.iter().filter(|s| **s != own).cloned());
+        if over_cap {
+            let own = &self.sections[self.sec];
+            let known = self.known_second(self.sec).map(|(c, _)| c.clone());
+            let subs: BTreeSet<String> = self.second.iter().cloned().chain(known).filter(|s| s != own).collect();
+            self.queries.extend(subs);
         }
         self.qi += 1;
         self.offset = 0;
@@ -201,10 +238,42 @@ impl Planner {
         }
     }
 
-    /// Section being fetched, and done / total of its current query.
+    fn pages(&self, items: usize) -> usize {
+        items.div_ceil(self.page_size).max(1)
+    }
+
+    /// Requests a section of `known` size needs: its own pages, or over the cap one page plus its categories'.
+    fn section_estimate(&self, sec: usize) -> usize {
+        let counts: Vec<usize> = self.known_second(sec).map(|(_, n)| *n).collect();
+        let sum: usize = counts.iter().sum();
+        if sum > SEARCH_CAP { 1 + counts.iter().map(|n| self.pages(*n)).sum::<usize>() } else { self.pages(sum) }
+    }
+
+    /// Requests still to make. Queries not fetched yet are estimated from `known`; search results
+    /// run a little larger, so the estimate firms up as the totals arrive.
+    pub fn remaining(&self) -> usize {
+        if self.next().is_none() {
+            return 0;
+        }
+        let known_count = |q: &String| self.known_second(self.sec).find(|(c, _)| *c == q).map_or(0, |(_, n)| *n);
+        let mut left = if self.qi == 0 && self.total == 0 {
+            self.section_estimate(self.sec)
+        } else {
+            let current = if self.total == 0 {
+                self.pages(known_count(&self.queries[self.qi]))
+            } else {
+                self.total.min(SEARCH_CAP).saturating_sub(self.offset).div_ceil(self.page_size)
+            };
+            current + self.queries[self.qi + 1..].iter().map(|q| self.pages(known_count(q))).sum::<usize>()
+        };
+        left += (self.sec + 1..self.sections.len()).map(|s| self.section_estimate(s)).sum::<usize>();
+        left
+    }
+
+    /// Section being fetched, requests done, and done + remaining.
     pub fn progress(&self) -> (String, usize, usize) {
         let section = self.sections.get(self.sec).or(self.sections.last()).cloned().unwrap_or_default();
-        (section, self.offset.min(self.total), self.total)
+        (section, self.done, self.done + self.remaining())
     }
 }
 
@@ -266,37 +335,68 @@ mod tests {
         assert!(parse_page(r#"{"data":{"products":{"totalCount":1}}}"#, "Fiber", &[]).is_err());
     }
 
-    fn page(total: usize, second: &[&str]) -> SearchPage {
-        SearchPage { total, items: vec![], second_levels: second.iter().map(|s| s.to_string()).collect() }
+    /// A response page for `r`: `total` hits, of which this page holds what is left up to the page size.
+    fn page(r: &Request, total: usize, second: &[&str]) -> SearchPage {
+        let raw = total.min(SEARCH_CAP).saturating_sub(r.offset).min(r.page_size);
+        SearchPage { total, raw, items: vec![], second_levels: second.iter().map(|s| s.to_string()).collect() }
     }
 
-    #[test]
-    fn planner_pages_and_expands_over_cap() {
-        let mut pl = Planner::new(&["Fiber", "Optical Elements"]);
+    /// Runs the planner to the end; `total(query)` is the search's hit count.
+    fn run(pl: &mut Planner, total: impl Fn(&str) -> usize) -> Vec<(String, usize)> {
         let mut seen = vec![];
         while let Some(r) = pl.next() {
             seen.push((r.query.clone(), r.offset));
-            let big = r.query == "Fiber";
-            pl.accept(&if big { page(10_400, &["Zed", "Alpha"]) } else { page(250, &[]) });
+            pl.accept(&page(&r, total(&r.query), &["Zed", "Alpha"]));
         }
-        let fiber: Vec<_> = seen.iter().filter(|s| s.0 == "Fiber").collect();
-        assert_eq!(fiber.len(), 50);
-        assert_eq!((fiber[0].1, fiber[49].1), (0, 9_800));
-        let tail: Vec<_> = seen[50..].iter().map(|s| (s.0.as_str(), s.1)).collect();
-        assert_eq!(tail, [("Alpha", 0), ("Alpha", 200), ("Zed", 0), ("Zed", 200), ("Optical Elements", 0), ("Optical Elements", 200)]);
+        seen
+    }
+
+    fn sizes(q: &str) -> usize {
+        match q {
+            "Fiber" => 10_400,
+            "Alpha" | "Zed" => 1_250,
+            _ => 250,
+        }
     }
 
     #[test]
-    fn planner_progress() {
-        let mut pl = Planner::new(&["Fiber"]);
-        assert_eq!(pl.progress(), ("Fiber".to_string(), 0, 0));
-        pl.accept(&page(500, &[]));
-        assert_eq!(pl.progress(), ("Fiber".to_string(), 200, 500));
+    fn planner_pages_to_the_cap_then_expands_without_known_categories() {
+        let mut pl = Planner::new(&["Fiber", "Optical Elements"], Known::new());
+        let seen = run(&mut pl, sizes);
+        let fiber: Vec<_> = seen.iter().filter(|s| s.0 == "Fiber").collect();
+        assert_eq!(fiber.len(), 10);
+        assert_eq!((fiber[0].1, fiber[9].1), (0, 9_000));
+        let tail: Vec<_> = seen[10..].iter().map(|s| (s.0.as_str(), s.1)).collect();
+        assert_eq!(tail, [("Alpha", 0), ("Alpha", 1000), ("Zed", 0), ("Zed", 1000), ("Optical Elements", 0)]);
+    }
+
+    #[test]
+    fn planner_goes_straight_to_known_categories_over_the_cap() {
+        let known = Known::from([("Fiber".into(), BTreeMap::from([("Alpha".into(), 1_200), ("Beta".into(), 9_000)]))]);
+        let mut pl = Planner::new(&["Fiber"], known);
+        assert_eq!(pl.remaining(), 1 + 2 + 9, "first page, then Alpha and Beta pages");
+        let seen = run(&mut pl, sizes);
+        let queries: Vec<_> = seen.iter().map(|s| s.0.as_str()).collect();
+        // Known Beta plus Zed, found on the first page; Alpha is in both.
+        assert_eq!(queries, ["Fiber", "Alpha", "Alpha", "Beta", "Zed", "Zed"]);
+        assert_eq!(pl.remaining(), 0);
+    }
+
+    #[test]
+    fn planner_advances_by_items_returned_and_switches_to_small_pages() {
+        let mut pl = Planner::new(&["Fiber"], Known::new());
+        pl.accept(&SearchPage { total: 900, raw: 300, items: vec![], second_levels: BTreeSet::new() });
+        assert_eq!((pl.next().unwrap().offset, pl.progress()), (300, ("Fiber".to_string(), 1, 2)));
+        pl.use_small_pages();
+        assert_eq!((pl.next().unwrap().page_size, pl.remaining()), (SMALL_PAGE, 3));
+        pl.accept(&SearchPage { total: 900, raw: 0, items: vec![], second_levels: BTreeSet::new() });
+        assert!(pl.next().is_none(), "an empty page ends the query");
     }
 
     #[test]
     fn cache_name_matches_script() {
         assert_eq!(cache_name("Optical Elements", 400), "optical-elements-000400.json");
-        assert!(request_body("Fiber", 400).contains(r#""a":"400""#));
+        let body = request_body("Fiber", 400, 1000);
+        assert!(body.contains(r#""a":"400""#) && body.contains(r#""n":1000"#), "{body}");
     }
 }
