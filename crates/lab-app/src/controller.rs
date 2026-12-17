@@ -231,6 +231,7 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     ui_models::fill_presets(models, preset_rows(app.units()));
     ui_models::fill_scene(models, scene_rows(&session.doc, session.selection, &session.extra, &app.scene_collapsed));
     crate::scene_dock::fill(app, models);
+    crate::bottom_dock::fill(ui, app);
     crate::relations::fill(ui, &session.doc, session.selection);
 }
 
@@ -286,7 +287,7 @@ pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiMo
     app.borrow_mut().update_hole_cache();
     crate::beams::retrace(&mut app.borrow_mut());
     refresh_all(ui, &app.borrow(), models);
-    if ui.get_parts_open() {
+    if ui.get_bottom_open() {
         crate::parts_panel::refresh(ui, app);
     }
 }
@@ -733,6 +734,13 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
         "help.changelog" => crate::update::show_whats_new(ui),
         "view.preflight" => crate::preflight_panel::open(ui, app),
+        "view.bottom_dock" => {
+            ui.set_bottom_open(!ui.get_bottom_open());
+            if ui.get_bottom_open() {
+                crate::parts_panel::refresh(ui, app);
+                crate::bottom_dock::fill(ui, &app.borrow());
+            }
+        }
         _ if id.starts_with("preflight.select.") => {
             if let Ok(i) = id["preflight.select.".len()..].parse() {
                 crate::preflight_panel::select(ui, app, models, i);

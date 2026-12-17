@@ -65,6 +65,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("help.changelog", "What's New", "Help", "changelog release notes version history", ""),
     a("view.beam_profile", "Beam Profile", "View", "beam diameter width waist aperture distance chart fiber coupling", ""),
     a("edit.aim_mirror", "Aim Mirror at Target", "Edit", "mirror aim point turn reflect target select two", ""),
+    a("view.bottom_dock", "Show/Hide Bottom Panel", "View", "dock beam profile problems parts list compare panel", ""),
     a("view.preflight", "Setup Preflight", "View", "check issues blocked clipped collision attached table edge back reflection height validate", ""),
     a("help.about", "About & Licenses", "Help", "about version credits licence license slint third party notices", ""),
     a("app.check_updates", "Check for Updates", "Help", "update upgrade new version release install", ""),

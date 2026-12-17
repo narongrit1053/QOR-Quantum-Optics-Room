@@ -21,10 +21,7 @@ import { CommandPalette } from "palette.slint";
 import { LibraryMenu } from "library_menu.slint";
 import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
-import { PreflightSheet } from "preflight.slint";
-import { ProfileSheet } from "profile.slint";
-import { PartsDrawer } from "parts_drawer.slint";
-import { ComparePanel } from "compare.slint";
+import { BottomDock, DockCard, ProfileMark } from "bottom_dock.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -36,6 +33,7 @@ import { RelationChip } from "relations_bar.slint";
 import { SceneDock } from "scene_dock.slint";
 
 export { Theme }
+export { DockCard, ProfileMark }
 export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
@@ -326,18 +324,19 @@ export component AppWindow inherits Window {
     in property <string> changelog-button;
     in property <bool> changelog-busy;
     in property <bool> changelog-about;
-    in-out property <bool> preflight-open;
+    // Bottom dock (Beam profile, Problems, Parts list, Compare) under the viewport.
+    in-out property <bool> bottom-open: true;
+    in-out property <int> bottom-tab;
+    in property <[DockCard]> bottom-cards;
+    out property <length> dock-h: root.bottom-open && !root.focus-mode ? 230px : 0px;
     in property <[PreflightRow]> preflight-rows;
     in property <string> preflight-note;
-    in-out property <bool> profile-open;
     in property <string> profile-title;
     in property <string> profile-beam-path;
     in property <string> profile-aperture-path;
     in property <string> profile-dots-path;
     in property <string> profile-x-label;
-    in property <string> profile-y-label;
-    in property <[PreflightRow]> profile-rows;
-    in-out property <bool> parts-open;
+    in property <[ProfileMark]> profile-marks;
     in property <[PartListRow]> parts-rows;
     in property <string> parts-summary;
     callback parts-select(int);
@@ -345,7 +344,6 @@ export component AppWindow inherits Window {
     callback parts-set-price(int, string) -> bool;
     callback parts-open-url(string);
     callback parts-export-order();
-    in-out property <bool> compare-open;
     in property <string> compare-title;
     in property <string> compare-summary;
     in property <[CompareRow]> compare-rows;
@@ -499,7 +497,7 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
     forward-focus: shortcuts;
 
-    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.preflight-open || root.profile-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
+    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
     changed shortcuts-open => {
         if (!root.shortcuts-open) {
             EditState.focus-viewport += 1;
@@ -685,7 +683,7 @@ export component AppWindow inherits Window {
             x: root.left-w;
             y: root.top-h + root.viewbar-h;
             width: root.width - root.left-w - root.right-w;
-            height: root.area-h - root.viewbar-h;
+            height: root.area-h - root.viewbar-h - root.dock-h;
             background: Theme.viewport-bg;
 
             Image {
@@ -974,6 +972,42 @@ export component AppWindow inherits Window {
             }
             add-platform(id) => { root.action("platform.add." + id); }
             agent-clicked => { root.agent-badge-clicked(); }
+        }
+
+        // ── Bottom dock (under the viewport, between the side docks) ─────────
+        BottomDock {
+            x: root.left-w;
+            y: root.top-h + root.area-h - root.dock-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.dock-h;
+            visible: root.dock-h > 0;
+            tab <=> root.bottom-tab;
+            profile-title: root.profile-title;
+            beam-path: root.profile-beam-path;
+            aperture-path: root.profile-aperture-path;
+            dots-path: root.profile-dots-path;
+            x-label: root.profile-x-label;
+            marks: root.profile-marks;
+            cards: root.bottom-cards;
+            problems: root.preflight-rows;
+            problems-note: root.preflight-note;
+            parts: root.parts-rows;
+            parts-summary: root.parts-summary;
+            compare-title: root.compare-title;
+            compare-summary: root.compare-summary;
+            compare-rows: root.compare-rows;
+            compare-touched-count: root.compare-touched-count;
+            close => { root.bottom-open = false; }
+            problem-select(i) => { root.action("preflight.select." + i); }
+            problems-rerun => { root.action("view.preflight"); }
+            part-select(i) => { root.parts-select(i); }
+            set-stock(i, t) => { return root.parts-set-stock(i, t); }
+            set-price(i, t) => { return root.parts-set-price(i, t); }
+            open-url(u) => { root.parts-open-url(u); }
+            export-order => { root.parts-export-order(); }
+            compare-select(i) => { root.compare-select(i); }
+            compare-highlight-all => { root.compare-highlight-all(); }
+            compare-choose => { root.compare-choose(); }
         }
 
         // ── Inspector (slides in when something is selected) ─────────────────
@@ -1692,38 +1726,6 @@ export component AppWindow inherits Window {
             define-connectors(id) => { root.import-define-connectors(id); }
         }
 
-        PartsDrawer {
-            x: root.width - self.width;
-            y: root.top-h;
-            width: min(640px, max(420px, root.width - 310px));
-            height: root.area-h;
-            open: root.parts-open;
-            rows: root.parts-rows;
-            summary: root.parts-summary;
-            select(i) => { root.parts-select(i); }
-            set-stock(i, t) => { return root.parts-set-stock(i, t); }
-            set-price(i, t) => { return root.parts-set-price(i, t); }
-            open-url(u) => { root.parts-open-url(u); }
-            export-order => { root.parts-export-order(); }
-            close => { root.parts-open = false; }
-        }
-
-        ComparePanel {
-            x: root.width - self.width;
-            y: root.top-h;
-            width: min(560px, max(380px, root.width - 310px));
-            height: root.area-h;
-            open: root.compare-open;
-            title: root.compare-title;
-            summary: root.compare-summary;
-            rows: root.compare-rows;
-            touched-count: root.compare-touched-count;
-            select(i) => { root.compare-select(i); }
-            highlight-all => { root.compare-highlight-all(); }
-            choose => { root.compare-choose(); }
-            close => { root.compare-open = false; }
-        }
-
         CommandPalette {
             width: root.width;
             height: root.height;
@@ -1773,31 +1775,6 @@ export component AppWindow inherits Window {
             about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
-        }
-
-        PreflightSheet {
-            width: root.width;
-            height: root.height;
-            open: root.preflight-open;
-            rows: root.preflight-rows;
-            note: root.preflight-note;
-            close => { root.preflight-open = false; }
-            select(i) => { root.action("preflight.select." + i); }
-            rerun => { root.action("view.preflight"); }
-        }
-
-        ProfileSheet {
-            width: root.width;
-            height: root.height;
-            open: root.profile-open;
-            title: root.profile-title;
-            beam-path: root.profile-beam-path;
-            aperture-path: root.profile-aperture-path;
-            dots-path: root.profile-dots-path;
-            x-label: root.profile-x-label;
-            y-label: root.profile-y-label;
-            rows: root.profile-rows;
-            close => { root.profile-open = false; }
         }
 
         StartPage {

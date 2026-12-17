@@ -111,8 +111,6 @@ pub struct AppState {
     pub beams_full: Option<((u64, u64), lab_optics::Trace)>,
     /// Part pairs the viewport found overlapping (Setup Preflight).
     pub collisions: Vec<(lab_core::NodeId, lab_core::NodeId)>,
-    /// The issues the Setup Preflight panel lists (row `i` of the panel is `preflight[i]`).
-    pub preflight: Vec<lab_app::preflight::Issue>,
     /// M7 A: copied set nodes (in-app clipboard).
     pub clipboard: Vec<lab_core::Node>,
     /// M9 D: hidden nodes (view state: not saved, not undoable).
@@ -190,7 +188,6 @@ impl AppState {
             beams: Default::default(),
             beams_full: None,
             collisions: Vec::new(),
-            preflight: Vec::new(),
             clipboard: Vec::new(),
             hidden: Default::default(),
             isolated_nodes: false,

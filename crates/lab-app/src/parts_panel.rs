@@ -17,6 +17,8 @@ use crate::dialogs::{self, DialogKind, DialogResult};
 use crate::ui_models::UiModels;
 
 pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    // The Parts list tab of the bottom dock shows stock from the start.
+    app.borrow_mut().stock = stock::load();
     let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.on_parts_select(move |index| {
         let Some(ui) = w.upgrade() else { return };
@@ -49,7 +51,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
 pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     app.borrow_mut().stock = stock::load();
     refresh(ui, app);
-    ui.set_parts_open(true);
+    crate::bottom_dock::show(ui, crate::bottom_dock::PARTS);
 }
 
 pub fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {

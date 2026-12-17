@@ -43,7 +43,6 @@ pub fn clear(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
         a.compare_nodes.clear();
         a.compare_touched.clear();
     }
-    ui.set_compare_open(false);
     ui.set_compare_rows(ModelRc::new(VecModel::from(Vec::<CompareRow>::new())));
     ui.set_compare_touched_count(0);
 }
@@ -167,12 +166,11 @@ fn show_diff(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>,
         a.compare_nodes = nodes;
         a.compare_touched = touched;
     }
-    ui.set_parts_open(false);
     ui.set_compare_title(format!("Compare with “{baseline_name}”").into());
     ui.set_compare_summary(summary_text(d).into());
     ui.set_compare_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_compare_touched_count(touched_len);
-    ui.set_compare_open(true);
+    crate::bottom_dock::show(ui, crate::bottom_dock::COMPARE);
     if touched_len > 0 {
         highlight_all(ui, app, models);
     }

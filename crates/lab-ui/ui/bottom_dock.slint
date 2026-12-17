@@ -1,0 +1,425 @@
+// Bottom dock (final studio mockup): Beam profile with live numbers, Problems, Parts list and
+// Compare as tabs under the viewport. It replaces the floating sheets of the same names.
+
+import { Theme } from "theme.slint";
+import { PillButton, IconButton } from "components.slint";
+import { NumberField } from "fields.slint";
+import { PreflightRow, PartListRow, CompareRow } from "types.slint";
+
+// One live number beside the beam profile ("Power at PD": "50 %"); level 2 draws it in the
+// warning colour.
+export struct DockCard {
+    label: string,
+    value: string,
+    level: int,
+}
+
+// An optic's label over its aperture bar; `x` is in the 540-wide chart viewbox.
+export struct ProfileMark {
+    x: float,
+    label: string,
+}
+
+component BottomTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    width: tab-text.preferred-width + 24px;
+    tab-text := Text {
+        text: root.label;
+        color: root.current ? Theme.text : touch.has-hover ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.current ? 600 : 400;
+    }
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.current ? Theme.accent : transparent;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A header cell of the dock tables.
+component Th inherits Text {
+    color: Theme.text-tertiary;
+    font-size: Theme.font-caption;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+export component BottomDock inherits Rectangle {
+    in-out property <int> tab;
+    // Beam profile: SVG path data in a 540 x 200 box (see profile_panel.rs).
+    in property <string> profile-title;
+    in property <string> beam-path;
+    in property <string> aperture-path;
+    in property <string> dots-path;
+    in property <string> x-label;
+    in property <[ProfileMark]> marks;
+    in property <[DockCard]> cards;
+    // Problems.
+    in property <[PreflightRow]> problems;
+    in property <string> problems-note;
+    // Parts list.
+    in property <[PartListRow]> parts;
+    in property <string> parts-summary;
+    // Compare.
+    in property <string> compare-title;
+    in property <string> compare-summary;
+    in property <[CompareRow]> compare-rows;
+    in property <int> compare-touched-count;
+    callback close();
+    callback problem-select(int);
+    callback problems-rerun();
+    callback part-select(int);
+    callback set-stock(int, string) -> bool;
+    callback set-price(int, string) -> bool;
+    callback open-url(string);
+    callback export-order();
+    callback compare-select(int);
+    callback compare-highlight-all();
+    callback compare-choose();
+
+    background: Theme.dock-bg;
+    clip: true;
+    // Clicks inside the dock never reach the viewport under it.
+    TouchArea { }
+    Rectangle { y: 0; height: 1px; background: Theme.hairline; }
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 32px;
+            padding-left: 6px;
+            padding-right: 6px;
+            BottomTab { label: "Beam profile"; current: root.tab == 0; clicked => { root.tab = 0; } }
+            BottomTab { label: "Problems (" + root.problems.length + ")"; current: root.tab == 1; clicked => { root.tab = 1; } }
+            BottomTab { label: "Parts list"; current: root.tab == 2; clicked => { root.tab = 2; } }
+            BottomTab { label: "Compare"; current: root.tab == 3; clicked => { root.tab = 3; } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: "×"; size: 24px; icon-size: 13px; clicked => { root.close(); } }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.hairline; }
+
+        // ── Beam profile ──
+        if root.tab == 0: HorizontalLayout {
+            vertical-stretch: 1;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 6px;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 2px;
+                Text {
+                    text: root.profile-title;
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+                chart := Rectangle {
+                    vertical-stretch: 1;
+                    Path {
+                        width: 100%;
+                        height: 100%;
+                        commands: root.aperture-path;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 540;
+                        viewbox-height: 200;
+                        fill: transparent;
+                        stroke: Theme.text-tertiary;
+                        stroke-width: 3px;
+                    }
+                    Path {
+                        width: 100%;
+                        height: 100%;
+                        commands: root.beam-path;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 540;
+                        viewbox-height: 200;
+                        fill: transparent;
+                        stroke: Theme.accent;
+                        stroke-width: 2px;
+                    }
+                    Path {
+                        width: 100%;
+                        height: 100%;
+                        commands: root.dots-path;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 540;
+                        viewbox-height: 200;
+                        fill: Theme.warning;
+                    }
+                    for m in root.marks: Text {
+                        x: m.x / 540 * chart.width - self.width / 2;
+                        y: 0;
+                        text: m.label;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-caption;
+                    }
+                    if root.beam-path == "": Text {
+                        text: "No beam to plot: place a laser and turn it on.";
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-body;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.x-label;
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-caption;
+                    horizontal-alignment: right;
+                }
+            }
+            Rectangle { width: 1px; background: Theme.hairline; }
+            VerticalLayout {
+                width: 260px;
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                for r in [0, 1]: HorizontalLayout {
+                    spacing: 6px;
+                    for c in [0, 1]: Rectangle {
+                        property <DockCard> card: root.cards[r * 2 + c];
+                        horizontal-stretch: 1;
+                        height: 52px;
+                        border-radius: 8px;
+                        background: Theme.subtle-bg-1;
+                        VerticalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: card.label; color: Theme.text-secondary; font-size: Theme.font-caption; overflow: elide; }
+                            Text {
+                                text: card.value;
+                                color: card.level == 2 ? Theme.warning : Theme.text;
+                                font-size: card.value.character-count > 10 ? Theme.font-body : 18px;
+                                font-weight: 650;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Problems ──
+        if root.tab == 1: VerticalLayout {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+                Rectangle { width: 10px; }
+                Th { text: "Problem"; width: 130px; }
+                Th { text: "Detail"; horizontal-stretch: 1; }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                mouse-drag-pan-enabled: false;
+                content-height: problem-list.preferred-height;
+                problem-list := VerticalLayout {
+                    if root.problems.length == 0: Text {
+                        x: 10px;
+                        height: 28px;
+                        text: "No problems found.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                    for row[i] in root.problems: Rectangle {
+                        height: 26px;
+                        background: problem-touch.has-hover ? Theme.control-hover : transparent;
+                        problem-touch := TouchArea { mouse-cursor: pointer; clicked => { root.problem-select(i); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: row.kind == "Blocked beam" || row.kind == "Collision" || row.kind == "Back-reflection" ? Theme.danger : Theme.warning;
+                                }
+                            }
+                            Text { text: row.kind; width: 130px; color: Theme.text; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.text; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 10px;
+                spacing: 8px;
+                Text { text: root.problems-note; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                PillButton { label: "Check again"; clicked => { root.problems-rerun(); } }
+            }
+        }
+
+        // ── Parts list ──
+        if root.tab == 2: VerticalLayout {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                Th { text: "Part"; horizontal-stretch: 1; }
+                Th { text: "Need"; width: 38px; horizontal-alignment: right; }
+                Th { text: "Stock"; width: 58px; horizontal-alignment: right; }
+                Th { text: "Order"; width: 40px; horizontal-alignment: right; }
+                Th { text: "Unit $"; width: 72px; horizontal-alignment: right; }
+                Rectangle { width: 24px; }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                mouse-drag-pan-enabled: false;
+                content-height: part-list.preferred-height;
+                part-list := VerticalLayout {
+                    if root.parts.length == 0: Text {
+                        x: 10px;
+                        height: 28px;
+                        text: "No parts or platforms in this project yet.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                    for row[i] in root.parts: Rectangle {
+                        height: 30px;
+                        background: part-touch.has-hover ? Theme.control-hover : transparent;
+                        part-touch := TouchArea { clicked => { root.part-select(i); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Text {
+                                text: (row.part-number != "" ? row.vendor + " " + row.part-number + " · " + row.name : row.vendor + " · " + row.name) + (row.spec != "" ? "  ·  " + row.spec : "");
+                                color: Theme.text;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text { text: row.needed; width: 38px; color: Theme.text; font-size: Theme.font-body; horizontal-alignment: right; vertical-alignment: center; }
+                            VerticalLayout {
+                                alignment: center;
+                                NumberField {
+                                    id: "parts.stock." + i;
+                                    value: row.on-hand;
+                                    field-width: 58px;
+                                    committed(_, t) => { return root.set-stock(i, t); }
+                                }
+                            }
+                            Text {
+                                text: row.to-order;
+                                width: 40px;
+                                color: row.to-order > 0 ? Theme.warning : Theme.text-tertiary;
+                                font-size: Theme.font-body;
+                                font-weight: row.to-order > 0 ? 700 : 400;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                NumberField {
+                                    id: "parts.price." + i;
+                                    value: row.unit-price;
+                                    placeholder: "—";
+                                    field-width: 72px;
+                                    committed(_, t) => { return root.set-price(i, t); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                width: 24px;
+                                if row.url != "": IconButton { icon: "↗"; size: 24px; icon-size: 12px; clicked => { root.open-url(row.url); } }
+                            }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 10px;
+                spacing: 8px;
+                Text { text: root.parts-summary; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                PillButton { label: "Export To-Order CSV…"; clicked => { root.export-order(); } }
+            }
+        }
+
+        // ── Compare ──
+        if root.tab == 3: VerticalLayout {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 10px;
+                spacing: 8px;
+                Text {
+                    text: root.compare-title != "" ? root.compare-title + (root.compare-summary != "" ? "  ·  " + root.compare-summary : "") : "Compare this project with another version of it.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                PillButton {
+                    label: "Highlight All (" + root.compare-touched-count + ")";
+                    enabled: root.compare-touched-count > 0;
+                    clicked => { root.compare-highlight-all(); }
+                }
+                PillButton { label: "Choose File…"; clicked => { root.compare-choose(); } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                mouse-drag-pan-enabled: false;
+                content-height: compare-list.preferred-height;
+                compare-list := VerticalLayout {
+                    if root.compare-title != "" && root.compare-rows.length == 0: Text {
+                        x: 10px;
+                        height: 28px;
+                        text: "No differences found between these two versions.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                    for row[i] in root.compare-rows: Rectangle {
+                        height: 28px;
+                        background: row.selectable && compare-touch.has-hover ? Theme.control-hover : transparent;
+                        compare-touch := TouchArea { enabled: row.selectable; clicked => { root.compare-select(i); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            Text {
+                                text: row.kind;
+                                width: 68px;
+                                color: row.kind == "Added" ? Theme.ok : row.kind == "Removed" ? Theme.danger : row.kind == "Moved" ? Theme.accent-text : Theme.warning;
+                                font-size: Theme.font-caption;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Text { text: row.title; color: Theme.text; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.detail; color: Theme.text-secondary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
+                    }
+                }
+            }
+        }
+    }
+}

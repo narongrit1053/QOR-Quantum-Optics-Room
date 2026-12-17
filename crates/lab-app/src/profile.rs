@@ -107,6 +107,19 @@ pub fn coupling_lines(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, tr
         .collect()
 }
 
+/// The best fiber coupling of any pass that ends on a fiber port; `None` when no beam reaches one.
+pub fn best_coupling(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, trace: &Trace) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for (i, s) in trace.segments.iter().enumerate() {
+        let Some((node, _)) = &s.hit else { continue };
+        let Some(n) = doc.node(*node) else { continue };
+        let Some(def) = part(&n.part).filter(|d| d.optical_ports.iter().any(|p| p.kind == "fiber")) else { continue };
+        let c = trace.coupling(i, wavelength_nm(doc, trace, i), lab_optics::fiber_mfd_mm(n, &def));
+        best = Some(best.map_or(c, |b| b.max(c)));
+    }
+    best
+}
+
 /// Height of the beam above the top of the table its source stands on (or the table below `at`),
 /// at world point `at`, and that table's name; `None` when no beam passes there.
 pub fn beam_height(doc: &Document, trace: &Trace, at: lab_core::glam::DVec3) -> Option<(f64, String)> {
