@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { PillButton } from "components.slint";
+import { ChromeMetrics, WindowButton, WindowDragArea } from "chrome.slint";
 
 export struct StartEntry {
     name: string,
@@ -44,6 +45,12 @@ export component StartPage inherits Rectangle {
     in property <string> error;
     callback action(string /* id */);
     callback close();
+    // The page covers the menu bar, so it carries its own window controls.
+    in property <bool> maximized;
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
+    callback window-drag();
 
     visible: root.open;
     background: Theme.window-bg;
@@ -61,6 +68,22 @@ export component StartPage inherits Rectangle {
         key-pressed(event) => {
             if (event.text == Key.Escape && root.closable) { root.close(); }
             accept
+        }
+    }
+
+    // Title strip: drag to move, double-click to maximise, window buttons on the right.
+    Rectangle {
+        y: 0;
+        height: ChromeMetrics.menu-h;
+        WindowDragArea {
+            drag => { root.window-drag(); }
+            toggle-maximize => { root.window-toggle-maximize(); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            WindowButton { kind: 0; clicked => { root.window-minimize(); } }
+            WindowButton { kind: root.maximized ? 2 : 1; clicked => { root.window-toggle-maximize(); } }
+            WindowButton { kind: 3; clicked => { root.window-close(); } }
         }
     }
 

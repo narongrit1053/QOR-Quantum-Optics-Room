@@ -17,7 +17,7 @@ export global ChromeMetrics {
 
 // One of the three window buttons at the right end of the menu bar (the window has no OS title
 // bar). kind: 0 minimise, 1 maximise, 2 restore, 3 close.
-component WindowButton inherits Rectangle {
+export component WindowButton inherits Rectangle {
     in property <int> kind;
     callback clicked();
     width: 46px;
@@ -70,6 +70,27 @@ component WindowButton inherits Rectangle {
     }
 }
 
+// An empty bar area that acts as the window's drag handle: drag to move, double-click to maximise.
+export component WindowDragArea inherits TouchArea {
+    callback drag();
+    callback toggle-maximize();
+    property <bool> armed;
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+            self.armed = true;
+        } else if (e.kind == PointerEventKind.up) {
+            self.armed = false;
+        }
+    }
+    moved => {
+        if (self.armed) {
+            self.armed = false;
+            root.drag();
+        }
+    }
+    double-clicked => { root.toggle-maximize(); }
+}
+
 // A title in the menu bar. The popup is opened by the parent.
 component MenuTitle inherits Rectangle {
     in property <string> text;
@@ -106,22 +127,9 @@ export component MenuBar inherits Rectangle {
     background: Theme.chrome-bg;
 
     // The empty bar is the window's drag handle: drag to move, double-click to maximise.
-    drag-touch := TouchArea {
-        property <bool> armed;
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                self.armed = true;
-            } else if (e.kind == PointerEventKind.up) {
-                self.armed = false;
-            }
-        }
-        moved => {
-            if (self.armed) {
-                self.armed = false;
-                root.window-drag();
-            }
-        }
-        double-clicked => { root.window-toggle-maximize(); }
+    WindowDragArea {
+        drag => { root.window-drag(); }
+        toggle-maximize => { root.window-toggle-maximize(); }
     }
 
     Rectangle {

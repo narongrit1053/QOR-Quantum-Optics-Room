@@ -134,7 +134,11 @@ fn hull(mut p: Vec<DVec2>) -> Vec<DVec2> {
 }
 
 /// The node's points in its own frame: the box or cylinder corners, or a sample of the part's mesh.
-fn local_points(def: Option<&PartDef>, node: &lab_core::Node, cache: &mut HashMap<String, Vec<DVec3>>) -> Vec<DVec3> {
+/// Mesh points by part, geometry and params, kept for the whole session: the diagram rebuilds its
+/// scene after every edit, and generating meshes or reading GLB files each time cost ~45 ms.
+static POINTS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<DVec3>>>> = std::sync::LazyLock::new(Default::default);
+
+fn local_points(def: Option<&PartDef>, node: &lab_core::Node) -> Vec<DVec3> {
     let corners = |h: DVec3| {
         (0..8).map(move |i| DVec3::new(if i & 1 == 0 { -h.x } else { h.x }, if i & 2 == 0 { -h.y } else { h.y }, if i & 4 == 0 { -h.z } else { h.z }))
     };
@@ -143,8 +147,13 @@ fn local_points(def: Option<&PartDef>, node: &lab_core::Node, cache: &mut HashMa
         Shape::Cylinder { radius, length } => corners(DVec3::new(*radius, *radius, *length / 2.0)).collect(),
         Shape::Part => {
             let Some(def) = def else { return Vec::new() };
-            let key = format!("{}|{:?}", node.part, node.params);
-            cache.entry(key).or_insert_with(|| part_points(def, node)).clone()
+            let key = format!("{}|{:?}|{:?}", node.part, def.geometry, node.params);
+            if let Some(points) = POINTS.lock().unwrap().get(&key) {
+                return points.clone();
+            }
+            let points = part_points(def, node);
+            POINTS.lock().unwrap().insert(key, points.clone());
+            points
         }
     }
 }
@@ -475,13 +484,12 @@ impl SvgScene {
                 holes.extend(set.iter().map(|i| flip(to_world(set.position(i)))));
             }
         }
-        let mut cache = HashMap::new();
         let mut kinds: Vec<String> = Vec::new();
         for node in &doc.nodes {
             let def = catalog.get(&node.part);
             let Some(pose) = lab_optics::world_pose(doc, node.id) else { continue };
             let world = |p: DVec3| flip(pose.transform_point3(p).truncate());
-            let local = local_points(def, node, &mut cache);
+            let local = local_points(def, node);
             let top = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MIN, f64::max);
             let points: Vec<DVec2> = local.into_iter().map(world).collect();
             let shape = hull(points);

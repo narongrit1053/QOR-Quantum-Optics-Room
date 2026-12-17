@@ -1859,6 +1859,11 @@ export component AppWindow inherits Window {
                 }
             }
             close => { root.start-page-visible = false; }
+            maximized: root.window-maximized;
+            window-minimize => { root.window-minimize(); }
+            window-toggle-maximize => { root.window-toggle-maximize(); }
+            window-close => { root.window-close(); }
+            window-drag => { root.window-drag(); }
         }
 
         PasteSheet {
