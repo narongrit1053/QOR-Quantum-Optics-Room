@@ -371,15 +371,11 @@ pub fn open(ui: &AppWindow, app: &AppState) {
     ui.set_catalog_open(true);
 }
 
-/// Categories, the empty flag and the override hint, from the database.
+/// Categories and the empty flag, from the database.
 fn load_meta(ui: &AppWindow) {
     ui.set_catalog_categories(ModelRc::new(VecModel::from(categories().into_iter().map(Into::into).collect::<Vec<_>>())));
     let has_rows = with_db(|db| !db.is_empty());
     ui.set_catalog_empty(!has_rows && !ui.get_catalog_updating());
-    let hint = with_db(CatalogDb::overrides).into_iter().next().map(|(file, n)| {
-        format!("{file} overrides {} updated Thorlabs parts. Remove it from the catalogs folder to use the update.", thousands(n))
-    });
-    ui.set_catalog_hint(hint.unwrap_or_default().into());
 }
 
 /// `Thorlabs parts updated <date> · A full update takes about 20 min.`
