@@ -229,18 +229,6 @@ export component MenuBar inherits Rectangle {
         WindowButton { kind: 3; clicked => { root.window-close(); } }
     }
 
-    // Workspace switch, centred in the bar (Ctrl+1 / Ctrl+2).
-    SegmentedControl {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 240px;
-        compact: true;
-        floating: false;
-        items: ["□  3D Layout", "✎  2D Diagram"];
-        current: root.workspace;
-        selected(i) => { root.action(i == 0 ? "workspace.layout" : "workspace.diagram"); }
-    }
-
     file-menu := ProjectMenu {
         x: file-title.absolute-position.x - root.absolute-position.x;
         y: root.height;
@@ -689,6 +677,20 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "folder"; label: "Save as folder"; clicked => { root.action("file.save_folder"); } }
             }
         }
+    }
+
+    // Workspace switch (Ctrl+1 / Ctrl+2): centred in the button row, the same on every tab. On a
+    // narrow window it stays right of the widest tab's buttons, or at the right end.
+    SegmentedControl {
+        property <length> clear: 780px;
+        x: min(max((root.width - self.width) / 2, self.clear), root.width - self.width - 12px);
+        y: ChromeMetrics.tabs-h + 1px + (ChromeMetrics.body-h - 1px - self.height) / 2;
+        width: 240px;
+        compact: true;
+        floating: false;
+        items: ["□  3D Layout", "✎  2D Diagram"];
+        current: root.workspace;
+        selected(i) => { root.action(i == 0 ? "workspace.layout" : "workspace.diagram"); }
     }
 }
 
