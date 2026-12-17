@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.19
+
+- **2D Diagram workspace.** Switch between *3D Layout* and *2D Diagram* in the ribbon row (Ctrl+1 / Ctrl+2). The diagram editor lets you flip parts, edit label text and choose the label side, add notes and use several pages. Holders move with their optic when you drag it.
+- **Schematic symbols.** A set of 29 approved optical symbols in colour, with lens variants, open cavity symbols and a cavity symbol that stretches to fit. *Symbols* export mode and a 2D export editor panel; your adjustments are saved in the project and can be undone. In Symbols mode the grey mount and post outline under a symbol is hidden.
+- **Cleaner real-outline export.** Top-view silhouettes, a 2D symbol per part, and only the top item of each stack is drawn. A periscope no longer counts as a cavity.
+- **New studio layout.** Menu bar, ribbon, status bar and Focus mode in a frameless window. Scene and Library dock on the left, Properties on the right, and Beam profile, Problems, Parts list and Compare in a bottom dock. The start page has its own minimise, maximise and close buttons.
+- **Redesigned Catalog window.** Search, category filter, List or Grid view, a details panel and a *To import* list. Add parts with the + button, double-click or Enter, then press *Download & import*.
+- **Catalog opens instantly.** It shows small thumbnail copies loaded in the background: the first open went from a 6 s freeze to about 0.2 s and uses about 20 MB of extra memory instead of 1 GB.
+- **Faster Update catalog.** About 20 minutes instead of one to two hours, with "request N of about M, about X min left". It still waits 30 s between requests, as Thorlabs asks, names itself as LabSetup, stops at once on Cancel and never sends more than 300 requests in one run.
+- **Updates now show.** The newest source wins: a finished update replaces older entries from a JSON file in the catalogs folder.
+- **More reliable Download & import.** The next part downloads while the current one is processed, STEP files already downloaded are reused, Cancel really stops the work, no half-downloaded files are left behind, and the finish message lists why each failed part failed.
+- **Faster diagram dragging.** Moving a symbol in 2D no longer redraws the whole diagram on every mouse move.
+- **Removed: the Joint tool.** Use *Constrain* instead.
+
 ## v0.0.18
 
 - **Setup Preflight.** One list of beam and placement problems: blocked beams, beams that fill more than 70% of an optic's clear aperture, overlapping parts, beams leaving the table, back-reflections into a laser and beam-height changes over 1 mm. Click an entry to select and frame the part. Open it from the command list or the project menu; `labsetup-cli validate --physics` prints the same list (exit code 1 on problems). Unattached parts are shown as a note, not a problem.
