@@ -15,6 +15,61 @@ export global ChromeMetrics {
     out property <length> status-h: 24px;
 }
 
+// One of the three window buttons at the right end of the menu bar (the window has no OS title
+// bar). kind: 0 minimise, 1 maximise, 2 restore, 3 close.
+component WindowButton inherits Rectangle {
+    in property <int> kind;
+    callback clicked();
+    width: 46px;
+    background: touch.has-hover ? (root.kind == 3 ? Theme.danger : Theme.control-hover) : transparent;
+    property <color> glyph: touch.has-hover && root.kind == 3 ? Theme.on-accent : Theme.text;
+    accessible-role: button;
+    accessible-label: root.kind == 0 ? "Minimize" : root.kind == 1 ? "Maximize" : root.kind == 2 ? "Restore" : "Close";
+    accessible-action-default => { root.clicked(); }
+
+    if root.kind == 0: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 1px;
+        background: root.glyph;
+    }
+    if root.kind == 1: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        border-width: 1px;
+        border-color: root.glyph;
+    }
+    if root.kind == 2: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: "M 2.5 2.5 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 7.5 7.5 M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z";
+        stroke: root.glyph;
+        stroke-width: 1px;
+    }
+    if root.kind == 3: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: "M 0 0 L 10 10 M 10 0 L 0 10";
+        stroke: root.glyph;
+        stroke-width: 1px;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
 // A title in the menu bar. The popup is opened by the parent.
 component MenuTitle inherits Rectangle {
     in property <string> text;
@@ -38,10 +93,34 @@ export component MenuBar inherits Rectangle {
     in property <bool> dirty;
     in property <bool> busy;
     in property <[string]> recent;
+    in property <bool> maximized;
     callback action(string /* command id */);
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
+    callback window-drag();
 
     height: ChromeMetrics.menu-h;
     background: Theme.chrome-bg;
+
+    // The empty bar is the window's drag handle: drag to move, double-click to maximise.
+    drag-touch := TouchArea {
+        property <bool> armed;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                self.armed = true;
+            } else if (e.kind == PointerEventKind.up) {
+                self.armed = false;
+            }
+        }
+        moved => {
+            if (self.armed) {
+                self.armed = false;
+                root.window-drag();
+            }
+        }
+        double-clicked => { root.window-toggle-maximize(); }
+    }
 
     Rectangle {
         y: parent.height - 1px;
@@ -51,7 +130,7 @@ export component MenuBar inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 12px;
+        padding-right: 0px;
         spacing: 4px;
         VerticalLayout {
             alignment: center;
@@ -97,6 +176,10 @@ export component MenuBar inherits Rectangle {
                 overflow: elide;
             }
         }
+        Rectangle { width: 12px; }
+        WindowButton { kind: 0; clicked => { root.window-minimize(); } }
+        WindowButton { kind: root.maximized ? 2 : 1; clicked => { root.window-toggle-maximize(); } }
+        WindowButton { kind: 3; clicked => { root.window-close(); } }
     }
 
     // Command search, centred in the bar: opens the palette.

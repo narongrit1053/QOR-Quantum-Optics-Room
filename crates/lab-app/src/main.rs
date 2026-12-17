@@ -36,6 +36,7 @@ mod probe;
 mod relations;
 mod transform;
 mod update;
+mod window_chrome;
 mod thumbs;
 mod scene;
 mod settings_ui;
@@ -129,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     library::connect(&ui, &app, &models);
     scene::connect(&ui, &app, &models);
     file_drop::connect(&ui, &app, &models);
+    window_chrome::connect(&ui);
     part_box::connect(&ui, &app);
     parts_panel::connect(&ui, &app, &models);
     compare_panel::connect(&ui, &app, &models);

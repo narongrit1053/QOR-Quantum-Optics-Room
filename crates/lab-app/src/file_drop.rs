@@ -26,6 +26,12 @@ thread_local! {
 pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.window().on_winit_window_event(move |_, event| {
+        // The frameless window's maximise button follows the real state (also after snapping).
+        if let WindowEvent::Resized(_) = event {
+            if let Some(ui) = w.upgrade() {
+                crate::window_chrome::sync(&ui);
+            }
+        }
         if let WindowEvent::DroppedFile(path) = event {
             let (w, a, m, path) = (w.clone(), a.clone(), m.clone(), path.clone());
             // Out of the winit callback, so no app borrow can be live.
