@@ -133,6 +133,7 @@ mod tests {
             pickable: true,
             locked: false,
             note: String::new(),
+            symbol_2d: None,
         }
     }
 

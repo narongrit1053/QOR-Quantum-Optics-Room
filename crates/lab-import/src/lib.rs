@@ -32,11 +32,13 @@ pub struct ImportOptions {
     pub angular_deflection: f64,
     /// Applied to primitives that have no material (AP203 files). `None` = AnodizedBlack.
     pub finish: Option<Finish>,
+    /// Set from another thread to stop: the running step2glb is killed and `Cancelled` returned.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for ImportOptions {
     fn default() -> Self {
-        ImportOptions { source_up: SourceUp::Y, angular_deflection: 0.1, finish: None }
+        ImportOptions { source_up: SourceUp::Y, angular_deflection: 0.1, finish: None, cancel: None }
     }
 }
 
@@ -69,6 +71,8 @@ pub enum ImportError {
     SidecarMissing(PathBuf),
     #[error("The conversion took too long and was stopped.")]
     Timeout,
+    #[error("Cancelled.")]
+    Cancelled,
     #[error("{message}")]
     Failed { code: i32, message: String },
     #[error("The converted mesh could not be read: {0}.")]
@@ -130,11 +134,11 @@ pub fn import_step(
     };
     let mut merged = None;
     for a in tries {
-        match run_step2glb(&exe, step, &out, a, None, opts.source_up, &tmp.0, TIMEOUT) {
+        match run_step2glb(&exe, step, &out, a, None, opts, &tmp.0, TIMEOUT) {
             // The default 0.05 mm linear deflection meshes some detailed parts for minutes
             // (CT1, MS3-M, LX20-M; POLA-169): one coarse try, which takes seconds.
             Err(ImportError::Timeout) => {
-                run_step2glb(&exe, step, &out, 0.5, Some(0.5), opts.source_up, &tmp.0, COARSE_TIMEOUT)?;
+                run_step2glb(&exe, step, &out, 0.5, Some(0.5), opts, &tmp.0, COARSE_TIMEOUT)?;
                 merged = Some(load()?);
                 break;
             }
@@ -250,7 +254,7 @@ fn run_step2glb(
     out: &Path,
     deflection: f64,
     linear: Option<f64>,
-    up: SourceUp,
+    opts: &ImportOptions,
     tmp: &Path,
     timeout: Duration,
 ) -> Result<(), ImportError> {
@@ -261,7 +265,7 @@ fn run_step2glb(
         cmd.arg("-l").arg(l.to_string());
     }
     cmd.arg("--source-up")
-        .arg(if up == SourceUp::Y { "y" } else { "z" })
+        .arg(if opts.source_up == SourceUp::Y { "y" } else { "z" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(&err_path)?);
@@ -276,10 +280,11 @@ fn run_step2glb(
         if let Some(s) = child.try_wait()? {
             break s;
         }
-        if started.elapsed() > timeout {
+        let cancelled = opts.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+        if cancelled || started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(ImportError::Timeout);
+            return Err(if cancelled { ImportError::Cancelled } else { ImportError::Timeout });
         }
         std::thread::sleep(Duration::from_millis(100));
     };

@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 
 use lab_app::live::resolve::finish_from_meta;
 use lab_core::Finish;
@@ -57,6 +58,8 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
     let w = ui.as_weak();
     ui.on_import_cancel(move || {
         GENERATION.fetch_add(1, Ordering::SeqCst);
+        // Kills the running curl / step2glb of a batch.
+        BATCH.with(|b| b.borrow().as_ref().map(|b| b.cancel.store(true, Ordering::SeqCst)));
         QUEUE.with(|q| q.borrow_mut().clear());
         URL_FAILED.with(|f| *f.borrow_mut() = false);
         if let Some(ui) = w.upgrade() {
@@ -381,7 +384,12 @@ struct Batch {
     total: usize,
     imported: usize,
     skipped: usize,
-    failed: Vec<String>,
+    /// (part number, reason) of every failed part.
+    failed: Vec<(String, String)>,
+    /// Set by Cancel: stops the running download and conversion.
+    cancel: Arc<AtomicBool>,
+    /// The download of the next part, started while this one converts: (part, result).
+    prefetch: Option<(String, mpsc::Receiver<Result<PathBuf, String>>)>,
     /// (vendor, id) of every imported or skipped part, for the vendor libraries.
     ids: Vec<(String, String)>,
     library: PathBuf,
@@ -455,6 +463,8 @@ fn run_batch(ui: &AppWindow, jobs: VecDeque<Job>, book: bool) {
         imported: 0,
         skipped: 0,
         failed: Vec::new(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        prefetch: None,
         ids: Vec::new(),
         library,
         finish_index: ui.get_import_finish(),
@@ -506,15 +516,17 @@ fn next_job(ui: &AppWindow) {
                 opts: ImportOptions {
                     source_up: if batch.up == 0 { SourceUp::Y } else { SourceUp::Z },
                     finish: Some(finish_of(batch.finish_index)),
+                    cancel: Some(batch.cancel.clone()),
                     ..Default::default()
                 },
                 meta,
             };
-            return Some((path, named, item, spec, batch.library.clone(), of));
+            let ahead = batch.prefetch.take().filter(|(part, _)| item.as_ref().is_some_and(|i| &i.part == part)).map(|(_, rx)| rx);
+            return Some((path, named, item, spec, batch.library.clone(), of, batch.cancel.clone(), ahead));
         }
         None
     });
-    let Some((path, named, item, spec, library, of)) = job else { return end_batch(ui) };
+    let Some((path, named, item, spec, library, of, cancel, ahead)) = job else { return end_batch(ui) };
     let file = path.file_name().map_or_else(|| named.part_number.clone(), |f| f.to_string_lossy().into_owned());
     ui.set_import_file(format!("{file} ({})", of.split(':').next().unwrap_or_default()).into());
     let verb = if item.is_some() { "Downloading" } else { "Importing" };
@@ -523,11 +535,16 @@ fn next_job(ui: &AppWindow) {
     let w = ui.as_weak();
     std::thread::spawn(move || {
         let path = match item {
-            Some(i) => crate::import_url::download_step(&i.part, i.step.as_deref().unwrap_or_default()).inspect(|_| {
+            Some(i) => match ahead {
+                Some(rx) => rx.recv().unwrap_or_else(|_| Err("the download stopped".into())),
+                None => crate::import_url::download_step(&i.part, i.step.as_deref().unwrap_or_default(), &cancel),
+            }
+            .inspect(|_| {
                 let w = w.clone();
                 slint::invoke_from_event_loop(move || {
                     if let Some(ui) = w.upgrade().filter(|_| GENERATION.load(Ordering::SeqCst) == generation) {
                         ui.set_import_progress(format!("Importing {of}").into());
+                        prefetch_next();
                     }
                 })
                 .ok();
@@ -554,7 +571,7 @@ fn next_job(ui: &AppWindow) {
                         }
                         Err(error) => {
                             eprintln!("import folder: {} failed: {error}", named.part_number);
-                            batch.failed.push(named.part_number.clone());
+                            batch.failed.push((named.part_number.clone(), error));
                         }
                     }
                 }
@@ -562,6 +579,29 @@ fn next_job(ui: &AppWindow) {
             next_job(&ui);
         })
         .ok();
+    });
+}
+
+/// The first line of a failure reason, cut to about 80 characters for the toast.
+fn short(reason: &str) -> String {
+    let line = reason.lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(80) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_string(),
+    }
+}
+
+/// Downloads the next queued catalog part while the current one converts (one ahead only).
+fn prefetch_next() {
+    BATCH.with(|b| {
+        let mut b = b.borrow_mut();
+        let Some(batch) = b.as_mut().filter(|b| b.prefetch.is_none()) else { return };
+        let Some(i) = batch.jobs.front().and_then(|(_, _, i)| i.as_ref()) else { return };
+        let Some(url) = i.step.clone() else { return };
+        let (part, cancel) = (i.part.clone(), batch.cancel.clone());
+        let (tx, rx) = mpsc::channel();
+        batch.prefetch = Some((part.clone(), rx));
+        std::thread::spawn(move || tx.send(crate::import_url::download_step(&part, &url, &cancel)).ok());
     });
 }
 
@@ -586,13 +626,14 @@ fn end_batch(ui: &AppWindow) {
         batch.failed.len(),
         batch.started.elapsed().as_secs_f64()
     );
-    if batch.book && !batch.failed.is_empty() {
-        summary += &format!(": {}", batch.failed.join(", "));
+    let failed: Vec<String> = batch.failed.iter().map(|(part, why)| format!("{part} ({})", short(why))).collect();
+    if batch.book && !failed.is_empty() {
+        summary += &format!(": {}", failed.join(", "));
     }
     eprintln!("import folder: {summary}");
     LAST_SUMMARY.with(|s| *s.borrow_mut() = Some(summary.clone()));
     if !batch.failed.is_empty() {
-        eprintln!("import folder: failed: {}", batch.failed.join(", "));
+        eprintln!("import folder: failed: {}", failed.join(", "));
     }
     HANDLES.with(|h| {
         let Some((app, models)) = &*h.borrow() else { return };
@@ -864,6 +905,12 @@ fn finish(ui: &AppWindow, message: Result<(String, String, String), String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_reasons_are_cut_to_one_short_line() {
+        assert_eq!(short("curl: (6) Could not resolve host\nmore"), "curl: (6) Could not resolve host");
+        assert_eq!(short(&"x".repeat(100)).chars().count(), 81);
+    }
 
     #[test]
     fn seat_accepts_a_bottom_hole_just_above_zero() {

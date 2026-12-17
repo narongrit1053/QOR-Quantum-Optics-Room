@@ -197,6 +197,7 @@ mod tests {
             locked: false,
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
         };
         doc.nodes.push(make(1, h_a));
         doc.nodes.push(make(2, h_b));

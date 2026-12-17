@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lab_core::{Command, GroupId, NodeId, PlatformId, remove_nodes_command, remove_platform_command};
+use lab_core::{Command, GroupId, NodeId, PlatformId, SelectionTarget, remove_nodes_command, remove_platform_command};
 use lab_ui::AppWindow;
 use slint::ComponentHandle;
 
@@ -56,6 +56,22 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
                 controller::refresh_all(&ui, &app, &m);
                 return;
             }
+            (0, "hide") => {
+                let mut app = a.borrow_mut();
+                let nodes = crate::scene_dock::folded(&app, NodeId(id as u64));
+                let hide = nodes.iter().any(|n| !app.hidden.contains(n));
+                for n in nodes {
+                    if hide {
+                        app.hidden.insert(n);
+                    } else {
+                        app.hidden.remove(&n);
+                    }
+                }
+                let ids = app.hidden.iter().copied().collect();
+                app.send(lab_viewport::ViewportRequest::SetHidden(ids));
+                crate::scene_dock::fill(&app, &m);
+                return;
+            }
             (1, "isolate") => {
                 a.borrow().send(lab_viewport::ViewportRequest::Isolate(Some(PlatformId(id as u64))));
                 return;
@@ -87,5 +103,29 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             _ => return,
         };
         controller::execute(&ui, &a, &m, "scene", command.0, command.1, None, Vec::new());
+    });
+
+    let (a, m) = (app.clone(), models.clone());
+    ui.on_dock_filter(move |text| {
+        let mut app = a.borrow_mut();
+        app.dock_filter = text.to_string();
+        crate::scene_dock::fill(&app, &m);
+    });
+
+    // Right-click on a dock row: select it (unless it is already selected) and open the part menu.
+    let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
+    ui.on_dock_row_menu(move |kind, id, x, y| {
+        let Some(ui) = w.upgrade() else { return };
+        let target = if kind == 1 { SelectionTarget::Platform(PlatformId(id as u64)) } else { SelectionTarget::Node(NodeId(id as u64)) };
+        let selected = {
+            let app = a.borrow();
+            app.session.selection == Some(target) || matches!(target, SelectionTarget::Node(n) if app.session.extra.contains(&n))
+        };
+        if !selected {
+            controller::select_sel(&ui, &a, &m, lab_app::multi_select::Sel { primary: Some(target), extra: Vec::new() });
+        }
+        let scale = ui.window().scale_factor();
+        let pos = lab_viewport::Vec2::new((x - ui.get_viewport_x()) * scale, (y - ui.get_viewport_y()) * scale);
+        crate::context_menu::open_from_dock(&ui, &a.borrow(), Some(target), pos);
     });
 }

@@ -36,6 +36,165 @@ pub struct Group {
     pub members: Vec<NodeId>,
 }
 
+/// Per-part adjustments of the 2D SVG export. Page space: millimetres, x right, y down;
+/// rotation in degrees clockwise on the page. Only the export reads these, never the 3D scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartExport {
+    pub id: NodeId,
+    pub dx: f64,
+    pub dy: f64,
+    pub rotation: f64,
+    pub scale: f64,
+    pub hidden: bool,
+    pub label_dx: f64,
+    pub label_dy: f64,
+    /// Mirrored across the part's own axis (2D diagram).
+    pub flip: bool,
+    /// Label text in place of the automatic tag; empty keeps the tag.
+    pub label: String,
+    pub label_pos: LabelPos,
+}
+
+impl PartExport {
+    pub fn new(id: NodeId) -> Self {
+        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto }
+    }
+
+    /// True when the entry changes nothing (so it can be dropped).
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::new(self.id)
+    }
+}
+
+impl Default for PartExport {
+    fn default() -> Self {
+        Self::new(NodeId(0))
+    }
+}
+
+/// Where a part's label sits in the 2D diagram.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelPos {
+    /// Placed clear of parts and beams.
+    #[default]
+    Auto,
+    Above,
+    Below,
+    Left,
+    Right,
+    Hidden,
+}
+
+/// A free note on the 2D diagram. Page millimetres, like [`PartExport`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagramNote {
+    pub kind: NoteKind,
+    /// Text position, or the start of an arrow or dimension.
+    pub x: f64,
+    pub y: f64,
+    /// End of an arrow (its head) or dimension.
+    pub x2: f64,
+    pub y2: f64,
+    /// Shown text; a dimension with no text shows its length.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    #[default]
+    Text,
+    Arrow,
+    Dimension,
+}
+
+/// A page of the 2D diagram: a named area of the drawing at a print scale.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagramPage {
+    pub name: String,
+    /// `[x, y, width, height]` of the drawing on this page (mm); `None` fits the whole drawing.
+    pub area: Option<[f64; 4]>,
+    /// Print scale as 1 : `scale`; 0 fits the paper.
+    pub scale: f64,
+}
+
+impl Default for DiagramPage {
+    fn default() -> Self {
+        Self { name: "Page 1".into(), area: None, scale: 0.0 }
+    }
+}
+
+/// Colour scheme of the exported SVG.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SvgTheme {
+    #[default]
+    Light,
+    Dark,
+    /// Black ink on white, no colour: for print.
+    BlackWhite,
+}
+
+/// Settings of the top-view SVG export, saved with the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SvgExport {
+    /// Draw parts with schematic symbols instead of their real outline.
+    pub symbols: bool,
+    pub holes: bool,
+    pub labels: bool,
+    /// Page margin as a percentage of the drawing size.
+    pub margin_pct: f64,
+    pub theme: SvgTheme,
+    /// Fit the page to the optics (parts and beams on the path), not the whole platform.
+    pub crop: bool,
+    /// Draw an arrowhead on each beam.
+    pub arrows: bool,
+    pub parts: Vec<PartExport>,
+    /// Free text, arrows and dimensions of the 2D diagram.
+    pub notes: Vec<DiagramNote>,
+    /// Pages of the 2D diagram; none means one page with the whole drawing.
+    pub pages: Vec<DiagramPage>,
+    /// The page shown and exported (index into `pages`).
+    pub page: usize,
+}
+
+impl Default for SvgExport {
+    fn default() -> Self {
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
+    }
+}
+
+impl SvgExport {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn part(&self, id: NodeId) -> Option<&PartExport> {
+        self.parts.iter().find(|p| p.id == id)
+    }
+
+    /// The entry for `id`, created neutral when missing.
+    pub fn part_mut(&mut self, id: NodeId) -> &mut PartExport {
+        match self.parts.iter().position(|p| p.id == id) {
+            Some(i) => &mut self.parts[i],
+            None => {
+                self.parts.push(PartExport::new(id));
+                self.parts.last_mut().expect("just pushed")
+            }
+        }
+    }
+
+    /// Drops neutral entries and entries of nodes that no longer exist.
+    pub fn prune(&mut self, doc: &Document) {
+        self.parts.retain(|p| !p.is_neutral() && doc.node(p.id).is_some());
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub schema_version: u32,
@@ -45,6 +204,9 @@ pub struct Document {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Optional so projects saved before the 2D export panel still load.
+    #[serde(default, skip_serializing_if = "SvgExport::is_default")]
+    pub svg_export: SvgExport,
     next_id: u64,
 }
 
@@ -58,6 +220,7 @@ impl Document {
             platforms: Vec::new(),
             nodes: Vec::new(),
             groups: Vec::new(),
+            svg_export: SvgExport::default(),
             next_id: 1,
         }
     }
@@ -253,6 +416,7 @@ impl Document {
             && self.platforms == other.platforms
             && self.nodes == other.nodes
             && self.groups == other.groups
+            && self.svg_export == other.svg_export
     }
 
     /// Pretty JSON.
@@ -555,6 +719,10 @@ pub struct Node {
     /// Free-text user note (M7 D).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The 2D symbol the SVG export draws for this part, by symbol id (`None`: picked from the
+    /// part automatically). An id no symbol has is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_2d: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -746,7 +914,21 @@ mod tests {
             locked: false,
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
         }
+    }
+
+    #[test]
+    fn symbol_2d_is_saved_only_when_set_and_old_files_load() {
+        let mut n = node(1, Parent::Platform(PlatformId(10)), Attach::Free);
+        let plain = serde_json::to_string(&n).unwrap();
+        assert!(!plain.contains("symbol_2d"), "an automatic symbol writes nothing");
+        // A node saved before the field existed loads with the automatic symbol.
+        assert_eq!(serde_json::from_str::<Node>(&plain).unwrap().symbol_2d, None);
+        n.symbol_2d = Some("cavity".into());
+        let saved = serde_json::to_string(&n).unwrap();
+        assert!(saved.contains("\"symbol_2d\":\"cavity\""));
+        assert_eq!(serde_json::from_str::<Node>(&saved).unwrap(), n);
     }
 
     #[test]
@@ -812,5 +994,48 @@ mod tests {
         assert_eq!(doc.group_of(NodeId(2)), Some(&group));
         assert_eq!(doc.group_of(NodeId(3)), None);
         assert!(!doc.content_eq(&before));
+    }
+}
+
+#[cfg(test)]
+mod svg_export_tests {
+    use super::*;
+
+    #[test]
+    fn old_project_without_svg_export_loads_and_stays_clean() {
+        let mut doc = Document::new("old");
+        let json = doc.to_json().unwrap();
+        assert!(!json.contains("svg_export"), "default settings are not written");
+        let (loaded, _) = Document::from_json(&json).unwrap();
+        assert!(loaded.svg_export.is_default());
+
+        doc.svg_export.symbols = true;
+        doc.svg_export.part_mut(NodeId(7)).rotation = 90.0;
+        let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();
+        assert_eq!(back.svg_export, doc.svg_export);
+    }
+
+    #[test]
+    fn partial_settings_fill_in_defaults() {
+        let e: SvgExport = serde_json::from_str(r#"{"symbols":true,"parts":[{"id":3,"dx":5.0}]}"#).unwrap();
+        assert!(e.symbols && e.labels && e.margin_pct == 4.0);
+        assert_eq!(e.parts[0].scale, 1.0);
+        // Files from before the 2D diagram have no flip, label, notes or pages.
+        let p = &e.parts[0];
+        assert!(!p.flip && p.label.is_empty() && p.label_pos == LabelPos::Auto);
+        assert!(e.notes.is_empty() && e.pages.is_empty() && e.page == 0);
+    }
+
+    #[test]
+    fn diagram_data_round_trips() {
+        let mut doc = Document::new("diagram");
+        let p = doc.svg_export.part_mut(NodeId(4));
+        (p.flip, p.label, p.label_pos) = (true, "Pump".into(), LabelPos::Below);
+        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, text: String::new() });
+        doc.svg_export.pages.push(DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 100.0, 80.0]), scale: 2.0 });
+        doc.svg_export.page = 0;
+        let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();
+        assert_eq!(back.svg_export, doc.svg_export);
+        assert!(!back.svg_export.parts[0].is_neutral());
     }
 }

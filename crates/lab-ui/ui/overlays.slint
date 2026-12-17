@@ -319,7 +319,7 @@ export component Toast inherits Rectangle {
 }
 
 // One row of a popup menu: label, optional detail and a right-aligned shortcut.
-component MenuRow inherits Rectangle {
+export component MenuRow inherits Rectangle {
     in property <string> label;
     in property <string> detail;
     in property <string> shortcut;
@@ -364,7 +364,7 @@ component MenuRow inherits Rectangle {
     }
 }
 
-component MenuSeparator inherits Rectangle {
+export component MenuSeparator inherits Rectangle {
     height: 9px;
     Rectangle {
         x: 8px;

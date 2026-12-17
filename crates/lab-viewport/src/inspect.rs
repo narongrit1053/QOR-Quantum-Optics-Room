@@ -71,6 +71,7 @@ fn apply_inspect(
                         }
                         let node = Node { select_lock: false,
                             note: String::new(),
+                            symbol_2d: None,
                             id: NodeId(u64::MAX),
                             name: id.clone(),
                             part: id.clone(),

@@ -6,7 +6,9 @@ export component ContextMenu inherits PopupWindow {
     in property <[PaletteItem]> rows;
     callback chosen(string /* action id */);
 
-    width: 180px;
+    // A row whose id is "-" draws a divider instead of a command.
+    in property <length> menu-width: 180px;
+    width: root.menu-width;
     Rectangle {
         border-radius: 8px;
         background: Theme.panel-bg;
@@ -15,10 +17,16 @@ export component ContextMenu inherits PopupWindow {
         VerticalLayout {
             padding: 4px;
             for row in root.rows: Rectangle {
-                height: 28px;
+                height: row.id == "-" ? 9px : 28px;
                 border-radius: 5px;
-                background: area.has-hover ? Theme.accent-soft : transparent;
-                HorizontalLayout {
+                background: area.has-hover && row.id != "-" ? Theme.accent-soft : transparent;
+                if row.id == "-": Rectangle {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 1px;
+                    background: Theme.hairline;
+                }
+                if row.id != "-": HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
                     Text {
@@ -36,6 +44,7 @@ export component ContextMenu inherits PopupWindow {
                     }
                 }
                 area := TouchArea {
+                    enabled: row.id != "-";
                     clicked => { root.chosen(row.id); }
                 }
             }

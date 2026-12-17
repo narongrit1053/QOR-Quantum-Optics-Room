@@ -20,7 +20,14 @@ use crate::catalog_update::{self, UpdateEvent, thousands};
 use lab_app::live::protocol::ErrorCode;
 
 const MAX_ROWS: usize = 500;
-const DURATION_NOTE: &str = "A full update takes one to two hours.";
+/// Longest side of the thumbnail copies the window shows.
+const THUMB_PX: u32 = 128;
+/// Decoded thumbnails kept per session (about 64 KB each); the cache restarts past this.
+const THUMBS_MAX: usize = 1000;
+/// How often decoded thumbnails reach the rows.
+/// Pause after each thumbnail download.
+const THUMB_GAP: Duration = Duration::from_millis(250);
+const THUMB_BATCH: Duration = Duration::from_millis(200);
 const START_FAILED: &str =
     "Update stopped: another LabSetup window is updating, or the update folder is not writable. Press Update to continue.";
 
@@ -35,8 +42,10 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-    /// Decoded thumbnails by part, so no image is decoded twice in a session.
+    /// Decoded small thumbnails by part, while the window is open (at most `THUMBS_MAX`).
     static THUMBS: RefCell<HashMap<String, slint::Image>> = RefCell::new(HashMap::new());
+    /// Applies decoded thumbnails in batches while the window is open.
+    static THUMB_TIMER: slint::Timer = slint::Timer::default();
     /// Search debounce: restarted on every keystroke.
     static SEARCH_TIMER: slint::Timer = slint::Timer::default();
     /// The UI thread's own connection; `None` until the startup sync is done (WAL lets it read
@@ -135,59 +144,77 @@ fn thumb_path(item: &BookItem) -> Option<PathBuf> {
     Some(dir.join(thumb_name(item)?))
 }
 
-/// The cached thumbnail, or an empty image (the placeholder shows through) while missing or failed.
-fn thumb(item: &BookItem) -> slint::Image {
-    if let Some(image) = THUMBS.with(|t| t.borrow().get(&item.part).cloned()) {
-        return image;
-    }
-    let Some(image) = thumb_path(item).filter(|p| p.exists()).and_then(|p| load_thumb(&p)) else { return Default::default() };
-    THUMBS.with(|t| t.borrow_mut().insert(item.part.clone(), image.clone()));
-    image
+/// `<name>.128.png` next to the original: the copy the window shows (the originals are up to
+/// 1200 px, about 5 MB each once decoded).
+fn small_path(original: &Path) -> PathBuf {
+    original.with_extension(format!("{THUMB_PX}.png"))
 }
 
-/// Slint's image loader has no webp, so webp is decoded here (POLA-180).
-fn load_thumb(path: &Path) -> Option<slint::Image> {
+/// Decodes a downloaded original; Slint's loader has no webp, so webp goes through image-webp (POLA-180).
+fn decode_original(path: &Path) -> Result<image::RgbaImage, String> {
     if path.extension().is_none_or(|e| e != "webp") {
-        return slint::Image::load_from_path(path).ok();
+        return image::open(path).map(|i| i.to_rgba8()).map_err(|e| e.to_string());
     }
-    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-    let mut decoder = image_webp::WebPDecoder::new(file).ok()?;
+    let file = std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
+    let mut decoder = image_webp::WebPDecoder::new(file).map_err(|e| e.to_string())?;
     let (w, h) = decoder.dimensions();
-    let mut buf = vec![0; decoder.output_buffer_size()?];
-    decoder.read_image(&mut buf).ok()?;
-    if decoder.has_alpha() {
-        let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
-        pixels.make_mut_bytes().copy_from_slice(&buf);
-        Some(slint::Image::from_rgba8(pixels))
+    let mut buf = vec![0; decoder.output_buffer_size().ok_or("webp too large")?];
+    decoder.read_image(&mut buf).map_err(|e| e.to_string())?;
+    let image = if decoder.has_alpha() {
+        image::RgbaImage::from_raw(w, h, buf).map(image::DynamicImage::ImageRgba8)
     } else {
-        let mut pixels = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
-        pixels.make_mut_bytes().copy_from_slice(&buf);
-        Some(slint::Image::from_rgb8(pixels))
-    }
+        image::RgbImage::from_raw(w, h, buf).map(image::DynamicImage::ImageRgb8)
+    };
+    image.map(|i| i.to_rgba8()).ok_or_else(|| "webp size mismatch".into())
 }
 
-/// Download queue (popped from the back), parts that failed this session, worker flag.
+/// Worker thread: the small copy of `original` as pixels; made and saved next to it on first use.
+fn small_pixels(original: &Path) -> Result<slint::SharedPixelBuffer<slint::Rgba8Pixel>, String> {
+    let small = small_path(original);
+    let image = match image::open(&small) {
+        Ok(image) => image.to_rgba8(),
+        Err(_) => {
+            let image = image::DynamicImage::ImageRgba8(decode_original(original)?).thumbnail(THUMB_PX, THUMB_PX).to_rgba8();
+            let tmp = small.with_extension("png.tmp");
+            let saved = image.save_with_format(&tmp, image::ImageFormat::Png).map_err(|e| e.to_string());
+            if let Err(error) = saved.and_then(|_| std::fs::rename(&tmp, &small).map_err(|e| e.to_string())) {
+                eprintln!("thumbnail {}: small copy not saved: {error}", small.display()); // shown anyway
+            }
+            image
+        }
+    };
+    let (w, h) = image.dimensions();
+    Ok(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), w, h))
+}
+
+/// Work for the thumbnail thread, popped from the back: (part, image URL, original file).
 static QUEUE: Mutex<Vec<(String, String, PathBuf)>> = Mutex::new(Vec::new());
+/// Decoded small thumbnails waiting for the UI thread's next batch.
+static DECODED: Mutex<Vec<(String, slint::SharedPixelBuffer<slint::Rgba8Pixel>)>> = Mutex::new(Vec::new());
+/// Parts that failed this session, worker flag.
 static FAILED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Replaces the queue with the missing thumbnails of `items` (in order) and starts the single
-/// worker thread if it is not running; the worker exits when the queue is empty.
-fn fetch_thumbs(ui: slint::Weak<AppWindow>, items: &[BookItem]) {
+/// Replaces the queue with the thumbnails of `items` that are not decoded yet (files already on
+/// disk first, then downloads) and starts the single worker thread if it is not running; the
+/// worker exits when the queue is empty.
+fn fetch_thumbs(items: &[BookItem]) {
     let failed = FAILED.lock().unwrap().clone();
-    let mut jobs: Vec<_> = items
-        .iter()
-        .filter(|i| !failed.contains(&i.part))
-        .filter_map(|i| Some((i.part.clone(), i.image.clone()?, thumb_path(i)?)))
-        .filter(|(_, _, p)| !p.exists())
-        .collect();
-    jobs.reverse();
+    let (local, remote): (Vec<_>, Vec<_>) = THUMBS.with(|t| {
+        let t = t.borrow();
+        items
+            .iter()
+            .filter(|i| !failed.contains(&i.part) && !t.contains_key(&i.part))
+            .filter_map(|i| Some((i.part.clone(), i.image.clone()?, thumb_path(i)?)))
+            .partition(|(_, _, p)| p.exists())
+    });
+    let jobs: Vec<_> = remote.into_iter().rev().chain(local.into_iter().rev()).collect();
     let empty = jobs.is_empty();
     *QUEUE.lock().unwrap() = jobs;
     if empty || RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    std::thread::spawn(move || loop {
+    std::thread::spawn(|| loop {
         let job = QUEUE.lock().unwrap().pop();
         let Some((part, url, path)) = job else {
             RUNNING.store(false, Ordering::SeqCst);
@@ -198,33 +225,61 @@ fn fetch_thumbs(ui: slint::Weak<AppWindow>, items: &[BookItem]) {
             continue;
         };
         let tmp = path.with_extension("part");
-        let done = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .map_err(|e| e.to_string())
-            .and_then(|_| crate::import_url::require_https(&url))
-            .and_then(|_| crate::import_url::curl(&["--", &url], None))
-            .and_then(|bytes| std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string()));
-        if let Err(error) = done {
-            eprintln!("thumbnail {part}: {error}");
-            FAILED.lock().unwrap().insert(part);
-            continue;
+        let downloaded = if path.exists() {
+            Ok(())
+        } else {
+            path.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .map_err(|e| e.to_string())
+                .and_then(|_| crate::import_url::require_https(&url))
+                .and_then(|_| crate::import_url::curl(&["--", &url], None))
+                .and_then(|bytes| std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string()))
+                // A short pause between downloads, to go easy on the image server.
+                .inspect(|_| std::thread::sleep(THUMB_GAP))
+        };
+        match downloaded.and_then(|_| small_pixels(&path)) {
+            Ok(pixels) => DECODED.lock().unwrap().push((part, pixels)),
+            Err(error) => {
+                eprintln!("thumbnail {part}: {error}");
+                FAILED.lock().unwrap().insert(part);
+            }
         }
-        let _ = ui.upgrade_in_event_loop(move |ui| set_thumb(&ui, &part, &path));
     });
 }
 
-fn set_thumb(ui: &AppWindow, part: &str, path: &Path) {
-    let Some(image) = load_thumb(path) else { return };
-    THUMBS.with(|t| t.borrow_mut().insert(part.to_string(), image.clone()));
+/// UI thread, every `THUMB_BATCH` while the window is open: hands the decoded thumbnails to the
+/// rows in one pass over each model.
+fn apply_thumbs(ui: &AppWindow) {
+    let decoded = std::mem::take(&mut *DECODED.lock().unwrap());
+    if decoded.is_empty() {
+        return;
+    }
+    let new: HashMap<String, slint::Image> = decoded.into_iter().map(|(p, px)| (p, slint::Image::from_rgba8(px))).collect();
+    THUMBS.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() + new.len() > THUMBS_MAX {
+            t.clear(); // the rows keep their own copies
+        }
+        t.extend(new.iter().map(|(p, i)| (p.clone(), i.clone())));
+    });
     for model in [ui.get_catalog_rows(), ui.get_catalog_list()] {
         for i in 0..model.row_count() {
-            if let Some(mut r) = model.row_data(i).filter(|r| r.part == part) {
+            if let Some(mut r) = model.row_data(i)
+                && let Some(image) = new.get(r.part.as_str())
+            {
                 r.thumb = image.clone();
                 model.set_row_data(i, r);
             }
         }
     }
+}
+
+/// Drops the decoded thumbnails and pending work when the window closes.
+fn drop_thumbs() {
+    THUMB_TIMER.with(slint::Timer::stop);
+    QUEUE.lock().unwrap().clear();
+    DECODED.lock().unwrap().clear();
+    THUMBS.with(|t| t.borrow_mut().clear());
 }
 
 /// Part numbers of the parts in the user library (ids are `<vendor>:<part>`).
@@ -245,7 +300,7 @@ fn row(item: &BookItem, library: &BTreeSet<String>, selected: bool) -> CatalogRo
     } else {
         ""
     };
-    CatalogRow { part: item.part.as_str().into(), name: format!("{} · {}", item.vendor, item.name).into(), badge: badge.into(), selected, thumb: thumb(item) }
+    CatalogRow { part: item.part.as_str().into(), name: format!("{} · {}", item.vendor, item.name).into(), badge: badge.into(), selected, thumb: THUMBS.with(|t| t.borrow().get(&item.part).cloned()).unwrap_or_default() }
 }
 
 fn refresh(ui: &AppWindow, app: &AppState) {
@@ -258,12 +313,13 @@ fn refresh(ui: &AppWindow, app: &AppState) {
         let selected = |i: &BookItem| s.selected.as_deref() == Some(i.part.as_str());
         let rows: Vec<CatalogRow> = hits.iter().map(|i| row(i, &library, selected(i))).collect();
         ui.set_catalog_rows(ModelRc::new(VecModel::from(rows)));
-        fetch_thumbs(ui.as_weak(), &hits);
         ui.set_catalog_count(
             if total > MAX_ROWS { format!("showing {MAX_ROWS} of {}", thousands(total)) } else { format!("{} parts", thousands(total)) }.into(),
         );
-        let list: Vec<CatalogRow> = s.list.iter().filter_map(|p| find(p)).map(|i| row(&i, &library, selected(&i))).collect();
+        let listed: Vec<BookItem> = s.list.iter().filter_map(|p| find(p)).collect();
+        let list: Vec<CatalogRow> = listed.iter().map(|i| row(i, &library, selected(i))).collect();
         ui.set_catalog_list(ModelRc::new(VecModel::from(list)));
+        fetch_thumbs(&[listed, hits].concat());
         detail(ui, &s);
     });
 }
@@ -308,21 +364,25 @@ pub fn open(ui: &AppWindow, app: &AppState) {
     load_meta(ui);
     ui.set_catalog_category(STATE.with(|s| s.borrow().category) as i32);
     refresh(ui, app);
+    let w = ui.as_weak();
+    THUMB_TIMER.with(|t| {
+        t.start(slint::TimerMode::Repeated, THUMB_BATCH, move || {
+            if let Some(ui) = w.upgrade() {
+                apply_thumbs(&ui);
+            }
+        })
+    });
     ui.set_catalog_open(true);
 }
 
-/// Categories, the empty flag and the override hint, from the database.
+/// Categories and the empty flag, from the database.
 fn load_meta(ui: &AppWindow) {
     ui.set_catalog_categories(ModelRc::new(VecModel::from(categories().into_iter().map(Into::into).collect::<Vec<_>>())));
     let has_rows = with_db(|db| !db.is_empty());
     ui.set_catalog_empty(!has_rows && !ui.get_catalog_updating());
-    let hint = with_db(CatalogDb::overrides).into_iter().next().map(|(file, n)| {
-        format!("{file} overrides {} updated Thorlabs parts. Remove it from the catalogs folder to use the update.", thousands(n))
-    });
-    ui.set_catalog_hint(hint.unwrap_or_default().into());
 }
 
-/// `Thorlabs parts updated <date> · A full update takes one to two hours.`
+/// `Thorlabs parts updated <date> · A full update takes about 20 min.`
 fn idle_status() -> String {
     let updated = with_db(CatalogDb::last_updated).map_or_else(
         || "Thorlabs parts never updated".to_string(),
@@ -332,7 +392,10 @@ fn idle_status() -> String {
             format!("Thorlabs parts updated {year:04}-{month:02}-{day:02}")
         },
     );
-    format!("{updated} · {DURATION_NOTE}")
+    match with_db(catalog_update::planned_requests) {
+        Some(n) => format!("{updated} · A full update takes {}.", catalog_update::duration_text(n)),
+        None => updated,
+    }
 }
 
 /// Opens the database and imports changed catalog JSON files on a background thread, then gives
@@ -403,8 +466,10 @@ fn on_update_event(ui: &AppWindow, generation: u64, event: UpdateEvent) {
         return; // an update the user cancelled
     }
     match event {
-        UpdateEvent::Progress { section, done, total } => ui
-            .set_catalog_update_status(format!("Updating Thorlabs: {section} {} / {}", thousands(done), thousands(total)).into()),
+        UpdateEvent::Progress { section, done, total } => ui.set_catalog_update_status(
+            format!("Updating Thorlabs: {section} · request {done} of about {total} · {} left", catalog_update::duration_text(total - done))
+                .into(),
+        ),
         UpdateEvent::Notice(text) => ui.set_catalog_update_status(text.into()),
         UpdateEvent::Finished(n) => {
             eprintln!("catalog update: {n} Thorlabs parts stored");
@@ -518,7 +583,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
             "cancel-update" => return cancel_update(&ui),
             "close" => {
                 ui.set_catalog_open(false);
-                QUEUE.lock().unwrap().clear();
+                drop_thumbs();
                 // Closed: drop the rows so nothing is kept or laid out.
                 ui.set_catalog_rows(ModelRc::default());
                 ui.set_catalog_list(ModelRc::default());
@@ -685,6 +750,22 @@ mod tests {
         assert!(name.ends_with(".png"));
         assert_eq!(thumb_name(&item("thorlabs", "KM100/M", "https://h/p.JPG")).unwrap(), "thorlabs_KM100_M.jpg");
         assert!(thumb_name(&item("v", "p", "https://h/p.exe")).is_none());
+    }
+
+    #[test]
+    fn small_thumbnail_is_made_once_and_kept_next_to_the_original() {
+        let dir = std::env::temp_dir().join(format!("labsetup-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("Thorlabs_X.png");
+        image::RgbaImage::from_pixel(600, 300, image::Rgba([10, 20, 30, 255])).save(&original).unwrap();
+        let px = small_pixels(&original).unwrap();
+        assert_eq!((px.width(), px.height()), (128, 64));
+        let small = dir.join("Thorlabs_X.128.png");
+        assert!(small.is_file() && original.is_file());
+        std::fs::remove_file(&original).unwrap(); // the second call reads only the small copy
+        let px = small_pixels(&original).unwrap();
+        assert_eq!((px.width(), px.height(), px.as_slice()[0].r), (128, 64, 10));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn s(v: &[&str]) -> Vec<String> {

@@ -5,15 +5,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lab_catalog::db::{CatalogDb, UpdateError};
-use lab_catalog::thorlabs::{self, Planner, EXCLUDE, GRAPHQL_URL, SECTIONS};
+use lab_catalog::thorlabs::{self, Planner, EXCLUDE, GRAPHQL_URL, SECTIONS, SMALL_PAGE};
 
 const GAP_S: i64 = 30; // robots.txt Crawl-delay
 const RETRY_WAIT_S: u64 = 60;
 const TRIES: usize = 3;
+/// Hard ceiling per update run; a normal full update needs about 35 to 45.
+const MAX_REQUESTS: usize = 300;
 const CACHE_MAX_AGE_S: i64 = 7 * 86_400;
 const LOCK_STALE_S: i64 = 5 * 60;
 const TICK: Duration = Duration::from_millis(250);
@@ -27,6 +28,7 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Sent from the worker thread. `Notice` is shown until the next `Progress`; a cancelled update sends nothing.
 pub enum UpdateEvent {
+    /// Requests done, and done plus the estimate of those left.
     Progress { section: String, done: usize, total: usize },
     Notice(String),
     Finished(usize),
@@ -104,17 +106,40 @@ fn run(dir: &Path, on_event: &dyn Fn(UpdateEvent)) -> Result<usize, Halt> {
     }
 
     db.stage_begin().map_err(generic)?;
-    let mut planner = Planner::new(&SECTIONS);
+    let mut planner = Planner::new(&SECTIONS, db.second_level_counts());
+    let mut sent = 0;
     while let Some(req) = planner.next() {
         if CANCEL.load(Ordering::SeqCst) {
             return Err(Halt::Cancelled);
         }
+        // A large page gets one try; if it fails or does not parse, the rest of the update uses small pages.
+        let large = req.page_size > SMALL_PAGE;
         let file = dir.join(thorlabs::cache_name(&req.query, req.offset));
         let (json, fresh) = match fs::read_to_string(&file) {
             Ok(json) => (json, false),
-            Err(_) => (fetch(dir, &db, &thorlabs::request_body(&req.query, req.offset))?, true),
+            Err(_) if sent >= MAX_REQUESTS => {
+                return Err(Halt::Stop(format!("Update stopped after {MAX_REQUESTS} requests. The old parts are kept.")));
+            }
+            Err(_) => {
+                sent += 1;
+                match fetch(dir, &db, &thorlabs::request_body(&req.query, req.offset, req.page_size), if large { 1 } else { TRIES }) {
+                    Ok(json) => (json, true),
+                    Err(Halt::Stop(_)) if large => {
+                        planner.use_small_pages();
+                        continue;
+                    }
+                    Err(halt) => return Err(halt),
+                }
+            }
         };
-        let page = thorlabs::parse_page(&json, &req.section, &EXCLUDE).map_err(|_| Halt::Stop(SITE_CHANGED.into()))?;
+        let page = match thorlabs::parse_page(&json, &req.section, &EXCLUDE) {
+            Ok(page) => page,
+            Err(_) if fresh && large => {
+                planner.use_small_pages();
+                continue;
+            }
+            Err(_) => return Err(Halt::Stop(SITE_CHANGED.into())),
+        };
         if fresh {
             // Cached only once it parses, and via a rename, so a resume never meets a broken page.
             let tmp = file.with_extension("tmp");
@@ -144,10 +169,10 @@ fn run(dir: &Path, on_event: &dyn Fn(UpdateEvent)) -> Result<usize, Halt> {
     }
 }
 
-/// POSTs one search page: at most one request per 30 s (also across restarts), 3 tries 60 s apart.
-fn fetch(dir: &Path, db: &CatalogDb, body: &str) -> Result<String, Halt> {
+/// POSTs one search page: at most one request per 30 s (also across restarts), `tries` tries 60 s apart.
+fn fetch(dir: &Path, db: &CatalogDb, body: &str, tries: usize) -> Result<String, Halt> {
     let mut error = String::new();
-    for attempt in 0..TRIES {
+    for attempt in 0..tries {
         if attempt > 0 {
             sleep_or_cancel(RETRY_WAIT_S)?;
         }
@@ -163,22 +188,14 @@ fn fetch(dir: &Path, db: &CatalogDb, body: &str) -> Result<String, Halt> {
     Err(generic(error))
 }
 
-/// Runs curl on its own thread so Cancel need not wait up to 120 s for it; a cancelled request is
-/// left to finish and its result dropped.
+/// Runs one request; Cancel kills curl at once.
 fn curl_or_cancel(body: String) -> Result<Result<Vec<u8>, String>, Halt> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let args = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", GRAPHQL_URL];
-        let _ = tx.send(crate::import_url::curl(&args, Some(&body)));
-    });
-    loop {
-        match rx.recv_timeout(TICK) {
-            Ok(result) => return Ok(result),
-            Err(RecvTimeoutError::Timeout) if CANCEL.load(Ordering::SeqCst) => return Err(Halt::Cancelled),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(Err("the download stopped unexpectedly".into())),
-        }
+    let args = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", GRAPHQL_URL];
+    let result = crate::import_url::curl_or_cancel(&args, Some(&body), &CANCEL);
+    if CANCEL.load(Ordering::SeqCst) {
+        return Err(Halt::Cancelled);
     }
+    Ok(result)
 }
 
 fn sleep_or_cancel(secs: u64) -> Result<(), Halt> {
@@ -242,6 +259,18 @@ fn lock_is_stale(lock_mtime_unix: i64, now_unix: i64) -> bool {
     now_unix - lock_mtime_unix > LOCK_STALE_S
 }
 
+/// Requests a full update makes, estimated from the categories in `db`; `None` without Thorlabs rows.
+pub(crate) fn planned_requests(db: &CatalogDb) -> Option<usize> {
+    let known = db.second_level_counts();
+    (!known.is_empty()).then(|| Planner::new(&SECTIONS, known).remaining())
+}
+
+/// "about 20 min" for `requests` requests at one per 30 s.
+pub(crate) fn duration_text(requests: usize) -> String {
+    let min = (requests * GAP_S as usize).div_ceil(60).max(1);
+    if min < 60 { format!("about {min} min") } else { format!("about {} h {} min", min / 60, min % 60) }
+}
+
 /// `5696` → `5,696`.
 pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
@@ -276,6 +305,13 @@ mod tests {
     fn stale_lock_is_taken_over() {
         assert!(!lock_is_stale(1000, 1000 + 299));
         assert!(lock_is_stale(1000, 1000 + 301));
+    }
+
+    #[test]
+    fn duration_from_request_count() {
+        assert_eq!(duration_text(0), "about 1 min");
+        assert_eq!(duration_text(40), "about 20 min");
+        assert_eq!(duration_text(181), "about 1 h 31 min");
     }
 
     #[test]

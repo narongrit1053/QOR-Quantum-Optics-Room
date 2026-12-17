@@ -1,6 +1,6 @@
 // Inspector content for nodes, platforms and the room, and the outline preview card
-// (spec §6.1, §6.4). No std-widgets here (D20): their style clashes with the dark theme. One
-// exception: the constraint kind ComboBox (POLA-182).
+// (spec §6.1, §6.4). No std-widgets here (D20): their style clashes with the dark theme. Two
+// exceptions: the constraint kind ComboBox (POLA-182) and the 2D symbol list (SymbolPicker).
 
 import { ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -8,7 +8,6 @@ import { InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, D
 import { SectionHeader, SegmentedControl, PillButton, IconButton, Field, ListRow } from "components.slint";
 import { TextField, LabeledField, CornerTable, ZoneList, DoorList } from "fields.slint";
 import { PresetMenu } from "overlays.slint";
-import { JointFields } from "joint_panel.slint";
 import { RelationsTree, RelationChip } from "relations_bar.slint";
 
 // A 268 × 150 card that draws an outline with its zones and error edges, plus corner or
@@ -169,18 +168,174 @@ component Note inherits Text {
 }
 
 // Node inspector: editable name, placement and part parameters (M2), read-only facts.
+// The "2D symbol" list. A ComboBox that the user has changed no longer follows its `current-index`
+// binding, so a change of the part's value (another part selected, undo) is copied in by hand.
+component SymbolPicker inherits HorizontalLayout {
+    in property <string> label: "2D symbol";
+    in property <[string]> options;
+    in property <int> index;
+    callback picked(string);
+    padding-left: 9px;
+    spacing: 8px;
+    height: 34px;
+    changed index => { box.current-index = root.index; }
+    Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    box := ComboBox {
+        width: 168px;
+        model: root.options;
+        current-index: root.index;
+        selected(v) => { root.picked(v); }
+    }
+}
+
+// The Constraints, Relationships and Set sections of a part (node inspector and Properties dock).
+component NodeRelations inherits VerticalLayout {
+    in property <[SetRow]> set-rows;
+    in property <[ConstraintRow]> constraint-rows;
+    in property <[RelationChip]> relation-chips;
+    callback relation-hovered(int);
+    callback relation-clicked(int);
+    callback relation-double-clicked(int);
+    callback relation-menu(int, length, length);
+    callback action(string /* id */);
+    callback field-committed(string /* id */, string /* text */) -> bool;
+    callback field-edited(string /* id */, string /* text */);
+    spacing: 4px;
+    if root.constraint-rows.length > 0: Divider { }
+    if root.constraint-rows.length > 0: HorizontalLayout {
+        padding-left: 9px;
+        Text {
+            text: "Constraints";
+            color: Theme.text;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+    for c in root.constraint-rows: VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 9px;
+            spacing: 6px;
+            // The kinds valid for the picked pair.
+            ComboBox {
+                width: 112px;
+                model: c.kinds;
+                current-value: c.kind;
+                selected(v) => { root.action("constraint." + c.index + ".kind." + v); }
+            }
+            if c.kind == "Concentric": PillButton {
+                label: "Flip";
+                primary: c.flip;
+                clicked => { root.action("constraint." + c.index + ".flip"); }
+            }
+            if c.kind == "Concentric": PillButton {
+                label: "Lock";
+                primary: c.lock;
+                clicked => { root.action("constraint." + c.index + ".lock"); }
+            }
+            Rectangle { }
+            IconButton {
+                icon: "×";
+                destructive: true;
+                clicked => { root.action("constraint." + c.index + ".delete"); }
+            }
+        }
+        if c.kind == "Mate" || c.kind == "Flush": LabeledField {
+            label: c.offset.label;
+            id: c.offset.id;
+            value: c.offset.value;
+            unit: c.offset.unit;
+            enabled: c.offset.enabled;
+            invalid: c.offset.invalid;
+            committed(i, t) => { return root.field-committed(i, t); }
+            edited(i, t) => { root.field-edited(i, t); }
+        }
+        if c.kind == "Angle" || (c.kind == "Concentric" && c.lock): LabeledField {
+            label: c.angle.label;
+            id: c.angle.id;
+            value: c.angle.value;
+            unit: c.angle.unit;
+            enabled: c.angle.enabled;
+            invalid: c.angle.invalid;
+            committed(i, t) => { return root.field-committed(i, t); }
+            edited(i, t) => { root.field-edited(i, t); }
+        }
+    }
+    if root.relation-chips.length > 0: Divider { }
+    if root.relation-chips.length > 0: HorizontalLayout {
+        padding-left: 9px;
+        Text {
+            text: "Relationships";
+            color: Theme.text;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+    RelationsTree {
+        chips: root.relation-chips;
+        hovered(i) => { root.relation-hovered(i); }
+        clicked(i) => { root.relation-clicked(i); }
+        double-clicked(i) => { root.relation-double-clicked(i); }
+        menu(i, x, y) => { root.relation-menu(i, x, y); }
+    }
+    if root.set-rows.length > 0: Divider { }
+    if root.set-rows.length > 0: HorizontalLayout {
+        padding-left: 9px;
+        Text {
+            text: "Set";
+            color: Theme.text;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+        Rectangle { }
+        PillButton {
+            label: "Select set";
+            clicked => { root.action("set.select_root"); }
+        }
+    }
+    for r in root.set-rows: VerticalLayout {
+        if r.header: TouchArea {
+            height: 24px;
+            clicked => { root.action("set.select." + r.node); }
+            Text {
+                x: 9px;
+                text: r.field.label;
+                color: r.current ? Theme.accent : Theme.text;
+                font-weight: r.current ? 650 : 400;
+                vertical-alignment: center;
+            }
+        }
+        if !r.header: LabeledField {
+            label: r.field.label;
+            id: r.field.id;
+            value: r.field.value;
+            unit: r.field.unit;
+            enabled: r.field.enabled;
+            invalid: r.field.invalid;
+            committed(i, t) => { return root.field-committed(i, t); }
+            edited(i, t) => { root.field-edited(i, t); }
+        }
+    }
+}
+
 export component NodeInspector inherits Rectangle {
     in property <string> title;
     in property <string> detail;
     in property <[InspectorField]> fields;
     in property <[EditField]> edit-fields;
+    // The 2D symbol the SVG export draws for the part ("Auto" or one of `symbol-options`, at
+    // `symbol-index`); no options hides the row.
+    in property <[string]> symbol-options;
+    in property <int> symbol-index;
     in property <[SetRow]> set-rows;
     // M8 Constraints section (constrained nodes only).
     in property <[ConstraintRow]> constraint-rows;
-    // M9 E Joint section (jointed nodes only; empty `joint-kind` hides it).
-    in property <string> joint-kind;
-    in property <bool> joint-flip;
-    in property <[EditField]> joint-fields;
     // M6 Beam section: laser fields (laser nodes) or the beam at this optic (`beam-text`).
     in property <[EditField]> beam-fields;
     in property <string> beam-text;
@@ -271,6 +426,11 @@ export component NodeInspector inherits Rectangle {
                 edited(i, t) => { root.field-edited(i, t); }
             }
         }
+        if root.symbol-options.length > 0: SymbolPicker {
+            options: root.symbol-options;
+            index: root.symbol-index;
+            picked(v) => { root.action("node.symbol2d." + v); }
+        }
         if root.beam-laser || root.beam-text != "": Divider { }
         if root.beam-laser || root.beam-text != "": HorizontalLayout {
             padding-left: 9px;
@@ -305,129 +465,248 @@ export component NodeInspector inherits Rectangle {
             padding-left: 9px;
             Note { text: root.beam-text; }
         }
-        if root.joint-kind != "": Divider { }
-        if root.joint-kind != "": JointFields {
-            kind: root.joint-kind;
-            flip: root.joint-flip;
-            fields: root.joint-fields;
+        NodeRelations {
+            set-rows: root.set-rows;
+            constraint-rows: root.constraint-rows;
+            relation-chips: root.relation-chips;
+            relation-hovered(i) => { root.relation-hovered(i); }
+            relation-clicked(i) => { root.relation-clicked(i); }
+            relation-double-clicked(i) => { root.relation-double-clicked(i); }
+            relation-menu(i, x, y) => { root.relation-menu(i, x, y); }
             action(id) => { root.action(id); }
             field-committed(id, text) => { return root.field-committed(id, text); }
             field-edited(id, text) => { root.field-edited(id, text); }
         }
-        if root.constraint-rows.length > 0: Divider { }
-        if root.constraint-rows.length > 0: HorizontalLayout {
+    }
+}
+
+// A section caption of the Properties dock ("PLACEMENT").
+component DockCaption inherits Text {
+    color: Theme.text-tertiary;
+    font-size: Theme.font-caption;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    height: 26px;
+    vertical-alignment: bottom;
+}
+
+// Properties dock for a part (final studio mockup): name, library id and category, a problem
+// chip, then Placement, 2D Diagram, Part actions and the part-type fields below.
+export component PropertiesDock inherits Rectangle {
+    in property <string> title;
+    // "library-id · category".
+    in property <string> part-line;
+    // The part's worst Setup Preflight issue; level 1 problem, 2 warning.
+    in property <string> warning;
+    in property <int> warning-level;
+    in property <bool> hidden;
+    in property <bool> locked;
+    in property <[InspectorField]> fields;
+    in property <[EditField]> edit-fields;
+    in property <[string]> symbol-options;
+    in property <int> symbol-index;
+    in property <[SetRow]> set-rows;
+    in property <[ConstraintRow]> constraint-rows;
+    in property <[EditField]> beam-fields;
+    in property <string> beam-text;
+    in property <bool> beam-laser;
+    in property <bool> beam-on;
+    in property <string> error;
+    in property <[RelationChip]> relation-chips;
+    callback relation-hovered(int);
+    callback relation-clicked(int);
+    callback relation-double-clicked(int);
+    callback relation-menu(int, length, length);
+    callback action(string /* id */);
+    callback field-committed(string /* id */, string /* text */) -> bool;
+    callback field-edited(string /* id */, string /* text */);
+
+    VerticalLayout {
+        padding: 14px;
+        padding-top: 8px;
+        spacing: 4px;
+        DockCaption { text: "PROPERTIES"; }
+        TextField {
+            id: "node.name";
+            value: root.title;
+            plain: true;
+            stretch: true;
+            font-size: Theme.font-title;
+            font-weight: 650;
+            committed(i, t) => { return root.field-committed(i, t); }
+        }
+        HorizontalLayout {
             padding-left: 9px;
             Text {
-                text: "Constraints";
-                color: Theme.text;
-                font-weight: 650;
-                vertical-alignment: center;
+                text: root.part-line;
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                overflow: elide;
             }
         }
-        for c in root.constraint-rows: VerticalLayout {
+        if root.warning != "": HorizontalLayout {
+            padding-left: 4px;
+            alignment: start;
+            Rectangle {
+                height: 22px;
+                width: chip-row.preferred-width;
+                border-radius: 11px;
+                background: (root.warning-level == 1 ? Theme.danger : Theme.warning).with-alpha(0.16);
+                chip-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: root.warning-level == 1 ? Theme.danger : Theme.warning;
+                        }
+                    }
+                    Text {
+                        text: root.warning;
+                        color: root.warning-level == 1 ? Theme.danger : Theme.warning;
+                        font-size: Theme.font-caption;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        if root.error != "": ErrorBanner {
+            text: root.error;
+            dismiss => { root.action("inspector.dismiss_error"); }
+        }
+
+        DockCaption { text: "PLACEMENT"; }
+        for f in root.edit-fields: VerticalLayout {
+            if f.id == "node.x" || f.id == "node.y" || f.id == "node.rotation": LabeledField {
+                label: f.label;
+                id: f.id;
+                value: f.value;
+                unit: f.unit;
+                enabled: f.enabled;
+                invalid: f.invalid;
+                committed(i, t) => { return root.field-committed(i, t); }
+                edited(i, t) => { root.field-edited(i, t); }
+            }
+        }
+
+        if root.symbol-options.length > 0: DockCaption { text: "2D DIAGRAM"; }
+        if root.symbol-options.length > 0: SymbolPicker {
+            label: "Symbol";
+            padding-left: 0;
+            options: root.symbol-options;
+            index: root.symbol-index;
+            picked(v) => { root.action("node.symbol2d." + v); }
+        }
+
+        DockCaption { text: "PART"; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            PillButton { label: root.hidden ? "Show" : "Hide"; clicked => { root.action("view.hide"); } }
+            PillButton { label: root.locked ? "Unlock" : "Lock"; primary: root.locked; clicked => { root.action("tool.ground"); } }
+            PillButton { label: "Duplicate"; clicked => { root.action("edit.duplicate"); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            PillButton { label: "Connectors"; clicked => { root.action("part.connectors"); } }
+            PillButton { label: "Delete"; destructive: true; clicked => { root.action("selection.delete"); } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            PillButton { label: "Edit in 2D Diagram"; clicked => { root.action("workspace.diagram"); } }
+        }
+
+        // Part-type fields: the laser or the beam here, then the rest of the part.
+        if root.beam-laser || root.beam-text != "": HorizontalLayout {
+            DockCaption { text: root.beam-laser ? "LASER" : "BEAM"; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: end;
+                if root.beam-laser: PillButton {
+                    label: root.beam-on ? "Laser on" : "Laser off";
+                    primary: root.beam-on;
+                    clicked => { root.action("beam.toggle"); }
+                }
+            }
+        }
+        for f in root.beam-fields: LabeledField {
+            label: f.label;
+            id: f.id;
+            value: f.value;
+            unit: f.unit;
+            enabled: f.enabled;
+            invalid: f.invalid;
+            committed(i, t) => { return root.field-committed(i, t); }
+            edited(i, t) => { root.field-edited(i, t); }
+        }
+        if root.beam-text != "": Note { text: root.beam-text; }
+        if root.beam-laser || root.beam-text != "": HorizontalLayout {
+            alignment: start;
+            PillButton { label: "Beam profile…"; clicked => { root.action("view.beam_profile"); } }
+        }
+
+        DockCaption { text: "DETAILS"; }
+        for f in root.edit-fields: VerticalLayout {
+            if f.id != "node.x" && f.id != "node.y" && f.id != "node.rotation" && f.id != "node.note": LabeledField {
+                label: f.label;
+                id: f.id;
+                value: f.value;
+                unit: f.unit;
+                enabled: f.enabled;
+                invalid: f.invalid;
+                committed(i, t) => { return root.field-committed(i, t); }
+                edited(i, t) => { root.field-edited(i, t); }
+            }
+        }
+        for field in root.fields: VerticalLayout {
+            if field.label == "Description": Note { text: field.value; }
+            if field.label == "Page" || field.label == "CAD PDF" || field.label == "STEP": Rectangle {
+                height: 26px;
+                Field { width: parent.width; label: field.label == "Page" ? "Product page" : field.label; value: "Open ↗"; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.action("open.url:" + field.value); }
+                }
+            }
+            if field.label != "Description" && field.label != "Page" && field.label != "CAD PDF" && field.label != "STEP": Field {
+                label: field.label;
+                value: field.value;
+            }
+        }
+        for f in root.edit-fields: VerticalLayout {
             spacing: 2px;
-            HorizontalLayout {
-                padding-left: 9px;
-                spacing: 6px;
-                // The kinds valid for the picked pair.
-                ComboBox {
-                    width: 112px;
-                    model: c.kinds;
-                    current-value: c.kind;
-                    selected(v) => { root.action("constraint." + c.index + ".kind." + v); }
-                }
-                if c.kind == "Concentric": PillButton {
-                    label: "Flip";
-                    primary: c.flip;
-                    clicked => { root.action("constraint." + c.index + ".flip"); }
-                }
-                if c.kind == "Concentric": PillButton {
-                    label: "Lock";
-                    primary: c.lock;
-                    clicked => { root.action("constraint." + c.index + ".lock"); }
-                }
-                Rectangle { }
-                IconButton {
-                    icon: "×";
-                    destructive: true;
-                    clicked => { root.action("constraint." + c.index + ".delete"); }
-                }
-            }
-            if c.kind == "Mate" || c.kind == "Flush": LabeledField {
-                label: c.offset.label;
-                id: c.offset.id;
-                value: c.offset.value;
-                unit: c.offset.unit;
-                enabled: c.offset.enabled;
-                invalid: c.offset.invalid;
-                committed(i, t) => { return root.field-committed(i, t); }
-                edited(i, t) => { root.field-edited(i, t); }
-            }
-            if c.kind == "Angle" || (c.kind == "Concentric" && c.lock): LabeledField {
-                label: c.angle.label;
-                id: c.angle.id;
-                value: c.angle.value;
-                unit: c.angle.unit;
-                enabled: c.angle.enabled;
-                invalid: c.angle.invalid;
-                committed(i, t) => { return root.field-committed(i, t); }
-                edited(i, t) => { root.field-edited(i, t); }
-            }
-        }
-        if root.relation-chips.length > 0: Divider { }
-        if root.relation-chips.length > 0: HorizontalLayout {
-            padding-left: 9px;
-            Text {
-                text: "Relationships";
-                color: Theme.text;
-                font-weight: 650;
-                vertical-alignment: center;
-            }
-        }
-        RelationsTree {
-            chips: root.relation-chips;
-            hovered(i) => { root.relation-hovered(i); }
-            clicked(i) => { root.relation-clicked(i); }
-            double-clicked(i) => { root.relation-double-clicked(i); }
-            menu(i, x, y) => { root.relation-menu(i, x, y); }
-        }
-        if root.set-rows.length > 0: Divider { }
-        if root.set-rows.length > 0: HorizontalLayout {
-            padding-left: 9px;
-            Text {
-                text: "Set";
-                color: Theme.text;
-                font-weight: 650;
-                vertical-alignment: center;
-            }
-            Rectangle { }
-            PillButton {
-                label: "Select set";
-                clicked => { root.action("set.select_root"); }
-            }
-        }
-        for r in root.set-rows: VerticalLayout {
-            if r.header: TouchArea {
+            if f.id == "node.note": Text {
+                text: f.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
                 height: 24px;
-                clicked => { root.action("set.select." + r.node); }
-                Text {
-                    x: 9px;
-                    text: r.field.label;
-                    color: r.current ? Theme.accent : Theme.text;
-                    font-weight: r.current ? 650 : 400;
-                    vertical-alignment: center;
-                }
+                vertical-alignment: center;
             }
-            if !r.header: LabeledField {
-                label: r.field.label;
-                id: r.field.id;
-                value: r.field.value;
-                unit: r.field.unit;
-                enabled: r.field.enabled;
-                invalid: r.field.invalid;
+            if f.id == "node.note": TextField {
+                id: f.id;
+                value: f.value;
+                multiline: true;
+                stretch: true;
                 committed(i, t) => { return root.field-committed(i, t); }
                 edited(i, t) => { root.field-edited(i, t); }
             }
+        }
+        NodeRelations {
+            set-rows: root.set-rows;
+            constraint-rows: root.constraint-rows;
+            relation-chips: root.relation-chips;
+            relation-hovered(i) => { root.relation-hovered(i); }
+            relation-clicked(i) => { root.relation-clicked(i); }
+            relation-double-clicked(i) => { root.relation-double-clicked(i); }
+            relation-menu(i, x, y) => { root.relation-menu(i, x, y); }
+            action(id) => { root.action(id); }
+            field-committed(id, text) => { return root.field-committed(id, text); }
+            field-edited(id, text) => { root.field-edited(id, text); }
         }
     }
 }

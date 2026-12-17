@@ -1,0 +1,26 @@
+id = "generic:cavity-62"
+name = "Optical Reference Cavity (generic), 62 mm beam height"
+category = "optics/cavities"
+tags = ["generic", "62 mm beam height"]
+
+[geometry]
+kind = "parametric"
+generator = "modulator_box"
+params = { length = 150, width = 60, height = 95, axis_height = 62 }
+
+[[connectors]]
+name = "seat"
+kind = "hole_grid_seat"
+frame = { origin = [0, 0, 0], z = [0, 0, -1], x = [1, 0, 0] }
+
+[[optical_ports]]
+name = "in"
+kind = "mirror"   # input mirror: the reflected beam returns for the PDH error signal
+clear_aperture = 4
+frame = { origin = [0, -75, 62], z = [0, 1, 0], x = [1, 0, 0] }
+
+[[optical_ports]]
+name = "out"
+kind = "mirror"   # the 852 nm line locks from this end
+clear_aperture = 4
+frame = { origin = [0, 75, 62], z = [0, 1, 0], x = [1, 0, 0] }

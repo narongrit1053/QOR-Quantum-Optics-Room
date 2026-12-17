@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use lab_app::bom_rows::{rows, to_csv};
 use lab_catalog::Catalog;
 use lab_core::glam::EulerRot;
-use lab_core::model::{Attach, Document, Parent, Shape};
+use lab_core::model::{Attach, Document, Parent, Shape, SvgTheme};
 use lab_core::LoadReport;
 use serde_json::json;
 
@@ -19,7 +19,8 @@ usage:
   labsetup-cli bom      <project> [-o out.csv]
   labsetup-cli validate <project> [--physics]
                         (--physics also lists beam and placement problems, as the Setup Preflight panel)
-  labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]
+  labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels] [--symbols]
+                        [--theme light|dark|bw] [--no-crop] [--arrows]
                         (top view with beams, scale bar and legend; no GPU needed)
   labsetup-cli export-modes <project> -o modes.json
                         (optical modes, elements in beam order and unitary matrix as JSON)
@@ -40,7 +41,7 @@ enum Cmd {
     List { path: PathBuf, json: bool },
     Bom { path: PathBuf, out: Option<PathBuf> },
     Validate { path: PathBuf, physics: bool },
-    ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool },
+    ExportSvg { path: PathBuf, out: PathBuf, holes: bool, labels: bool, symbols: bool, theme: Option<SvgTheme>, crop: bool, arrows: bool },
     ExportModes { path: PathBuf, out: PathBuf },
     Diff { a: PathBuf, b: PathBuf, json: bool },
     Catalog { search: Option<String> },
@@ -118,7 +119,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     let mut path = None;
     let mut path_b = None;
-    let (mut holes, mut no_labels) = (false, false);
+    let (mut holes, mut no_labels, mut symbols) = (false, false, false);
+    let (mut theme, mut no_crop, mut arrows) = (None, false, false);
     let mut json = false;
     let mut physics = false;
     let mut out = None;
@@ -129,6 +131,17 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--json" if matches!(cmd.as_str(), "info" | "list" | "diff") => json = true,
             "--holes" if cmd == "export-svg" => holes = true,
             "--no-labels" if cmd == "export-svg" => no_labels = true,
+            "--symbols" if cmd == "export-svg" => symbols = true,
+            "--no-crop" if cmd == "export-svg" => no_crop = true,
+            "--arrows" if cmd == "export-svg" => arrows = true,
+            "--theme" if cmd == "export-svg" => {
+                theme = Some(match it.next().map(String::as_str) {
+                    Some("light") => SvgTheme::Light,
+                    Some("dark") => SvgTheme::Dark,
+                    Some("bw" | "black-white") => SvgTheme::BlackWhite,
+                    _ => return Err("--theme needs light, dark or bw".into()),
+                })
+            }
             "--physics" if cmd == "validate" => physics = true,
             "-o" | "--output" if matches!(cmd.as_str(), "bom" | "export-svg" | "export-modes") => {
                 out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?))
@@ -148,7 +161,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         "list" => Cmd::List { path: need(path)?, json },
         "bom" => Cmd::Bom { path: need(path)?, out },
         "validate" => Cmd::Validate { path: need(path)?, physics },
-        "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels },
+        "export-svg" => Cmd::ExportSvg { path: need(path)?, out: out.ok_or("'export-svg' needs -o <file.svg>")?, holes, labels: !no_labels, symbols, theme, crop: !no_crop, arrows },
         "export-modes" => Cmd::ExportModes { path: need(path)?, out: out.ok_or("'export-modes' needs -o <file.json>")? },
         "diff" => Cmd::Diff { a: path.ok_or("'diff' needs two project files")?, b: path_b.ok_or("'diff' needs a second project file")?, json },
         "catalog" => Cmd::Catalog { search },
@@ -353,11 +366,21 @@ fn run(cmd: Cmd) -> Result<u8, String> {
                 None => print!("{csv}"),
             }
         }
-        Cmd::ExportSvg { path, out, holes, labels } => {
+        Cmd::ExportSvg { path, out, holes, labels, symbols, theme, crop, arrows } => {
             let (doc, _) = load(&path)?;
             let catalog = catalog();
             let trace = lab_optics::trace_document(&doc, &|id: &str| catalog.get(id).cloned());
-            let svg = lab_app::svg::top_view_svg(&doc, &catalog, &trace, lab_app::svg::SvgOptions { holes, labels });
+            let svg = lab_app::svg::top_view_svg(&doc, &catalog, &trace, {
+                // The project's saved export settings (mode, adjustments); the flags only switch things on or labels off.
+                let mut options = lab_app::svg::SvgOptions::from(&doc.svg_export);
+                options.holes |= holes;
+                options.symbols |= symbols;
+                options.labels &= labels;
+                options.theme = theme.unwrap_or(options.theme);
+                options.crop &= crop;
+                options.arrows |= arrows;
+                options
+            });
             lab_file::atomic_write(&out, svg.as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("wrote {}", out.display());
         }
@@ -456,12 +479,21 @@ mod tests {
         assert!(parse(&args("bom x --physics")).is_err());
         assert_eq!(
             parse(&args("export-svg p -o o.svg --holes")),
-            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: true, labels: true })
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: true, labels: true, symbols: false, theme: None, crop: true, arrows: false })
         );
         assert_eq!(
             parse(&args("export-svg p -o o.svg --no-labels")),
-            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false })
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: false, symbols: false, theme: None, crop: true, arrows: false })
         );
+        assert_eq!(
+            parse(&args("export-svg p -o o.svg --symbols")),
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: true, symbols: true, theme: None, crop: true, arrows: false })
+        );
+        assert_eq!(
+            parse(&args("export-svg p -o o.svg --theme dark --no-crop --arrows")),
+            Ok(Cmd::ExportSvg { path: "p".into(), out: "o.svg".into(), holes: false, labels: true, symbols: false, theme: Some(SvgTheme::Dark), crop: false, arrows: true })
+        );
+        assert!(parse(&args("export-svg p -o o.svg --theme pink")).is_err());
         assert!(parse(&args("export-svg p")).is_err());
         assert_eq!(parse(&args("export-modes p -o modes.json")), Ok(Cmd::ExportModes { path: "p".into(), out: "modes.json".into() }));
         assert!(parse(&args("export-modes p")).is_err());

@@ -99,7 +99,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             let a = a.borrow();
             let prev = current_sel(&a.session);
             multi_select::scene_row_click(&a.session.doc, &prev, kind, id, ctrl, shift, || {
-                (0..m.scene.row_count()).filter_map(|i| m.scene.row_data(i)).map(|r| (r.kind, r.id)).collect()
+                (0..m.dock_rows.row_count()).filter_map(|i| m.dock_rows.row_data(i)).map(|r| (r.kind, r.id)).collect()
             })
         }) else {
             return;
@@ -230,12 +230,16 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     ui.set_show_builtin_parts(app.settings.show_builtin_parts);
     ui_models::fill_presets(models, preset_rows(app.units()));
     ui_models::fill_scene(models, scene_rows(&session.doc, session.selection, &session.extra, &app.scene_collapsed));
+    crate::scene_dock::fill(app, models);
+    crate::bottom_dock::fill(ui, app);
     crate::relations::fill(ui, &session.doc, session.selection);
+    if ui.get_workspace() == 1 {
+        crate::diagram::refresh(ui, app);
+    }
 }
 
 /// The inspector for the current selection, including every choice property.
 fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
-    crate::joint::fill(ui, app, models);
     let doc = &app.session.doc;
     let units = app.units();
     let kind = match app.session.selection {
@@ -243,8 +247,23 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
             Some(node) => {
                 let holes = doc.root_platform(id).and_then(|p| doc.platform(p)).map(|p| app.holes_for(p));
                 ui_models::fill_node(ui, models, node_view(doc, &app.catalog, node, holes.as_deref(), units));
+                let category = app.catalog.get(&node.part).map_or(String::new(), |d| d.category.clone());
+                ui.set_part_line(if category.is_empty() { node.part.clone() } else { format!("{} · {category}", node.part) }.into());
+                let (warning, level) = crate::scene_dock::issue(app, id).unwrap_or_default();
+                ui.set_part_warning(warning.into());
+                ui.set_part_warning_level(level);
+                ui.set_part_hidden(app.hidden.contains(&id));
+                ui.set_part_locked(node.locked);
                 ui_models::sync(&models.constraint_rows, crate::constrain::rows(node, units));
                 crate::beams::fill(ui, app, models, id);
+                // The 2D symbol list: only for catalog parts (a plain box has no symbol).
+                let part = matches!(node.shape, lab_core::Shape::Part);
+                let choices: Vec<slint::SharedString> = if part { lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect() } else { Vec::new() };
+                ui.set_symbol_options(slint::ModelRc::new(slint::VecModel::from(choices)));
+                // Where the part's symbol sits in that list (0 is Auto), set on every refresh.
+                let picked = node.symbol_2d.as_deref().and_then(lab_app::svg_symbols::symbol).map_or(lab_app::svg_symbols::AUTO, |s| s.name.as_str());
+                let index = lab_app::svg_symbols::symbol_choices().iter().position(|c| *c == picked).unwrap_or(0);
+                ui.set_symbol_index(index as i32);
                 1
             }
             None => 0,
@@ -271,7 +290,7 @@ pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiMo
     app.borrow_mut().update_hole_cache();
     crate::beams::retrace(&mut app.borrow_mut());
     refresh_all(ui, &app.borrow(), models);
-    if ui.get_parts_open() {
+    if ui.get_bottom_open() {
         crate::parts_panel::refresh(ui, app);
     }
 }
@@ -380,9 +399,6 @@ pub fn close_sheet(ui: &AppWindow, app: &mut AppState) {
 // ── Edit pipeline ──────────────────────────────────────────────────────────────────────────
 
 fn on_field_committed(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, id: &str, text: &str) -> bool {
-    if id.starts_with("joint.") {
-        return crate::joint::field_committed(ui, app, models, id, text);
-    }
     if id.starts_with("cpanel.") {
         return crate::constrain::panel_field(ui, app, models, id, text);
     }
@@ -436,6 +452,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             };
             a.send(ViewportRequest::Frame(target));
         }
+        "view.focus" => ui.set_focus_mode(!ui.get_focus_mode()),
         "view.blueprint" => {
             let on = !ui.get_blueprint();
             ui.set_blueprint(on);
@@ -569,6 +586,16 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
         }
         "view.beam_profile" => crate::profile_panel::open(ui, app),
+        "part.connectors" => {
+            let a = app.borrow();
+            let part = match a.session.selection {
+                Some(SelectionTarget::Node(id)) => a.session.doc.node(id).map(|n| n.part.clone()),
+                _ => None,
+            };
+            if let Some(part) = part {
+                crate::wizard::open(ui, &a, &part);
+            }
+        }
         "view.parts_list" => crate::parts_panel::open(ui, app),
         "view.frame_selection" => app.borrow().send(ViewportRequest::Frame(FrameTarget::Selection)),
         "view.isolate" => {
@@ -605,10 +632,16 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             a.send(ViewportRequest::SetHidden(Vec::new()));
             a.send(ViewportRequest::IsolateNodes(None));
             a.send(ViewportRequest::Isolate(None));
+            crate::scene_dock::fill(&a, models);
         }
         "view.part_box" => {
             // Opens the part box with the Constrain Components panel (POLA-147).
             run_action(ui, app, models, "tool.constrain");
+        }
+        "scene.show_mounts" => {
+            let mut a = app.borrow_mut();
+            a.show_mounts = !a.show_mounts;
+            crate::scene_dock::fill(&a, models);
         }
         "view.hide" => {
             let mut a = app.borrow_mut();
@@ -627,6 +660,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
             let ids = a.hidden.iter().copied().collect();
             a.send(ViewportRequest::SetHidden(ids));
+            crate::scene_dock::fill(&a, models);
         }
         "view.isolate_selection" => {
             let nodes = app.borrow().session.selected_nodes();
@@ -663,6 +697,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             app.borrow().send(ViewportRequest::SetViewMode(ViewMode::Split));
         }
         "palette.open" => ui.set_palette_open(true),
+        "workspace.layout" => crate::diagram::set_workspace(ui, app, false),
+        "workspace.diagram" => crate::diagram::set_workspace(ui, app, true),
+        id if id.starts_with("diagram.") => crate::diagram::ribbon(ui, app, models, &id["diagram.".len()..]),
         "app.settings" => crate::settings_ui::open(ui, &app.borrow()),
         "help.shortcuts" => {
             let rows = crate::actions::ACTIONS
@@ -703,6 +740,13 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
         "help.changelog" => crate::update::show_whats_new(ui),
         "view.preflight" => crate::preflight_panel::open(ui, app),
+        "view.bottom_dock" => {
+            ui.set_bottom_open(!ui.get_bottom_open());
+            if ui.get_bottom_open() {
+                crate::parts_panel::refresh(ui, app);
+                crate::bottom_dock::fill(ui, &app.borrow());
+            }
+        }
         _ if id.starts_with("preflight.select.") => {
             if let Ok(i) = id["preflight.select.".len()..].parse() {
                 crate::preflight_panel::select(ui, app, models, i);
@@ -730,13 +774,12 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 app.borrow().send(ViewportRequest::ClearProbes(Some(i)));
             }
         }
-        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.joint" | "tool.probe" => {
+        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.probe" => {
             let (index, tool) = match id {
                 "tool.move" => (1, Tool::Move),
                 "tool.rotate" => (2, Tool::Rotate),
                 "tool.measure" => (3, Tool::Measure),
                 "tool.constrain" => (4, Tool::Constrain),
-                "tool.joint" => (5, Tool::Joint),
                 "tool.probe" => (6, Tool::Probe),
                 _ => (0, Tool::Select),
             };
@@ -745,7 +788,6 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
-            crate::joint::reset(ui, app, models, tool == Tool::Joint);
             match tool {
                 Tool::Measure => set_hint(ui, "Click the first point"),
                 // Cards follow committed edits; during a gizmo drag they update on release.
@@ -859,9 +901,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
         }
         _ if id.starts_with("file.") => files::handle_file_action(ui, app, models, id),
-        "tool.ground" => crate::joint::ground(ui, app, models),
-        "tool.rigid_group" => crate::joint::rigid(ui, app, models),
-        _ if id.starts_with("joint.") => crate::joint::action(ui, app, models, id),
+        "tool.ground" => crate::constrain::ground(ui, app, models),
         _ if id.starts_with("cpanel.") => crate::constrain::panel_action(ui, app, models, id),
         _ if id.starts_with("relation.") => crate::relations::run(ui, app, models, id),
         _ if id.starts_with("constraint.") => {

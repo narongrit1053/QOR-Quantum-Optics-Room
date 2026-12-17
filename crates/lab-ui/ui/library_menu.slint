@@ -9,7 +9,7 @@ import { EditState, DragState } from "fields.slint";
 import { Icon } from "icons.slint";
 
 // Press-and-drag on one part (the sidebar row's logic). kind: 0 move, 1 drop, 2 cancel.
-component PartTouch inherits TouchArea {
+export component PartTouch inherits TouchArea {
     callback drag(int, length, length);
     callback menu(length, length);
     mouse-cursor: grab;

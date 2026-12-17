@@ -1,103 +1,264 @@
-// "Catalog…" (POLA-173, POLA-193): browse the catalog book, pick parts into a list, then
-// download and import the whole list. Filtering and the list live in Rust (catalog_book.rs).
+// "Catalog…" (POLA-173, POLA-193): find parts, collect them into a list, then download and import
+// the list. One task, one primary action. Filtering and the list live in Rust (catalog_book.rs).
+//
+//  ┌ Catalog  20 757 parts ─────────────────── Update  × ┐  header 48
+//  │ [Search parts…              ] [All ▾] [List|Grid]   │  toolbar 48
+//  │ results (stretch)            │ detail (natural)     │
+//  │                              ├──────────────────────┤
+//  │                              │ To import (n)        │  right column 300
+//  ├──────────────────────────────┴──────────────────────┤
+//  │ Clear list                    [Download & import (n)]│  footer 56
+//  └─────────────────────────────────────────────────────┘
 
 import { LineEdit, ComboBox, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PillButton, IconButton } from "components.slint";
+import { PillButton, IconButton, SegmentedControl, Spinner } from "components.slint";
 import { CatalogRow } from "types.slint";
 
-// Product image; the neutral background is the placeholder while loading, offline or undecodable.
-component Thumb inherits Rectangle {
+component Divider inherits Rectangle {
+    background: Theme.hairline;
+}
+
+// Flat text button for secondary actions (Update, Clear list).
+component GhostButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 32px;
+    preferred-width: label-text.preferred-width + 24px;
+    border-radius: Theme.radius-control;
+    background: touch.has-hover && root.enabled ? Theme.control-hover : transparent;
+    label-text := Text {
+        text: root.label;
+        color: root.enabled ? Theme.text-secondary : Theme.text-tertiary;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// "In library" (neutral) or "No STEP" (warning).
+component Chip inherits Rectangle {
+    in property <string> text;
+    property <bool> warn: root.text == "No STEP";
+    height: 20px;
+    width: chip-text.preferred-width + 16px;
+    border-radius: 10px;
+    background: Theme.chip-bg;
+    border-width: root.warn ? 1px : 0px;
+    border-color: Theme.warning.with-alpha(0.5);
+    chip-text := Text {
+        text: root.text;
+        color: root.warn ? Theme.warning : Theme.text-secondary;
+        font-size: Theme.font-caption;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Product image; the neutral fill is the placeholder while loading, offline or undecodable.
+component Picture inherits Rectangle {
     in property <image> source;
-    background: Theme.control-hover;
-    border-radius: 4px;
+    background: Theme.control-bg;
+    border-radius: Theme.radius-control;
     clip: true;
     Image {
-        width: parent.width;
-        height: parent.height;
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
         source: root.source;
         image-fit: contain;
     }
 }
 
-component Tile inherits Rectangle {
+// Text link that opens a URL.
+component LinkText inherits Text {
+    callback activate();
+    color: link-touch.has-hover ? Theme.text : Theme.accent-text;
+    font-size: Theme.font-caption;
+    link-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
+}
+
+// One result in List view: 44px, selected = accent-soft fill plus a 3px accent bar.
+component ResultLine inherits Rectangle {
     in property <CatalogRow> item;
-    callback clicked();
+    callback pick();
     callback add();
-    border-radius: 6px;
-    background: item.selected ? Theme.accent-soft : touch.has-hover ? Theme.control-hover : transparent;
-    touch := TouchArea {
-        clicked => { root.clicked(); }
-        double-clicked => { root.clicked(); root.add(); }
-    }
-    VerticalLayout {
-        padding: 6px;
-        spacing: 4px;
-        Thumb { height: 140px; source: item.thumb; }
-        Text {
-            text: item.part;
-            color: Theme.text;
-            font-size: Theme.font-body;
-            font-weight: 600;
-            overflow: elide;
-        }
-        Text {
-            text: item.name;
-            color: Theme.text-secondary;
-            font-size: Theme.font-caption;
-            overflow: elide;
-        }
-        Text {
-            text: item.badge;
-            color: item.badge == "No STEP" ? Theme.warning : Theme.accent-text;
-            font-size: Theme.font-caption;
-        }
-    }
-}
-
-component RowView inherits Rectangle {
-    in property <CatalogRow> item;
-    callback clicked();
     height: 44px;
-    border-radius: 4px;
-    background: item.selected ? Theme.accent-soft : touch.has-hover ? Theme.control-hover : transparent;
-    touch := TouchArea { clicked => { root.clicked(); } }
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 8px;
-        Thumb { width: 40px; height: 40px; y: 2px; source: item.thumb; }
-        Text {
-            text: item.part;
-            width: 110px;
-            color: Theme.text;
-            font-size: Theme.font-body;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
+    background: root.item.selected ? Theme.accent-soft : touch.has-hover ? Theme.control-hover : transparent;
+    touch := TouchArea {
+        clicked => { root.pick(); }
+        double-clicked => { root.pick(); root.add(); }
+        if root.item.selected: Rectangle {
+            x: 0px;
+            width: 3px;
+            height: 100%;
+            background: Theme.accent;
         }
-        Text {
-            text: item.name;
-            horizontal-stretch: 1;
-            color: Theme.text-secondary;
-            font-size: Theme.font-body;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if item.badge != "": Text {
-            text: item.badge;
-            color: item.badge == "No STEP" ? Theme.warning : Theme.accent-text;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 16px;
+            Picture {
+                width: 32px;
+                height: 32px;
+                y: 6px;
+                source: root.item.thumb;
+            }
+            Text {
+                width: 120px;
+                text: root.item.part;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.name;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.item.badge != "": VerticalLayout {
+                alignment: center;
+                Chip { text: root.item.badge; }
+            }
+            // Fixed slot so the chip does not move when the + appears.
+            Rectangle {
+                width: 32px;
+                if touch.has-hover && root.item.badge != "No STEP": IconButton {
+                    y: 6px;
+                    icon: "+";
+                    size: 32px;
+                    icon-size: 14px;
+                    clicked => { root.pick(); root.add(); }
+                }
+            }
         }
     }
 }
 
-component Link inherits PillButton {
-    in property <string> url;
-    callback open(string);
-    enabled: root.url != "";
-    clicked => { root.open(root.url); }
+// One result in Grid view: 148 × 184.
+component ResultTile inherits Rectangle {
+    in property <CatalogRow> item;
+    callback pick();
+    callback add();
+    width: 148px;
+    height: 184px;
+    border-radius: Theme.radius-panel;
+    background: root.item.selected ? Theme.accent-soft : touch.has-hover ? Theme.control-hover : transparent;
+    border-width: root.item.selected ? 1px : 0px;
+    border-color: Theme.accent;
+    touch := TouchArea {
+        clicked => { root.pick(); }
+        double-clicked => { root.pick(); root.add(); }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Rectangle {
+                height: 112px;
+                Picture {
+                    width: 100%;
+                    height: 100%;
+                    source: root.item.thumb;
+                }
+                if root.item.badge != "": Chip {
+                    x: parent.width - self.width - 4px;
+                    y: 4px;
+                    text: root.item.badge;
+                }
+                if touch.has-hover && root.item.badge != "No STEP": IconButton {
+                    x: parent.width - self.width - 4px;
+                    y: parent.height - self.height - 4px;
+                    icon: "+";
+                    size: 28px;
+                    icon-size: 14px;
+                    active: true;
+                    clicked => { root.pick(); root.add(); }
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: root.item.part;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.item.name;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+// One part in the To-import list: 32px, × on hover.
+component PickedLine inherits Rectangle {
+    in property <CatalogRow> item;
+    callback pick();
+    callback remove();
+    height: 32px;
+    background: root.item.selected ? Theme.accent-soft : touch.has-hover ? Theme.control-hover : transparent;
+    touch := TouchArea {
+        clicked => { root.pick(); }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 8px;
+            Text {
+                text: root.item.part;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.name;
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                width: 24px;
+                if touch.has-hover: IconButton {
+                    y: 4px;
+                    icon: "×";
+                    size: 24px;
+                    icon-size: 12px;
+                    destructive: true;
+                    clicked => { root.remove(); }
+                }
+            }
+        }
+    }
+}
+
+// Centred muted message for empty areas.
+component Muted inherits Text {
+    color: Theme.text-tertiary;
+    font-size: Theme.font-body;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    wrap: word-wrap;
 }
 
 export component CatalogBook inherits Rectangle {
@@ -121,254 +282,428 @@ export component CatalogBook inherits Rectangle {
     in property <string> update-status;
     in property <string> hint;
     // verbs: search(text), category(index), select(part), add, remove(part), clear, link(url), import, close,
-    // update, cancel-update.
+    // update, cancel-update, folder.
     callback cmd(string /* verb */, string /* arg */);
     // List or Grid; outside the `if root.open` so the choice lasts the session.
     in-out property <bool> grid;
 
-    visible: root.open;
-    background: Theme.scrim;
+    // Index of the last row picked in `rows` / `list`. Rust keeps the selection by part number; these
+    // only serve the arrow keys and the detail picture (the rows carry the thumbnails).
+    property <int> row-pick: -1;
+    property <int> list-pick: -1;
+    property <int> current: root.part != "" && root.rows[root.row-pick].part == root.part ? root.row-pick : -1;
+    property <image> picture: root.current >= 0 ? root.rows[root.current].thumb
+        : root.part != "" && root.list[root.list-pick].part == root.part ? root.list[root.list-pick].thumb
+        : root.no-picture;
+    property <image> no-picture;
+    // List view scroll position and height, for keeping the arrow-key selection in view.
+    property <length> list-y;
+    property <length> list-h;
+    property <length> line-h: 44px;
+    property <bool> searching: false;
+    property <bool> can-add: root.part != "" && root.step-url != "" && !root.listed;
 
-    if root.open: TouchArea {
-        scroll-event(event) => { accept }
+    function pick-row(i: int) {
+        root.row-pick = i;
+        root.cmd("select", root.rows[i].part);
     }
 
-    if root.open: FocusScope {
-        focus-on-click: false;
-        init => { self.focus(); }
-        key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                root.cmd("close", "");
-            }
-            accept
+    function step(delta: int) {
+        if (root.rows.length == 0) {
+            return;
+        }
+        root.pick-row(max(0, min(root.rows.length - 1, root.current + delta)));
+        if (root.row-pick * root.line-h < -root.list-y) {
+            root.list-y = -root.row-pick * root.line-h;
+        } else if ((root.row-pick + 1) * root.line-h > root.list-h - root.list-y) {
+            root.list-y = root.list-h - (root.row-pick + 1) * root.line-h;
         }
     }
 
+    function add-current() {
+        if (root.can-add) {
+            root.cmd("add", "");
+        }
+    }
+
+    visible: root.open;
+    background: Theme.scrim;
+
+    // Scrim: a click outside the window closes it; the wheel stays here.
+    if root.open: TouchArea {
+        clicked => { root.cmd("close", ""); }
+        scroll-event(event) => { accept }
+    }
+
     if root.open: Rectangle {
-        width: min(root.width - 60px, 1180px);
-        height: root.height - 60px;
+        width: min(root.width - 80px, 980px);
+        height: min(root.height - 80px, 660px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         background: Theme.sheet-bg;
         border-radius: Theme.radius-panel;
         border-width: Theme.border-width;
         border-color: Theme.sheet-border;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.drop-shadow;
+        clip: true;
+
+        // Keeps clicks inside the window from reaching the scrim.
         TouchArea { }
 
-        HorizontalLayout {
-            padding: 16px;
-            spacing: 16px;
+        FocusScope {
+            focus-on-click: false;
+            capture-key-pressed(event) => {
+                if (event.text == Key.UpArrow) {
+                    root.step(-1);
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    root.step(1);
+                    return accept;
+                }
+                reject
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.cmd("close", "");
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    root.add-current();
+                    return accept;
+                }
+                reject
+            }
 
-            // Search and results.
             VerticalLayout {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                spacing: 8px;
-                Text {
-                    text: "Catalog";
-                    color: Theme.text;
-                    font-size: Theme.font-title;
-                    font-weight: 650;
-                }
+                // Header
                 HorizontalLayout {
+                    height: 48px;
+                    padding-left: 16px;
+                    padding-right: 8px;
                     spacing: 8px;
-                    LineEdit {
-                        init => { self.focus(); }
-                        placeholder-text: "Search part, name or description  ( , = or   + = and )";
-                        edited(text) => { root.cmd("search", text); }
-                    }
-                    ComboBox {
-                        width: 200px;
-                        model: root.categories;
-                        current-index <=> root.category;
-                        selected(v) => { root.cmd("category", root.category); }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
                     Text {
-                        text: root.loading ? "" : root.count;
+                        text: "Catalog";
+                        color: Theme.text;
+                        font-size: Theme.font-title;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                    }
+                    Text {
                         horizontal-stretch: 1;
+                        text: root.loading ? "" : root.count;
                         color: Theme.text-tertiary;
                         font-size: Theme.font-caption;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
-                    PillButton { label: "List"; primary: !root.grid; clicked => { root.grid = false; } }
-                    PillButton { label: "Grid"; primary: root.grid; clicked => { root.grid = true; } }
-                    PillButton {
-                        // Fixed width: List and Grid must not shift when the label changes.
-                        width: 118px;
-                        label: root.updating ? "Cancel" : "Update catalog";
-                        enabled: !root.loading;
-                        clicked => { root.cmd(root.updating ? "cancel-update" : "update", ""); }
-                    }
-                }
-                Text {
-                    text: root.update-status;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    wrap: word-wrap;
-                }
-                if root.hint != "": Text {
-                    text: root.hint;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    wrap: word-wrap;
-                }
-                if root.loading: Text {
-                    vertical-stretch: 1;
-                    text: "Loading catalog…";
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-body;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                if !root.loading && root.empty: VerticalLayout {
-                    vertical-stretch: 1;
-                    alignment: center;
-                    spacing: 10px;
-                    Text {
-                        text: "No catalogs yet. Put a catalog .json file in the catalogs folder.";
-                        color: Theme.text-tertiary;
-                        font-size: Theme.font-body;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
+                    VerticalLayout {
                         alignment: center;
-                        PillButton { label: "Open catalogs folder"; primary: true; clicked => { root.cmd("folder", ""); } }
-                    }
-                }
-                if !root.loading && !root.empty && !root.grid: ListView {
-                    vertical-stretch: 1;
-                    for row in root.rows: RowView {
-                        item: row;
-                        clicked => { root.cmd("select", row.part); }
-                    }
-                }
-                if !root.loading && !root.empty && root.grid: ScrollView {
-                    property <length> tile-w: 160px;
-                    property <length> tile-h: 220px;
-                    property <int> cols: max(1, floor(self.visible-width / self.tile-w));
-                    vertical-stretch: 1;
-                    content-height: ceil(root.rows.length / self.cols) * self.tile-h;
-                    for row[i] in root.rows: Tile {
-                        x: mod(i, cols) * tile-w;
-                        y: floor(i / cols) * tile-h;
-                        width: tile-w - 8px;
-                        height: tile-h - 8px;
-                        item: row;
-                        clicked => { root.cmd("select", row.part); }
-                        add => { root.cmd("add", ""); }
-                    }
-                }
-            }
-
-            // Details of the selected part.
-            // Fixed width: wrapped detail text must not resize the results column.
-            VerticalLayout {
-                width: 320px;
-                spacing: 8px;
-                alignment: start;
-                if root.part == "": Text {
-                    text: "Select a part to see its details.";
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-body;
-                }
-                if root.part != "": Text {
-                    text: root.part;
-                    color: Theme.text;
-                    font-size: Theme.font-title;
-                    font-weight: 650;
-                }
-                if root.part != "": Text {
-                    text: root.part-name;
-                    color: Theme.text;
-                    font-size: Theme.font-body;
-                    wrap: word-wrap;
-                }
-                if root.part != "": Text {
-                    text: root.path;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    wrap: word-wrap;
-                }
-                if root.part != "": Text {
-                    text: root.description;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-body;
-                    wrap: word-wrap;
-                }
-                if root.part != "": HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    Link { label: "Open page"; url: root.url; open(u) => { root.cmd("link", u); } }
-                    Link { label: "CAD PDF"; url: root.cad-pdf; open(u) => { root.cmd("link", u); } }
-                    Link { label: "STEP link"; url: root.step-url; open(u) => { root.cmd("link", u); } }
-                }
-                if root.part != "": HorizontalLayout {
-                    alignment: start;
-                    if !root.listed: PillButton {
-                        label: root.step-url == "" ? "No STEP file" : "Add to list";
-                        primary: true;
-                        enabled: root.step-url != "";
-                        clicked => { root.cmd("add", ""); }
-                    }
-                    if root.listed: PillButton {
-                        label: "Remove from list";
-                        clicked => { root.cmd("remove", root.part); }
-                    }
-                }
-            }
-
-            // The pick list.
-            Rectangle {
-                width: 300px;
-                border-radius: Theme.radius-panel;
-                background: Theme.control-hover;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        Text {
-                            text: "List (" + root.list.length + ")";
-                            horizontal-stretch: 1;
-                            color: Theme.text;
-                            font-size: Theme.font-body;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                        GhostButton {
+                            // Fixed width: the header must not shift when the label changes.
+                            width: 72px;
+                            label: root.updating ? "Cancel" : "Update";
+                            enabled: !root.loading;
+                            clicked => { root.cmd(root.updating ? "cancel-update" : "update", ""); }
                         }
+                    }
+                    VerticalLayout {
+                        alignment: center;
                         IconButton {
                             icon: "×";
-                            size: 24px;
+                            size: 32px;
+                            icon-size: 14px;
                             clicked => { root.cmd("close", ""); }
                         }
                     }
-                    ListView {
-                        vertical-stretch: 1;
-                        for row in root.list: HorizontalLayout {
-                            RowView {
-                                horizontal-stretch: 1;
-                                item: row;
-                                clicked => { root.cmd("select", row.part); }
+                }
+                if root.update-status != "": HorizontalLayout {
+                    height: 24px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: root.update-status;
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: top;
+                        overflow: elide;
+                    }
+                }
+                Divider { height: 1px; }
+
+                // Toolbar
+                HorizontalLayout {
+                    height: 48px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        placeholder-text: "Search parts…";
+                        init => { self.focus(); }
+                        edited(text) => {
+                            root.list-y = 0;
+                            root.cmd("search", text);
+                        }
+                        accepted(text) => { root.add-current(); }
+                    }
+                    ComboBox {
+                        width: 180px;
+                        height: 32px;
+                        model: root.categories;
+                        current-index <=> root.category;
+                        selected(v) => {
+                            root.list-y = 0;
+                            root.cmd("category", root.category);
+                        }
+                    }
+                    SegmentedControl {
+                        width: 112px;
+                        height: 32px;
+                        floating: false;
+                        items: ["List", "Grid"];
+                        current: root.grid ? 1 : 0;
+                        selected(i) => { root.grid = i == 1; }
+                    }
+                }
+                if root.hint != "": HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 8px;
+                    Text {
+                        text: root.hint;
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-caption;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Body
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    // Results
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+
+                        if root.loading: HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Spinner { width: 16px; height: 16px; }
                             }
-                            IconButton {
-                                icon: "−";
-                                size: 24px;
-                                y: 2px;
-                                clicked => { root.cmd("remove", row.part); }
+                            Muted { text: "Loading catalog…"; }
+                        }
+
+                        if !root.loading && root.empty: VerticalLayout {
+                            alignment: center;
+                            padding: 32px;
+                            spacing: 16px;
+                            Muted { text: "No catalogs yet. Put a catalog .json file in the catalogs folder."; }
+                            HorizontalLayout {
+                                alignment: center;
+                                PillButton {
+                                    label: "Open catalogs folder";
+                                    clicked => { root.cmd("folder", ""); }
+                                }
+                            }
+                        }
+
+                        if !root.loading && !root.empty && root.rows.length == 0: VerticalLayout {
+                            alignment: center;
+                            padding: 32px;
+                            spacing: 8px;
+                            Muted { text: "No parts match"; }
+                            Text {
+                                text: "Tip: a comma means “or”, a plus means “and”.";
+                                color: Theme.text-tertiary;
+                                font-size: Theme.font-caption;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        if !root.loading && !root.empty && root.rows.length > 0 && !root.grid: ListView {
+                            width: 100%;
+                            height: 100%;
+                            content-y <=> root.list-y;
+                            init => { root.list-h = self.visible-height; }
+                            changed visible-height => { root.list-h = self.visible-height; }
+                            for row[i] in root.rows: ResultLine {
+                                item: row;
+                                pick => { root.pick-row(i); }
+                                add => { root.cmd("add", ""); }
+                            }
+                        }
+
+                        if !root.loading && !root.empty && root.rows.length > 0 && root.grid: ScrollView {
+                            property <length> cell-w: 156px;
+                            property <length> cell-h: 192px;
+                            property <int> cols: max(1, floor((self.visible-width - 16px) / self.cell-w));
+                            width: 100%;
+                            height: 100%;
+                            content-height: ceil(root.rows.length / self.cols) * self.cell-h + 16px;
+                            for row[i] in root.rows: ResultTile {
+                                x: 8px + mod(i, cols) * cell-w;
+                                y: 8px + floor(i / cols) * cell-h;
+                                item: row;
+                                pick => { root.pick-row(i); }
+                                add => { root.cmd("add", ""); }
                             }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        PillButton {
-                            label: "Clear";
+
+                    Divider { width: 1px; }
+
+                    // Detail and To import share one column.
+                    VerticalLayout {
+                        width: 300px;
+
+                        if root.part == "": Rectangle {
+                            height: 200px;
+                            Muted {
+                                width: parent.width - 32px;
+                                height: 100%;
+                                text: "Select a part to see details";
+                            }
+                        }
+
+                        if root.part != "": VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            Picture {
+                                height: 96px;
+                                source: root.picture;
+                            }
+                            Text {
+                                text: root.part;
+                                color: Theme.text;
+                                font-size: Theme.font-title;
+                                font-weight: 650;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.part-name;
+                                max-height: 36px;
+                                color: Theme.text;
+                                font-size: Theme.font-body;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.path;
+                                color: Theme.text-tertiary;
+                                font-size: Theme.font-caption;
+                                overflow: elide;
+                            }
+                            if root.description != "": Text {
+                                text: root.description;
+                                max-height: 56px;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 4px;
+                                if root.url != "": LinkText {
+                                    text: "Product page";
+                                    activate => { root.cmd("link", root.url); }
+                                }
+                                if root.url != "" && root.cad-pdf != "": Muted { text: "·"; font-size: Theme.font-caption; }
+                                if root.cad-pdf != "": LinkText {
+                                    text: "CAD PDF";
+                                    activate => { root.cmd("link", root.cad-pdf); }
+                                }
+                                if (root.url != "" || root.cad-pdf != "") && root.step-url != "": Muted { text: "·"; font-size: Theme.font-caption; }
+                                if root.step-url != "": LinkText {
+                                    text: "STEP";
+                                    activate => { root.cmd("link", root.step-url); }
+                                }
+                            }
+                            PillButton {
+                                height: 32px;
+                                border-radius: 16px;
+                                label: root.listed ? "In list ✓   Remove" : root.step-url == "" ? "No STEP file" : "Add to list";
+                                primary: !root.listed;
+                                enabled: root.listed || root.step-url != "";
+                                clicked => {
+                                    if (root.listed) {
+                                        root.cmd("remove", root.part);
+                                    } else {
+                                        root.cmd("add", "");
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider { height: 1px; }
+
+                        HorizontalLayout {
+                            height: 40px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text {
+                                text: "To import (" + root.list.length + ")";
+                                color: Theme.text;
+                                font-size: Theme.font-body;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.list.length == 0: Rectangle {
+                            vertical-stretch: 1;
+                            Muted {
+                                width: parent.width - 32px;
+                                height: 100%;
+                                text: "Parts you add appear here";
+                            }
+                        }
+
+                        if root.list.length > 0: ListView {
+                            vertical-stretch: 1;
+                            for row[i] in root.list: PickedLine {
+                                item: row;
+                                pick => {
+                                    root.list-pick = i;
+                                    root.cmd("select", row.part);
+                                }
+                                remove => { root.cmd("remove", row.part); }
+                            }
+                        }
+                    }
+                }
+
+                // Footer
+                Divider { height: 1px; }
+                HorizontalLayout {
+                    height: 56px;
+                    padding-left: 8px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        GhostButton {
+                            label: "Clear list";
                             enabled: root.list.length > 0;
                             clicked => { root.cmd("clear", ""); }
                         }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
                         PillButton {
-                            label: "Download & import list";
+                            height: 32px;
+                            border-radius: 16px;
+                            label: "Download & import (" + root.list.length + ")";
                             primary: true;
                             enabled: root.list.length > 0 && !root.updating;
                             clicked => { root.cmd("import", ""); }

@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lab_core::Command;
 use lab_ui::AppWindow;
 use lab_viewport::ViewportRequest;
 use slint::ComponentHandle;
@@ -11,26 +12,50 @@ use slint::ComponentHandle;
 use crate::app_state::AppState;
 use crate::controller;
 use crate::dialogs::{self, DialogKind, DialogResult};
+use crate::ui_models::UiModels;
 
 /// Connects the export sheet's callbacks. Called once at startup.
-pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
+pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     let (ui_weak, a) = (ui.as_weak(), app.clone());
     ui.on_export_png(move |width, height| {
         let Some(ui) = ui_weak.upgrade() else { return };
         ui.set_export_open(false);
         choose_file(&ui, &a, width.max(1) as u32, height.max(1) as u32);
     });
-    let (ui_weak, a) = (ui.as_weak(), app.clone());
-    ui.on_export_svg(move |holes, labels| {
+    let (ui_weak, a, m) = (ui.as_weak(), app.clone(), models.clone());
+    ui.on_export_svg(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         ui.set_export_open(false);
-        choose_svg_file(&ui, &a, holes, labels);
+        choose_svg_file(&ui, &a, &m);
     });
-    let ui_weak = ui.as_weak();
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    ui.on_export_svg_action(move |action| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut st = a.borrow_mut();
+        if let Some(mut ed) = st.svg_edit.take() {
+            if ed.action(&action) {
+                ed.refresh(&ui, false);
+            }
+            st.svg_edit = Some(ed);
+        }
+    });
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    ui.on_export_svg_pointer(move |kind, x, y, w, h| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut st = a.borrow_mut();
+        if let Some(mut ed) = st.svg_edit.take() {
+            if ed.pointer(&kind, x.into(), y.into(), w.into(), h.into()) {
+                ed.refresh(&ui, kind == "move");
+            }
+            st.svg_edit = Some(ed);
+        }
+    });
+    let (ui_weak, a) = (ui.as_weak(), app.clone());
     ui.on_export_cancel(move || {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_export_open(false);
         }
+        a.borrow_mut().svg_edit = None;
     });
 }
 
@@ -44,31 +69,38 @@ pub fn start(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
 }
 
 /// Opens the export sheet in SVG top-view mode, then saves the vector drawing with no GPU capture.
-pub fn start_svg(ui: &AppWindow, _app: &Rc<RefCell<AppState>>) {
+pub fn start_svg(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
+    crate::svg_panel::open(ui, &mut app.borrow_mut());
     ui.set_export_svg_mode(true);
     ui.set_export_open(true);
 }
 
-fn choose_svg_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, holes: bool, labels: bool) {
+fn choose_svg_file(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     let (suggested, initial_dir) = {
         let a = app.borrow();
         (format!("{}.svg", a.session.title()), crate::files::initial_dir(&a))
     };
-    let (ui_weak, a) = (ui.as_weak(), app.clone());
+    let (ui_weak, a, m) = (ui.as_weak(), app.clone(), models.clone());
     dialogs::show_file_dialog_local(dialogs::owner_hwnd(ui.window()), DialogKind::SaveSvg { suggested }, initial_dir, move |result| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let text = match result {
             DialogResult::Chosen(path) => {
-                let svg = {
-                    let st = a.borrow();
-                    lab_app::svg::top_view_svg(&st.session.doc, &st.catalog, &st.beams, lab_app::svg::SvgOptions { holes, labels })
-                };
+                let Some(editor) = a.borrow_mut().svg_edit.take() else { return };
+                let (svg, settings) = (editor.final_svg(), editor.settings());
+                // Keep the panel's settings with the project (one undo step); the 3D scene is untouched.
+                if settings != a.borrow().session.doc.svg_export {
+                    controller::execute(&ui, &a, &m, "export.svg", Command::SetSvgExport(Box::new(settings)), "Edit SVG export".into(), None, Vec::new());
+                }
                 match lab_file::atomic_write(&path, svg.as_bytes()) {
                     Ok(()) => format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into())),
                     Err(_) => "The SVG drawing could not be written.".to_string(),
                 }
             }
-            DialogResult::Cancelled | DialogResult::ChosenMany(_) => return,
+            // Back to the panel with the adjustments still in place.
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => {
+                ui.set_export_open(true);
+                return;
+            }
             DialogResult::Failed(message) => message,
         };
         controller::show_toast(&ui, &a.borrow(), &text, false);

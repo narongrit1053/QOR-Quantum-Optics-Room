@@ -1,0 +1,336 @@
+// Left dock (final studio mockup): Scene | Library tabs, a filter box, then a flat list. The Scene
+// tab has the table row and one row per optical part (mounts folded in by lab-app); the Library
+// tab lists the part library by collapsible category, and a part drags into the viewport.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { DockRow, LibraryRow, PresetRow } from "types.slint";
+import { Glyph, IconButton } from "components.slint";
+import { PresetMenu } from "overlays.slint";
+import { EditState } from "fields.slint";
+import { Icon } from "icons.slint";
+import { PartTouch } from "library_menu.slint";
+
+// A small hover button with an icon from icons.slint.
+component RowButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.control-hover : transparent;
+    Icon {
+        name: root.icon;
+        width: 12px;
+        height: 12px;
+        x: 4px;
+        y: 4px;
+        tint: root.active ? Theme.accent : Theme.text-secondary;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component SceneDockRow inherits Rectangle {
+    in property <DockRow> item;
+    callback clicked(bool /* ctrl */, bool /* shift */);
+    callback action(string);
+    callback menu(length, length);
+    property <bool> last-ctrl;
+    property <bool> last-shift;
+    property <bool> hot: touch.has-hover || eye.hovered || lock.hovered;
+
+    height: 28px;
+    border-radius: 4px;
+    background: item.selected ? Theme.accent-soft : root.hot ? Theme.control-hover : transparent;
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
+                root.last-ctrl = event.modifiers.control;
+                root.last-shift = event.modifiers.shift;
+            }
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        clicked => { root.clicked(root.last-ctrl, root.last-shift); }
+    }
+    HorizontalLayout {
+        padding-left: 8px + item.depth * 16px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text {
+            width: 14px;
+            text: item.glyph;
+            font-family: Theme.font-symbol;
+            font-size: 12px;
+            color: item.selected ? Theme.accent-text : Theme.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: item.label;
+            color: Theme.text;
+            opacity: item.hidden ? 0.45 : 1;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        eye := RowButton {
+            y: 4px;
+            visible: item.kind == 0 && (root.hot || item.hidden);
+            icon: "eye";
+            active: item.hidden;
+            clicked => { root.action("hide"); }
+        }
+        lock := RowButton {
+            y: 4px;
+            visible: item.kind == 0 && (root.hot || item.locked);
+            icon: item.locked ? "lock" : "unlock";
+            active: item.locked;
+            clicked => { root.action(item.locked ? "unlock" : "lock"); }
+        }
+        Rectangle {
+            width: 12px;
+            if item.status == 1 || item.status == 2: Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: item.status == 1 ? Theme.danger : Theme.warning;
+            }
+            if item.status == 3: Rectangle {
+                width: 10px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.beam;
+                opacity: item.beam-on ? 1 : 0.4;
+            }
+        }
+    }
+}
+
+component DockTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    width: tab-text.preferred-width + 24px;
+    tab-text := Text {
+        text: root.label;
+        color: root.current ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.current ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.current: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.accent;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SceneDock inherits Rectangle {
+    in property <[DockRow]> rows;
+    in property <[LibraryRow]> library;
+    in property <string> library-count;
+    in-out property <int> tab;
+    in property <[PresetRow]> presets;
+    // Shown under the list when set: the document note and the live-control (agent) badge.
+    in property <string> note;
+    in property <string> agent-status;
+    callback add-platform(string /* preset id */);
+    callback agent-clicked();
+    callback row-clicked(int /* kind */, int /* id */, bool /* ctrl */, bool /* shift */);
+    callback row-action(int /* kind */, int /* id */, string);
+    callback row-menu(int /* kind */, int /* id */, length, length);
+    callback filter(string);
+    callback library-search(string);
+    callback library-toggle(string);
+    callback library-drag(string, int, length, length);
+    callback library-menu(string, length, length);
+
+    changed tab => { field.text = root.tab == 0 ? field.scene-text : field.library-text; }
+
+    background: Theme.dock-bg;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.hairline;
+    }
+
+    VerticalLayout {
+        padding-right: 1px;
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 8px;
+            DockTab { label: "Scene"; current: root.tab == 0; clicked => { root.tab = 0; } }
+            DockTab { label: "Library"; current: root.tab == 1; clicked => { root.tab = 1; } }
+            Rectangle { }
+            Rectangle {
+                width: 32px;
+                IconButton {
+                    y: 5px;
+                    icon: "+";
+                    size: 24px;
+                    icon-size: 14px;
+                    clicked => { add-menu.show(); }
+                }
+                add-menu := PresetMenu {
+                    x: 0;
+                    y: parent.height;
+                    presets: root.presets;
+                    title: "Add a platform";
+                    chosen(id) => { root.add-platform(id); }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.hairline; }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            Rectangle {
+                height: 28px;
+                border-radius: Theme.radius-field;
+                background: Theme.field-bg;
+                border-width: 1px;
+                border-color: field.has-focus ? Theme.accent : Theme.field-border;
+                field := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    single-line: true;
+                    // The two tabs keep their own text.
+                    property <string> scene-text;
+                    property <string> library-text;
+                    edited => {
+                        if (root.tab == 0) {
+                            self.scene-text = self.text;
+                            root.filter(self.text);
+                        } else {
+                            self.library-text = self.text;
+                            root.library-search(self.text);
+                        }
+                    }
+                    changed has-focus => {
+                        EditState.text-focused = self.has-focus;
+                        EditState.focused-id = self.has-focus ? "dock.filter" : "";
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            self.text = "";
+                            if (root.tab == 0) { self.scene-text = ""; root.filter(""); } else { self.library-text = ""; root.library-search(""); }
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                if field.text == "": Text {
+                    x: 8px;
+                    text: root.tab == 0 ? "Filter scene" : "Search library";
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.tab == 0: ListView {
+                vertical-stretch: 1;
+                for row in root.rows: SceneDockRow {
+                    item: row;
+                    clicked(ctrl, shift) => { root.row-clicked(row.kind, row.id, ctrl, shift); }
+                    action(a) => { root.row-action(row.kind, row.id, a); }
+                    menu(x, y) => { root.row-menu(row.kind, row.id, x, y); }
+                }
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.warning;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+            if root.agent-status != "": Rectangle {
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.control-thumb;
+                accessible-role: button;
+                accessible-label: root.agent-status;
+                Text {
+                    text: root.agent-status;
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea { clicked => { root.agent-clicked(); } }
+            }
+
+            if root.tab == 1: Text {
+                text: root.library-count;
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+            }
+            if root.tab == 1: ListView {
+                vertical-stretch: 1;
+                for item in root.library: Rectangle {
+                    height: item.header ? 28px : 34px;
+                    border-radius: 4px;
+                    background: !item.header && part-touch.has-hover ? Theme.control-hover : transparent;
+                    opacity: item.hidden ? 0.45 : 1;
+                    if item.header: HorizontalLayout {
+                        padding-left: 4px;
+                        spacing: 6px;
+                        Icon {
+                            name: item.expanded ? "chevron-down" : "chevron-right";
+                            tint: Theme.text-tertiary;
+                            width: 12px;
+                            height: 12px;
+                            y: 8px;
+                        }
+                        Text {
+                            text: item.label;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: item.detail;
+                            color: Theme.text-tertiary;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if item.header: TouchArea { clicked => { root.library-toggle(item.id); } }
+                    if !item.header: HorizontalLayout {
+                        padding-left: 22px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        if !item.has-thumb: Glyph { letter: item.letter; tint: item.tint; y: 5px; }
+                        if item.has-thumb: Image { source: item.thumb; width: 24px; height: 24px; y: 5px; image-fit: contain; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: item.detail; color: Theme.text; font-size: Theme.font-body; overflow: elide; }
+                            Text { text: item.label; color: Theme.text-tertiary; font-size: Theme.font-caption; overflow: elide; }
+                        }
+                    }
+                    part-touch := PartTouch {
+                        enabled: !item.header;
+                        drag(k, x, y) => { root.library-drag(item.id, k, x, y); }
+                        menu(x, y) => { root.library-menu(item.id, x, y); }
+                    }
+                }
+            }
+        }
+    }
+}

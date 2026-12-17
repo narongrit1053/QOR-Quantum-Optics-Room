@@ -398,6 +398,7 @@ mod tests {
         let id = NodeId(doc.next_free_id());
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id,
             name: "PH50/M".into(),
             part: "t:PH50/M".into(),

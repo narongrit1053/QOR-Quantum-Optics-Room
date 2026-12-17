@@ -1,0 +1,659 @@
+// 2D Diagram workspace (final studio mockup, "2D Diagram"): the white page drawn by the SVG
+// export renderer, with its own docks. Left: Layers | Pages. Right: Diagram properties.
+// Bottom: Symbols palette | Diagram check. All state comes from the `Diagram` global (set by
+// lab-app diagram.rs); every control sends one action string back.
+
+import { Theme } from "theme.slint";
+import { SegmentedControl, PillButton, IconButton } from "components.slint";
+import { TextField } from "fields.slint";
+import { Icon } from "icons.slint";
+
+// A row of the Objects list: kind 0 a part (id is its node id), 1 a note (id is its index).
+export struct DiagramRow {
+    kind: int,
+    id: int,
+    name: string,
+    tag: string,
+    selected: bool,
+    hidden: bool,
+    edited: bool,
+}
+
+// A diagram check finding; `fix` is the action its Fix button sends. level 1 warning, 2 error.
+export struct DiagramIssue {
+    text: string,
+    fix: string,
+    level: int,
+}
+
+export global Diagram {
+    in-out property <image> image;
+    in-out property <[DiagramRow]> rows;
+    in-out property <[string]> pages;
+    in-out property <int> page;
+    in-out property <bool> outline;
+    in-out property <bool> bw;
+    in-out property <bool> labels;
+    in-out property <bool> holes;
+    in-out property <bool> arrows;
+    in-out property <bool> crop;
+    in-out property <string> zoom;
+    // Selection: 0 none, 1 a part, 2 a note.
+    in-out property <int> sel-kind;
+    in-out property <string> sel-name;
+    in-out property <string> sel-line;
+    in-out property <string> sel-label;
+    in-out property <string> sel-tag;
+    in-out property <string> sel-moved;
+    // 0 Auto, 1 Above, 2 Below, 3 Left, 4 Right, 5 Hidden.
+    in-out property <int> sel-labelpos;
+    // 0°, 90°, 180°, 270° as 0..3; -1 for any other angle.
+    in-out property <int> sel-rot;
+    in-out property <bool> sel-flip;
+    in-out property <bool> sel-hidden;
+    in-out property <string> note-kind;
+    in-out property <string> note-text;
+    in-out property <string> page-name;
+    in-out property <string> page-scale;
+    in-out property <[DiagramIssue]> issues;
+    in-out property <[string]> symbols;
+    in-out property <int> left-tab;
+    in-out property <int> bottom-tab;
+    callback action(string);
+    callback pointer(string, float, float, float, float);
+}
+
+component DTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    width: tab-text.preferred-width + 24px;
+    tab-text := Text {
+        text: root.label;
+        color: root.current ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.current ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.current: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.accent;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component Caption inherits Text {
+    color: Theme.text-tertiary;
+    font-size: Theme.font-caption;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    height: 26px;
+    vertical-alignment: bottom;
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> label;
+    height: 32px;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        width: 70px;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+// A layer toggle: an eye and a name.
+component LayerToggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.control-hover : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: "eye"; width: 14px; height: 14px; tint: root.on ? Theme.text : Theme.text-tertiary; }
+        }
+        Text {
+            text: root.label;
+            color: root.on ? Theme.text : Theme.text-tertiary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The page view: page tabs and style switches on top, the white page below.
+export component DiagramView inherits Rectangle {
+    background: Theme.window-bg;
+    clip: true;
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 36px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 2px;
+                for name[i] in Diagram.pages: Rectangle {
+                    y: 5px;
+                    height: 26px;
+                    width: page-text.preferred-width + 20px;
+                    border-radius: 6px;
+                    background: i == Diagram.page ? Theme.control-thumb : page-touch.has-hover ? Theme.control-hover : transparent;
+                    page-text := Text {
+                        text: (i + 1) + ". " + name;
+                        color: i == Diagram.page ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                    page-touch := TouchArea { clicked => { Diagram.action("page:select:" + i); } }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                SegmentedControl {
+                    compact: true;
+                    floating: false;
+                    segment-width: 84px;
+                    items: ["Symbols", "Real outline"];
+                    current: Diagram.outline ? 1 : 0;
+                    selected(i) => { Diagram.action(i == 0 ? "mode:symbols" : "mode:outline"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                SegmentedControl {
+                    compact: true;
+                    floating: false;
+                    segment-width: 60px;
+                    items: ["Colour", "B&W"];
+                    current: Diagram.bw ? 1 : 0;
+                    selected(i) => { if ((i == 1) != Diagram.bw) { Diagram.action("bw"); } }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                PillButton {
+                    label: "Back to 3D position";
+                    enabled: Diagram.sel-kind == 1;
+                    clicked => { Diagram.action("back3d"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: "−"; size: 26px; icon-size: 13px; clicked => { Diagram.action("zoom:out"); } }
+            }
+            Text {
+                text: Diagram.zoom;
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                width: 40px;
+                horizontal-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: "+"; size: 26px; icon-size: 13px; clicked => { Diagram.action("zoom:in"); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                PillButton { label: "Fit"; clicked => { Diagram.action("zoom:fit"); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                PillButton { label: "Export…"; primary: true; clicked => { Diagram.action("export"); } }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.hairline; }
+        Rectangle {
+            vertical-stretch: 1;
+            // The page: click selects a part, its label or a note; drag moves it.
+            page := Rectangle {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                background: Theme.paper;
+                border-radius: 2px;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: Theme.shadow;
+                clip: true;
+                Image {
+                    source: Diagram.image;
+                    image-fit: contain;
+                    width: parent.width;
+                    height: parent.height;
+                }
+                TouchArea {
+                    scroll-event(e) => {
+                        if (e.delta-y > 0) {
+                            Diagram.action("zoom:in");
+                            return accept;
+                        } else if (e.delta-y < 0) {
+                            Diagram.action("zoom:out");
+                            return accept;
+                        }
+                        reject
+                    }
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left) {
+                            if (e.kind == PointerEventKind.down) {
+                                Diagram.pointer("down", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                            } else if (e.kind == PointerEventKind.up) {
+                                Diagram.pointer("up", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                            }
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            Diagram.pointer("move", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Left dock: Layers (drawing layers and the objects on the page) | Pages.
+export component DiagramLeftDock inherits Rectangle {
+    background: Theme.dock-bg;
+    TouchArea { }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.hairline;
+    }
+    VerticalLayout {
+        padding-right: 1px;
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 8px;
+            DTab { label: "Layers"; current: Diagram.left-tab == 0; clicked => { Diagram.left-tab = 0; } }
+            DTab { label: "Pages"; current: Diagram.left-tab == 1; clicked => { Diagram.left-tab = 1; } }
+            Rectangle { }
+        }
+        Rectangle { height: 1px; background: Theme.hairline; }
+        if Diagram.left-tab == 0: Flickable {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: false;
+            content-height: layer-list.preferred-height;
+            layer-list := VerticalLayout {
+                padding: 8px;
+                spacing: 1px;
+                Caption { text: "LAYERS"; }
+                LayerToggle { label: "Grid holes"; on: Diagram.holes; clicked => { Diagram.action("holes"); } }
+                LayerToggle { label: "Symbols"; on: !Diagram.outline; clicked => { Diagram.action(Diagram.outline ? "mode:symbols" : "mode:outline"); } }
+                LayerToggle { label: "Labels"; on: Diagram.labels; clicked => { Diagram.action("labels"); } }
+                LayerToggle { label: "Beam arrows"; on: Diagram.arrows; clicked => { Diagram.action("arrows"); } }
+                LayerToggle { label: "Crop to optics"; on: Diagram.crop; clicked => { Diagram.action("crop"); } }
+                Caption { text: "OBJECTS"; }
+                for row in Diagram.rows: Rectangle {
+                    height: 28px;
+                    border-radius: 4px;
+                    background: row.selected ? Theme.accent-soft : row-touch.has-hover ? Theme.control-hover : transparent;
+                    row-touch := TouchArea {
+                        clicked => { Diagram.action(row.kind == 0 ? "select-id:" + row.id : "select-note:" + row.id); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            width: 34px;
+                            text: row.tag;
+                            color: row.selected ? Theme.accent-text : Theme.text-tertiary;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: row.name;
+                            color: Theme.text;
+                            opacity: row.hidden ? 0.45 : 1;
+                            font-size: Theme.font-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if row.edited: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.warning;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if Diagram.left-tab == 1: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 8px;
+            spacing: 2px;
+            for name[i] in Diagram.pages: Rectangle {
+                height: 28px;
+                border-radius: 4px;
+                background: i == Diagram.page ? Theme.accent-soft : p-touch.has-hover ? Theme.control-hover : transparent;
+                p-touch := TouchArea { clicked => { Diagram.action("page:select:" + i); } }
+                Text {
+                    x: 8px;
+                    text: (i + 1) + ". " + name;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                padding-top: 6px;
+                PillButton { label: "New page"; clicked => { Diagram.action("page:add"); } }
+                PillButton { label: "Delete"; enabled: Diagram.pages.length > 1; clicked => { Diagram.action("page:delete"); } }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+// Right dock: the selected part's symbol placement and label, a note, or the page settings.
+export component DiagramPropsDock inherits Rectangle {
+    background: Theme.dock-bg;
+    TouchArea { }
+    Rectangle { x: 0; width: 1px; background: Theme.hairline; }
+    VerticalLayout {
+        alignment: start;
+        padding: 14px;
+        padding-top: 8px;
+        spacing: 4px;
+        Caption { text: "DIAGRAM PROPERTIES"; }
+        if Diagram.sel-kind == 1: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: Diagram.sel-name;
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: Diagram.sel-line;
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+            Caption { text: "SYMBOL"; }
+            Line {
+                label: "Rotation";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["0°", "90°", "180°", "270°"];
+                    current: Diagram.sel-rot;
+                    selected(i) => { Diagram.action("rot:" + (i * 90)); }
+                }
+            }
+            Line {
+                label: "Mirror";
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    PillButton { label: Diagram.sel-flip ? "⇋ Flipped" : "⇋ Flip"; primary: Diagram.sel-flip; clicked => { Diagram.action("flip"); } }
+                }
+            }
+            Line {
+                label: "Show";
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    PillButton { label: Diagram.sel-hidden ? "Hidden" : "Shown"; clicked => { Diagram.action("hide"); } }
+                }
+            }
+            Caption { text: "LABEL"; }
+            Line {
+                label: "Text";
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    TextField {
+                        id: "diagram.label";
+                        stretch: true;
+                        value: Diagram.sel-label;
+                        placeholder: Diagram.sel-tag;
+                        committed(id, text) => { Diagram.action("label:" + text); return true; }
+                    }
+                }
+            }
+            SegmentedControl {
+                compact: true;
+                floating: false;
+                items: ["Auto", "Above", "Below", "Left", "Right", "Hidden"];
+                current: Diagram.sel-labelpos;
+                selected(i) => {
+                    Diagram.action("labelpos:" + (i == 1 ? "above" : i == 2 ? "below" : i == 3 ? "left" : i == 4 ? "right" : i == 5 ? "hidden" : "auto"));
+                }
+            }
+            Caption { text: "POSITION"; }
+            Rectangle {
+                height: pos-text.preferred-height + 20px;
+                border-radius: Theme.radius-control;
+                background: Theme.subtle-bg-2;
+                pos-text := Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    text: Diagram.sel-moved;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 4px;
+                spacing: 6px;
+                PillButton { label: "Back to 3D position"; clicked => { Diagram.action("back3d"); } }
+            }
+        }
+        if Diagram.sel-kind == 2: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: Diagram.note-kind;
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 650;
+            }
+            Line {
+                label: "Text";
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    TextField {
+                        id: "diagram.note";
+                        stretch: true;
+                        value: Diagram.note-text;
+                        placeholder: Diagram.note-kind == "Dimension" ? "Length" : "";
+                        committed(id, text) => { Diagram.action("note-text:" + text); return true; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-top: 4px;
+                PillButton { label: "Delete note"; destructive: true; clicked => { Diagram.action("note-delete"); } }
+                Rectangle { }
+            }
+            Text {
+                text: "Drag the note on the page to move it.";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+        }
+        if Diagram.sel-kind == 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Page";
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 650;
+            }
+            Line {
+                label: "Name";
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    TextField {
+                        id: "diagram.page.name";
+                        stretch: true;
+                        value: Diagram.page-name;
+                        committed(id, text) => { Diagram.action("page:rename:" + text); return true; }
+                    }
+                }
+            }
+            Line {
+                label: "Scale 1:";
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    TextField {
+                        id: "diagram.page.scale";
+                        stretch: true;
+                        value: Diagram.page-scale;
+                        placeholder: "Fit";
+                        committed(id, text) => { Diagram.action("page:scale:" + text); return true; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-top: 4px;
+                spacing: 6px;
+                PillButton { label: "Use view as area"; clicked => { Diagram.action("page:area"); } }
+                PillButton { label: "Fit"; clicked => { Diagram.action("page:fit"); } }
+            }
+            Text {
+                text: "Click a part or note on the page to edit it. R rotates, F flips, F2 edits the label.";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+// Bottom dock: Symbols palette | Diagram check.
+export component DiagramBottomDock inherits Rectangle {
+    callback close();
+    background: Theme.dock-bg;
+    clip: true;
+    TouchArea { }
+    Rectangle { y: 0; height: 1px; background: Theme.hairline; }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 32px;
+            padding-left: 6px;
+            padding-right: 6px;
+            DTab { label: "Symbols"; current: Diagram.bottom-tab == 0; clicked => { Diagram.bottom-tab = 0; } }
+            DTab { label: "Diagram check (" + Diagram.issues.length + ")"; current: Diagram.bottom-tab == 1; clicked => { Diagram.bottom-tab = 1; } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: "×"; size: 24px; icon-size: 13px; clicked => { root.close(); } }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.hairline; }
+        if Diagram.bottom-tab == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 8px;
+            spacing: 6px;
+            Text {
+                text: Diagram.sel-kind == 1 ? "Click a symbol to use it for " + Diagram.sel-name + "." : "Select a part on the page, then click a symbol to use it.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+            }
+            sym := Flickable {
+                vertical-stretch: 1;
+                mouse-drag-pan-enabled: false;
+                property <int> cols: max(1, floor(self.width / 112px));
+                content-height: (floor((Diagram.symbols.length + cols - 1) / cols)) * 40px;
+                for name[i] in Diagram.symbols: Rectangle {
+                    x: mod(i, sym.cols) * 112px;
+                    y: floor(i / sym.cols) * 40px;
+                    width: 106px;
+                    height: 34px;
+                    border-radius: Theme.radius-control;
+                    background: s-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-2;
+                    opacity: Diagram.sel-kind == 1 ? 1 : 0.5;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: name;
+                        color: Theme.text;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    s-touch := TouchArea {
+                        enabled: Diagram.sel-kind == 1;
+                        clicked => { Diagram.action("symbol:" + name); }
+                    }
+                }
+            }
+        }
+        if Diagram.bottom-tab == 1: Flickable {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: false;
+            content-height: issue-list.preferred-height;
+            issue-list := VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                if Diagram.issues.length == 0: Text {
+                    height: 28px;
+                    text: "No problems in the diagram.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+                for issue in Diagram.issues: HorizontalLayout {
+                    height: 30px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: issue.level >= 2 ? Theme.danger : Theme.warning;
+                        }
+                    }
+                    Text {
+                        text: issue.text;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        PillButton { label: "Fix"; clicked => { Diagram.action(issue.fix); } }
+                    }
+                }
+            }
+        }
+    }
+}

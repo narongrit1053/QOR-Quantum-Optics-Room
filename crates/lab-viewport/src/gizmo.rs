@@ -866,6 +866,7 @@ mod tests {
     fn node(id: u64, part: &str, parent: Parent, attach: Attach, position: DVec3) -> Node {
         Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: part.into(),
             part: part.into(),

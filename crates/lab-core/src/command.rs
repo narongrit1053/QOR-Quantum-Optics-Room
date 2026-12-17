@@ -7,7 +7,7 @@
 use glam::{DQuat, DVec3};
 
 use crate::limits::MAX_ID;
-use crate::model::{Attach, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support};
+use crate::model::{Attach, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support, SvgExport};
 use crate::part::Params;
 use crate::room::Room;
 use crate::selection::SelectionTarget;
@@ -59,6 +59,11 @@ pub enum Command {
         id: NodeId,
         note: String,
     },
+    /// Picks the 2D symbol of the SVG export (`None`: automatic).
+    SetSymbol2d {
+        id: NodeId,
+        symbol: Option<String>,
+    },
     /// Selection lock: plain clicks pass through the target.
     SetSelectLock {
         target: SelectionTarget,
@@ -82,6 +87,8 @@ pub enum Command {
         platform: Box<Platform>,
     },
     SetRoom(Box<Room>),
+    /// Replaces the 2D SVG export settings (export only, never the 3D scene).
+    SetSvgExport(Box<SvgExport>),
     AddGroup {
         group: Group,
         index: Option<usize>,
@@ -174,6 +181,7 @@ pub struct ChangeSet {
     pub platforms_updated: Vec<(PlatformId, PlatformAspects)>,
     pub room_changed: bool,
     pub groups_changed: bool,
+    pub export_changed: bool,
 }
 
 fn union<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
@@ -194,6 +202,7 @@ impl ChangeSet {
             && self.platforms_updated.is_empty()
             && !self.room_changed
             && !self.groups_changed
+            && !self.export_changed
     }
 
     /// Union of both change sets, deduplicated by id; aspects of the same platform are OR-ed.
@@ -211,6 +220,7 @@ impl ChangeSet {
         }
         self.room_changed |= other.room_changed;
         self.groups_changed |= other.groups_changed;
+        self.export_changed |= other.export_changed;
     }
 
     pub fn touches(&self, t: SelectionTarget) -> bool {
@@ -538,6 +548,12 @@ impl Command {
                 let old = std::mem::replace(&mut node.note, note);
                 Ok((Command::SetNote { id, note: old }, node_update(id, changed)))
             }
+            Command::SetSymbol2d { id, symbol } => {
+                let node = doc.node_mut(id).ok_or(CommandError::UnknownNode(id))?;
+                let changed = node.symbol_2d != symbol;
+                let old = std::mem::replace(&mut node.symbol_2d, symbol);
+                Ok((Command::SetSymbol2d { id, symbol: old }, node_update(id, changed)))
+            }
             Command::AddPlatform { platform, index } => {
                 let id = platform.id;
                 check_new_id(doc, id.0)?;
@@ -645,6 +661,11 @@ impl Command {
                 }
                 let room_changed = old != doc.room;
                 Ok((Command::SetRoom(Box::new(old)), ChangeSet { room_changed, ..Default::default() }))
+            }
+            Command::SetSvgExport(export) => {
+                let old = std::mem::replace(&mut doc.svg_export, *export);
+                let export_changed = old != doc.svg_export;
+                Ok((Command::SetSvgExport(Box::new(old)), ChangeSet { export_changed, ..Default::default() }))
             }
             Command::AddGroup { group, index } => {
                 let id = group.id;
@@ -760,6 +781,7 @@ impl Command {
             Command::SetPlacement { id, .. } => format!("Move {}", node_name(id)),
             Command::Rename { id, .. } => format!("Rename {}", node_name(id)),
             Command::SetNote { .. } => "Edit Note".into(),
+            Command::SetSymbol2d { id, .. } => format!("Set 2D symbol of {}", node_name(id)),
             Command::SetSelectLock { target, on } => {
                 let name = match target {
                     SelectionTarget::Node(id) => node_name(id),
@@ -777,6 +799,7 @@ impl Command {
                 format!("Edit {}", doc.platform(platform.id).map_or(platform.name.as_str(), |p| p.name.as_str()))
             }
             Command::SetRoom(_) => "Edit Room".into(),
+            Command::SetSvgExport(_) => "Edit SVG export".into(),
             Command::AddGroup { group, .. } => {
                 if group.name == "Group" || group.name.starts_with("Group ") {
                     group.name.clone()
@@ -1111,6 +1134,12 @@ mod tests {
         let changes = round_trip(&doc, Command::SetRoom(Box::new(room.clone())));
         assert!(changes.room_changed);
 
+        // SetSvgExport touches only the export settings.
+        let mut export = SvgExport { symbols: true, ..SvgExport::default() };
+        export.part_mut(NodeId(1)).dx = 12.0;
+        let changes = round_trip(&doc, Command::SetSvgExport(Box::new(export)));
+        assert!(changes.export_changed && changes.nodes_updated.is_empty());
+
         // RestorePlatform (the inverse of RemovePlatform) as a command of its own.
         let mut removed = doc.clone();
         let (restore, _) = Command::RemovePlatform(table).apply(&mut removed).unwrap();
@@ -1382,6 +1411,7 @@ mod tests {
     fn part(id: u64, name: &str, parent: Parent, attach: Attach, z: f64) -> Node {
         Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: name.into(),
             part: format!("thorlabs:{name}"),
@@ -1457,6 +1487,7 @@ mod tests {
         round_trip(&doc, mate);
         round_trip(&doc, Command::SetLocked { id: ids[0], locked: true });
         round_trip(&doc, Command::SetNote { id: ids[0], note: "aligned 2026-10".into() });
+        round_trip(&doc, Command::SetSymbol2d { id: ids[0], symbol: Some("cavity".into()) });
         round_trip(&doc, Command::SetSelectLock { target: SelectionTarget::Node(ids[0]), on: true });
         let mut params = crate::part::Params::new();
         params.insert("length".into(), crate::part::ParamValue::Number(75.0));

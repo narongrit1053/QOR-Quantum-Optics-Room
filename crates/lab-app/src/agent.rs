@@ -168,7 +168,6 @@ pub fn is_busy(a: &AppState, ui_busy: bool) -> bool {
         || a.pending_action.is_some()
         || a.dragging
         || crate::constrain::is_open()
-        || crate::joint::panel_open()
         || crate::wizard::is_open()
 }
 

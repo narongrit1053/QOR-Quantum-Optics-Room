@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { PillButton } from "components.slint";
+import { SvgPartRow } from "types.slint";
 
 component SizeField inherits Rectangle {
     in-out property <string> text <=> input.text;
@@ -25,13 +26,25 @@ component SizeField inherits Rectangle {
 export component ExportSheet inherits Rectangle {
     in property <bool> open;
     in-out property <bool> svg-mode;
-    in-out property <bool> svg-holes: false;
-    in-out property <bool> svg-labels: true;
+    // 2D SVG export panel (svg-mode): the preview, the settings and the part list come from Rust.
+    in property <image> svg-preview;
+    in property <bool> svg-symbols;
+    in property <bool> svg-holes;
+    in property <bool> svg-labels: true;
+    in property <string> svg-margin;
+    in property <string> svg-theme: "Light";
+    in property <bool> svg-crop: true;
+    in property <bool> svg-arrows;
+    in property <string> svg-zoom: "100%";
+    in property <[SvgPartRow]> svg-parts;
+    in property <string> svg-selection;
     // Viewport size in physical pixels; the default is twice that.
     in property <int> screen-width;
     in property <int> screen-height;
     callback export(int /* width */, int /* height */);
-    callback export-svg(bool /* holes */, bool /* labels */);
+    callback export-svg();
+    callback svg-action(string);
+    callback svg-pointer(string /* down | move | up */, float, float, float, float /* x, y, width, height of the preview, px */);
     callback cancel();
 
     property <string> error;
@@ -48,7 +61,7 @@ export component ExportSheet inherits Rectangle {
     }
     function do-export() {
         if (root.svg-mode) {
-            root.export-svg(root.svg-holes, root.svg-labels);
+            root.export-svg();
             return;
         }
         if (!root.w-text.is-float() || !root.h-text.is-float()
@@ -91,7 +104,7 @@ export component ExportSheet inherits Rectangle {
         }
 
         Rectangle {
-            width: 380px;
+            width: root.svg-mode ? 1100px : 380px;
             height: layout.preferred-height;
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2 - 40px;
@@ -114,7 +127,7 @@ export component ExportSheet inherits Rectangle {
                     font-weight: 650;
                 }
                 Text {
-                    text: root.svg-mode ? "Vector top-view drawing with beams, scale bar and legend." : "The current view as a PNG, in pixels.";
+                    text: root.svg-mode ? "Vector top-view drawing. Click a part in the preview to select it, drag to move it. Scroll to zoom, drag empty paper to pan when zoomed. Changes affect the exported drawing only, not the 3D scene." : "The current view as a PNG, in pixels.";
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
                 }
@@ -143,16 +156,144 @@ export component ExportSheet inherits Rectangle {
                     }
                 }
                 if root.svg-mode: HorizontalLayout {
-                    spacing: 8px;
-                    PillButton {
-                        label: root.svg-holes ? "Hole grid: On" : "Hole grid: Off";
-                        enabled: root.open;
-                        clicked => { root.svg-holes = !root.svg-holes; }
+                    spacing: 16px;
+                    // Preview: click selects a part (or its label), drag moves it.
+                    Rectangle {
+                        width: 740px;
+                        height: 520px;
+                        background: #ffffff;
+                        border-radius: Theme.radius-control;
+                        clip: true;
+                        Image {
+                            source: root.svg-preview;
+                            image-fit: contain;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                        TouchArea {
+                            scroll-event(e) => {
+                                if (e.delta-y > 0) {
+                                    root.svg-action("zoom:in");
+                                    return accept;
+                                } else if (e.delta-y < 0) {
+                                    root.svg-action("zoom:out");
+                                    return accept;
+                                }
+                                reject
+                            }
+                            pointer-event(e) => {
+                                if (e.button == PointerEventButton.left) {
+                                    if (e.kind == PointerEventKind.down) {
+                                        root.svg-pointer("down", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                    } else if (e.kind == PointerEventKind.up) {
+                                        root.svg-pointer("up", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                    }
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.svg-pointer("move", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                }
+                            }
+                        }
                     }
-                    PillButton {
-                        label: root.svg-labels ? "Part labels: On" : "Part labels: Off";
-                        enabled: root.open;
-                        clicked => { root.svg-labels = !root.svg-labels; }
+                    VerticalLayout {
+                        width: 300px;
+                        spacing: 8px;
+                        Text { text: "Drawing"; color: Theme.text-secondary; font-size: Theme.font-caption; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "Real outline"; primary: !root.svg-symbols; enabled: root.open; clicked => { root.svg-action("mode:outline"); } }
+                            PillButton { label: "Symbols"; primary: root.svg-symbols; enabled: root.open; clicked => { root.svg-action("mode:symbols"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: root.svg-holes ? "Holes: On" : "Holes: Off"; enabled: root.open; clicked => { root.svg-action("holes"); } }
+                            PillButton { label: root.svg-labels ? "Labels: On" : "Labels: Off"; enabled: root.open; clicked => { root.svg-action("labels"); } }
+                            PillButton { label: "Margin −"; enabled: root.open; clicked => { root.svg-action("margin:-1"); } }
+                            Text { text: root.svg-margin; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                            PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("margin:1"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "Theme: " + root.svg-theme; enabled: root.open; clicked => { root.svg-action("theme"); } }
+                            PillButton { label: root.svg-crop ? "Crop: Optics" : "Crop: Platform"; enabled: root.open; clicked => { root.svg-action("crop"); } }
+                            PillButton { label: root.svg-arrows ? "Arrows: On" : "Arrows: Off"; enabled: root.open; clicked => { root.svg-action("arrows"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "Zoom"; color: Theme.text-secondary; font-size: Theme.font-caption; vertical-alignment: center; }
+                            PillButton { label: "−"; enabled: root.open; clicked => { root.svg-action("zoom:out"); } }
+                            Text { text: root.svg-zoom; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                            PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("zoom:in"); } }
+                            PillButton { label: "Fit"; enabled: root.open; clicked => { root.svg-action("zoom:fit"); } }
+                        }
+                        Text { text: "Parts"; color: Theme.text-secondary; font-size: Theme.font-caption; }
+                        Rectangle {
+                            height: 140px;
+                            background: Theme.field-bg;
+                            border-radius: Theme.radius-control;
+                            clip: true;
+                            Flickable {
+                                content-height: rows.preferred-height;
+                                rows := VerticalLayout {
+                                    for part[i] in root.svg-parts: Rectangle {
+                                        height: 24px;
+                                        background: part.selected ? Theme.accent.with-alpha(0.35) : row-touch.has-hover ? Theme.control-hover : transparent;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 6px;
+                                            Text {
+                                                text: part.name;
+                                                color: part.hidden ? Theme.text-tertiary : Theme.text;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: (part.hidden ? "hidden" : part.edited ? "edited" : "") + (part.symbol ? " ◇" : "");
+                                                color: Theme.text-tertiary;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                                horizontal-alignment: right;
+                                            }
+                                        }
+                                        row-touch := TouchArea { clicked => { root.svg-action("select:" + i); } }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.svg-selection;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+                        Text { text: "Move (1 mm, 10 mm with the second row)"; color: Theme.text-tertiary; font-size: Theme.font-caption; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "←"; enabled: root.open; clicked => { root.svg-action("move:-1,0"); } }
+                            PillButton { label: "→"; enabled: root.open; clicked => { root.svg-action("move:1,0"); } }
+                            PillButton { label: "↑"; enabled: root.open; clicked => { root.svg-action("move:0,-1"); } }
+                            PillButton { label: "↓"; enabled: root.open; clicked => { root.svg-action("move:0,1"); } }
+                            PillButton { label: "10 ←"; enabled: root.open; clicked => { root.svg-action("move:-10,0"); } }
+                            PillButton { label: "10 →"; enabled: root.open; clicked => { root.svg-action("move:10,0"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "↺ 15°"; enabled: root.open; clicked => { root.svg-action("rotate:-15"); } }
+                            PillButton { label: "↻ 15°"; enabled: root.open; clicked => { root.svg-action("rotate:15"); } }
+                            PillButton { label: "↻ 90°"; enabled: root.open; clicked => { root.svg-action("rotate:90"); } }
+                            PillButton { label: "Scale −"; enabled: root.open; clicked => { root.svg-action("scale:0.9"); } }
+                            PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("scale:1.1"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "Hide / Show"; enabled: root.open; clicked => { root.svg-action("hide"); } }
+                            PillButton { label: "Reset part"; enabled: root.open; clicked => { root.svg-action("reset"); } }
+                            PillButton { label: "Reset all"; enabled: root.open; clicked => { root.svg-action("reset-all"); } }
+                        }
                     }
                 }
                 if !root.svg-mode && root.error != "": Text {

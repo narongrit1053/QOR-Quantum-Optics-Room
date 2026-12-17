@@ -102,6 +102,11 @@ pub struct AppState {
     pub viewport_ready: bool,
     /// POLA-66. `ExportImage` requests waiting for `ImageExported`, matched by path.
     pub pending_exports: Vec<PendingExport>,
+    /// Draft of the open 2D SVG export panel.
+    pub svg_edit: Option<crate::svg_panel::SvgEditor>,
+    /// The 2D Diagram workspace's editor while that workspace is shown. A cell so the window
+    /// refresh (which only reads the state) can redraw it.
+    pub diagram: std::cell::RefCell<Option<crate::svg_panel::SvgEditor>>,
     /// M6: the beam trace of `session.doc`, refreshed by `beams::retrace`.
     pub beams: lab_optics::Trace,
     /// The viewport's mesh-blocked trace with the `(doc_token, state id)` it was drawn for; `retrace`
@@ -109,8 +114,6 @@ pub struct AppState {
     pub beams_full: Option<((u64, u64), lab_optics::Trace)>,
     /// Part pairs the viewport found overlapping (Setup Preflight).
     pub collisions: Vec<(lab_core::NodeId, lab_core::NodeId)>,
-    /// The issues the Setup Preflight panel lists (row `i` of the panel is `preflight[i]`).
-    pub preflight: Vec<lab_app::preflight::Issue>,
     /// M7 A: copied set nodes (in-app clipboard).
     pub clipboard: Vec<lab_core::Node>,
     /// M9 D: hidden nodes (view state: not saved, not undoable).
@@ -143,6 +146,9 @@ pub struct AppState {
     pub compare_nodes: Vec<Option<lab_core::NodeId>>,
     /// Distinct added/moved/changed nodes in the open document for `Highlight All`.
     pub compare_touched: Vec<lab_core::NodeId>,
+    /// Left dock Scene tab: the filter text and whether mounts get their own rows.
+    pub dock_filter: String,
+    pub show_mounts: bool,
 }
 
 fn now_nanos() -> u128 {
@@ -181,10 +187,11 @@ impl AppState {
             scene_collapsed: Default::default(),
             viewport_ready: false,
             pending_exports: Vec::new(),
+            svg_edit: None,
+            diagram: Default::default(),
             beams: Default::default(),
             beams_full: None,
             collisions: Vec::new(),
-            preflight: Vec::new(),
             clipboard: Vec::new(),
             hidden: Default::default(),
             isolated_nodes: false,
@@ -201,6 +208,8 @@ impl AppState {
             stock: lab_app::stock::StockBook::new(),
             compare_nodes: Vec::new(),
             compare_touched: Vec::new(),
+            dock_filter: String::new(),
+            show_mounts: false,
         }
     }
 

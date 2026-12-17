@@ -831,6 +831,7 @@ mod tests {
     fn part_node(id: u64, parent: Parent, position: DVec3, rotation: DQuat) -> Node {
         Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(id),
             name: format!("n{id}"),
             part: "test:laser".into(),

@@ -2,11 +2,14 @@
 //! STEP file. The network is reached only through Windows' own `curl.exe`, so no network
 //! crate is linked into the app (DESIGN.md: offline).
 
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CURL: &str = r"C:\Windows\System32\curl.exe";
+/// Never set: for downloads nobody can cancel ("Import from URL…").
+static NO_CANCEL: AtomicBool = AtomicBool::new(false);
 const NOT_SUPPORTED: &str = "Paste a Thorlabs item page (thorlabs.com/item/…) or a direct link to a .step file.";
 
 #[derive(Debug, PartialEq)]
@@ -91,14 +94,25 @@ pub fn step_url_from_graphql(json: &str, part: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Thorlabs has no STEP file for {part}."))
 }
 
-pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String> {
+fn curl_command() -> Command {
     let mut cmd = Command::new(CURL);
-    cmd.args(["-sSfL", "--max-time", "120", "-A", "Mozilla/5.0 LabSetup"]).args(args);
+    cmd.args(["-sSfL", "--max-time", "120", "-A", concat!("LabSetup/", env!("CARGO_PKG_VERSION"))]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    cmd
+}
+
+pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String> {
+    curl_or_cancel(args, stdin, &NO_CANCEL)
+}
+
+/// [`curl`] that kills curl and returns "Cancelled." once `cancel` is set.
+pub(crate) fn curl_or_cancel(args: &[&str], stdin: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let mut cmd = curl_command();
+    cmd.args(args);
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -106,11 +120,55 @@ pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let _ = pipe.write_all(text.as_bytes());
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("Download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    // Read on threads, so a full pipe never blocks curl while we poll for Cancel.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.map(|mut p| p.read_to_end(&mut bytes));
+            bytes
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Cancelled.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if !status.success() {
+        return Err(format!("Download failed: {}", String::from_utf8_lossy(&err).trim()));
     }
-    Ok(out.stdout)
+    Ok(out)
+}
+
+/// Downloads `url` to `target`; kills curl and returns "Cancelled." once `cancel` is set.
+fn curl_to_file(url: &str, target: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    let mut cmd = curl_command();
+    cmd.arg("-o").arg(target).args(["--", url]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start {CURL}: {e}"))?;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if status.success() {
+                return Ok(());
+            }
+            let mut error = String::new();
+            child.stderr.take().map(|mut e| e.read_to_string(&mut error));
+            return Err(format!("Download failed: {}", error.trim()));
+        }
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Cancelled.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// Resolves `url` to a STEP file and downloads it into `%LOCALAPPDATA%\LabSetup\downloads`.
@@ -134,31 +192,47 @@ pub fn download(url: &str) -> Result<PathBuf, String> {
             (u, name)
         }
     };
-    save_step(&file_name, &step_url)
+    save_step(&file_name, &step_url, &NO_CANCEL)
 }
 
 /// Downloads catalog part `part`'s STEP file to `%LOCALAPPDATA%\LabSetup\downloads\<part>.step`
-/// (unsafe file-name characters written as '_').
-pub fn download_step(part: &str, step_url: &str) -> Result<PathBuf, String> {
-    save_step(&format!("{}.step", lab_import::sanitize_file_name(part)), step_url)
+/// (unsafe file-name characters written as '_'); stops when `cancel` is set.
+pub fn download_step(part: &str, step_url: &str, cancel: &AtomicBool) -> Result<PathBuf, String> {
+    save_step(&format!("{}.step", lab_import::sanitize_file_name(part)), step_url, cancel)
 }
 
 /// Downloads `step_url` into the downloads folder as `file_name` and checks it is a STEP file.
-fn save_step(file_name: &str, step_url: &str) -> Result<PathBuf, String> {
+/// curl writes `<file_name>.part`, renamed only when complete. A file already downloaded from the
+/// same URL (Thorlabs URLs carry a version, `?v=`) is reused; `<file_name>.url` remembers the URL.
+fn save_step(file_name: &str, step_url: &str, cancel: &AtomicBool) -> Result<PathBuf, String> {
     require_https(step_url)?;
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(|d| PathBuf::from(d).join("LabSetup").join("downloads"))
         .ok_or("%LOCALAPPDATA% is not set.")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = dir.join(file_name);
-    let target = path.to_string_lossy().into_owned();
-    curl(&["-o", &target, "--", step_url], None)?;
-    let head = std::fs::read(&path).unwrap_or_default();
-    if head.len() < 1024 || !head.starts_with(b"ISO-10303-21") {
-        let _ = std::fs::remove_file(&path);
-        return Err(format!("{step_url} did not return a STEP file."));
+    let source = dir.join(format!("{file_name}.url"));
+    if std::fs::read_to_string(&source).is_ok_and(|u| u == step_url) && is_step(&path) {
+        return Ok(path);
     }
+    let partial = dir.join(format!("{file_name}.part"));
+    let saved = curl_to_file(step_url, &partial, cancel)
+        .and_then(|_| if is_step(&partial) { Ok(()) } else { Err(format!("{step_url} did not return a STEP file.")) })
+        .and_then(|_| std::fs::rename(&partial, &path).map_err(|e| format!("Could not save {}: {e}", path.display())));
+    if let Err(error) = saved {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
+    }
+    let _ = std::fs::write(&source, step_url); // only a cache hint: without it the next import downloads again
     Ok(path)
+}
+
+/// At least 1 KB and starting with the STEP header; reads only the first kilobyte.
+fn is_step(path: &Path) -> bool {
+    let mut head = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(1024).read_to_end(&mut head)).is_ok()
+        && head.len() == 1024
+        && head.starts_with(b"ISO-10303-21")
 }
 
 #[cfg(test)]
@@ -172,6 +246,43 @@ mod tests {
         for bad in ["http://x/y.step", "ftp://x/y.step", "-o evil", "file:///c:/x", "", "https:/x"] {
             assert!(require_https(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn step_check_reads_the_header() {
+        let dir = std::env::temp_dir().join(format!("labsetup-step-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let mut step = b"ISO-10303-21;\n".to_vec();
+        step.resize(5000, b' ');
+        assert!(is_step(&file("ok.step", &step)));
+        assert!(!is_step(&file("short.step", b"ISO-10303-21;")));
+        assert!(!is_step(&file("html.step", &[b'<'; 5000])));
+        assert!(!is_step(&dir.join("missing.step")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cancelled_download_stops_and_leaves_no_file() {
+        let cancel = AtomicBool::new(true);
+        let target = std::env::temp_dir().join(format!("labsetup-cancel-{}.part", std::process::id()));
+        // 10.255.255.1 never answers, so only the cancel can end this quickly.
+        let started = std::time::Instant::now();
+        assert_eq!(curl_to_file("https://10.255.255.1/x.step", &target, &cancel), Err("Cancelled.".into()));
+        assert!(started.elapsed().as_secs() < 5 && !target.exists());
+    }
+
+    #[test]
+    fn cancelled_request_kills_curl() {
+        let cancel = AtomicBool::new(true);
+        let started = std::time::Instant::now();
+        let args = ["-X", "POST", "--data-binary", "@-", "https://10.255.255.1/graphql"];
+        assert_eq!(curl_or_cancel(&args, Some("{}"), &cancel), Err("Cancelled.".into()));
+        assert!(started.elapsed().as_secs() < 5);
     }
 
     #[test]

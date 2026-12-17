@@ -919,6 +919,16 @@ fn find_best_wall_gap(doc: &Document, req_width: f64) -> Option<(usize, f64)> {
 }
 
 pub fn action_edit(cx: &EditContext, action: &str) -> Result<EditOutcome, EditError> {
+    // `node.symbol2d.<name>`: the 2D symbol of the selected part ("Auto" clears the choice).
+    if let Some(name) = action.strip_prefix("node.symbol2d.") {
+        let Some(SelectionTarget::Node(id)) = cx.selection else { return Err(EditError::Stale) };
+        let node = cx.doc.node(id).ok_or(EditError::Stale)?;
+        let symbol = crate::svg_symbols::symbol_named(name).map(|s| s.id.clone());
+        if symbol == node.symbol_2d {
+            return Ok(EditOutcome::Nothing);
+        }
+        return Ok(EditOutcome::Command { command: Command::SetSymbol2d { id, symbol }, label: "Set 2D symbol".into(), select: None, fixes: Vec::new() });
+    }
     if action == "selection.delete" {
         return match cx.selection {
             Some(SelectionTarget::Node(nid)) => Ok(EditOutcome::Command {
@@ -2153,6 +2163,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Post".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2183,6 +2194,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Post".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2214,6 +2226,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2278,10 +2291,31 @@ mod tests {
     // E9: Pinning: an outline edit on a platform with nodes converts Auto to At,
     // and hole positions are unchanged for every node position.
     #[test]
+    fn picking_a_2d_symbol_is_one_undoable_command_and_auto_clears_it() {
+        let mut doc = test_doc();
+        let mut node = Node { select_lock: false, note: String::new(), symbol_2d: None, id: NodeId(101), name: "M".into(), parent: lab_core::Parent::Platform(PlatformId(1)), attach: lab_core::Attach::Free, params: Default::default(), locked: false, part: "Part A".into(), shape: lab_core::model::Shape::Part, finish: lab_core::model::Finish::Stainless, position: DVec3::ZERO, rotation: DQuat::IDENTITY, pickable: true };
+        doc.nodes.push(node.clone());
+        fn cx(doc: &Document) -> EditContext<'_> {
+            EditContext { doc, selection: Some(SelectionTarget::Node(NodeId(101))), units: LengthUnit::Millimetre }
+        }
+        let cavity = crate::svg_symbols::symbol("cavity").unwrap();
+        let Ok(EditOutcome::Command { command, .. }) = action_edit(&cx(&doc), &format!("node.symbol2d.{}", cavity.name)) else { panic!("a symbol pick is a command") };
+        assert_eq!(command, Command::SetSymbol2d { id: NodeId(101), symbol: Some("cavity".into()) });
+        // Auto on an automatic part changes nothing; on a picked part it clears the choice.
+        assert_eq!(action_edit(&cx(&doc), "node.symbol2d.Auto"), Ok(EditOutcome::Nothing));
+        node.symbol_2d = Some("cavity".into());
+        doc.nodes[0] = node;
+        let Ok(EditOutcome::Command { command, .. }) = action_edit(&cx(&doc), "node.symbol2d.Auto") else { panic!("Auto clears the pick") };
+        assert_eq!(command, Command::SetSymbol2d { id: NodeId(101), symbol: None });
+        assert!(crate::svg_symbols::symbol_choices().len() > 30 && crate::svg_symbols::symbol_choices()[0] == "Auto");
+    }
+
+    #[test]
     fn e9_pinning_rule() {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2356,6 +2390,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2385,6 +2420,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2426,6 +2462,7 @@ mod tests {
         };
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),
@@ -2455,6 +2492,7 @@ mod tests {
         let mut doc = test_doc();
         doc.nodes.push(Node { select_lock: false,
             note: String::new(),
+            symbol_2d: None,
             id: NodeId(101),
             name: "Laser".into(),
             parent: lab_core::Parent::Platform(PlatformId(1)),

@@ -645,6 +645,18 @@ fn edit(a: &AppState, id: &str, change: impl FnOnce(&mut Vec<Constraint>, usize)
     Ok(EditOutcome::Command { command, label: format!("Edit {}", node.name), select: None, fixes: Vec::new() })
 }
 
+/// `tool.ground`: toggles `locked` on the selected node.
+pub fn ground(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    let command = {
+        let a = app.borrow();
+        let Some(SelectionTarget::Node(id)) = a.session.selection else { return };
+        let Some(node) = a.session.doc.node(id) else { return };
+        let label = if node.locked { "Unground" } else { "Ground" };
+        (Command::SetLocked { id, locked: !node.locked }, format!("{label} {}", node.name))
+    };
+    controller::execute(ui, app, models, "tool.ground", command.0, command.1, None, Vec::new());
+}
+
 #[cfg(test)]
 mod tests {
     use lab_core::glam::DQuat;

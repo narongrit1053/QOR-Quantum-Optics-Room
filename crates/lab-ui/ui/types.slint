@@ -4,6 +4,21 @@
 // No struct contains an array (D16: list models are updated in place).
 
 // kind: 0 node, 1 platform, 2 room, 3 group.
+// One row of the left dock's Scene tab (kind 0 part, 1 table). status: 0 none, 1 problem,
+// 2 warning, 3 laser (beam dash, dimmed while off).
+export struct DockRow {
+    kind: int,
+    id: int,
+    label: string,
+    glyph: string,
+    status: int,
+    beam-on: bool,
+    selected: bool,
+    hidden: bool,
+    locked: bool,
+    depth: int,
+}
+
 export struct SceneRow {
     kind: int,
     id: int,
@@ -183,6 +198,17 @@ export struct ChangelogLine {
 export struct PreflightRow {
     kind: string,
     text: string,
+}
+
+// One part in the 2D SVG export panel.
+export struct SvgPartRow {
+    name: string,
+    selected: bool,
+    hidden: bool,
+    // Has a schematic symbol (otherwise it is drawn as its outline).
+    symbol: bool,
+    // Moved, turned, scaled or its label dragged.
+    edited: bool,
 }
 
 export struct PaletteItem {

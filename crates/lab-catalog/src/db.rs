@@ -223,16 +223,22 @@ impl CatalogDb {
         Ok(())
     }
 
-    /// Sets `items.winner` to 1 for the row shown per (vendor, part): JSON beats any other source,
-    /// and among JSON files the first file name wins. Other sources (the updater) tie-break by name.
+    /// Sets `items.winner` to 1 for the row shown per (vendor, part): the newest source wins. A JSON
+    /// file beats the updater's rows unless the last finished update is newer than the file; among
+    /// JSON files the first file name wins. Other sources tie-break by name.
     /// Takes a connection so callers can run it inside their own transaction (a `Transaction` derefs
     /// to one); a failure then rolls the whole change back instead of hiding rows.
     pub(crate) fn recompute_winners_in(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute_batch(&format!(
             "UPDATE items SET winner = 0 WHERE winner <> 0;
              UPDATE items SET winner = 1 WHERE rowid IN (
-                 SELECT rowid FROM (SELECT rowid, ROW_NUMBER() OVER (
-                     PARTITION BY vendor, part ORDER BY (source NOT LIKE '{JSON_PREFIX}%'), source) AS rn FROM items)
+                 SELECT rowid FROM (SELECT i.rowid, ROW_NUMBER() OVER (
+                     PARTITION BY i.vendor, i.part ORDER BY
+                         CASE WHEN i.source NOT LIKE '{JSON_PREFIX}%' THEN 1
+                              WHEN f.mtime / 1000000000 < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'updated') THEN 2
+                              ELSE 0 END,
+                         i.source) AS rn
+                     FROM items i LEFT JOIN imports f ON '{JSON_PREFIX}' || f.file = i.source)
                  WHERE rn = 1);"
         ))
     }
@@ -288,6 +294,20 @@ impl CatalogDb {
 
     pub fn categories(&self) -> Vec<String> {
         self.query_strings("SELECT DISTINCT cat2 FROM items WHERE winner = 1 AND cat2 <> '' ORDER BY cat2")
+    }
+
+    /// Shown Thorlabs items by section and second-level category: the update planner's prior.
+    pub fn second_level_counts(&self) -> crate::thorlabs::Known {
+        let mut known = crate::thorlabs::Known::new();
+        let sql = "SELECT cat1, cat2, count(*) FROM items WHERE winner = 1 AND vendor = 'Thorlabs' AND cat2 <> '' GROUP BY cat1, cat2";
+        if let Ok(mut stmt) = self.conn.prepare(sql)
+            && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as usize)))
+        {
+            for (section, cat2, n) in rows.flatten() {
+                known.entry(section).or_default().insert(cat2, n);
+            }
+        }
+        known
     }
 
     pub fn find(&self, part: &str) -> Option<BookItem> {
@@ -381,23 +401,6 @@ impl CatalogDb {
         Self::recompute_winners_in(&tx)?;
         tx.commit()?;
         Ok(n)
-    }
-
-    /// JSON files whose winning rows shadow updated Thorlabs rows, with how many.
-    pub fn overrides(&self) -> Vec<(String, usize)> {
-        let sql = format!(
-            "SELECT substr(w.source, {}), count(*) FROM items w WHERE w.winner = 1 AND w.source LIKE '{JSON_PREFIX}%'
-             AND EXISTS (SELECT 1 FROM items u WHERE u.vendor = w.vendor AND u.part = w.part AND u.source = ?)
-             GROUP BY w.source ORDER BY w.source",
-            JSON_PREFIX.len() + 1
-        );
-        self.conn
-            .prepare(&sql)
-            .and_then(|mut s| {
-                s.query_map([UPDATE_SOURCE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .unwrap_or_default()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -661,12 +664,22 @@ mod tests {
     }
 
     #[test]
-    fn json_beats_update_and_counts_once() {
+    fn newer_json_beats_older_update_and_counts_once() {
         let (_d, mut db) = synced("override", &[("catalog-example.json", &book(&[("EX-KM1", "From JSON")]))]);
-        run_update(&mut db, &["EX-KM1".into(), "EX-OTHER".into()], 1).unwrap();
+        run_update(&mut db, &["EX-KM1".into(), "EX-OTHER".into()], 1).unwrap(); // finished in 1970
         let (rows, total) = db.search("ex-km1", None, 10);
         assert_eq!((total, rows[0].name.as_str()), (1, "From JSON"));
-        assert_eq!(db.overrides(), [("catalog-example.json".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn newer_update_beats_older_json() {
+        let (_d, mut db) = synced("newest", &[("catalog-example.json", &book(&[("EX-KM1", "From JSON"), ("EX-ONLY", "Only JSON")]))]);
+        let after_file = 4_000_000_000; // 2096, after the file's mtime
+        run_update(&mut db, &["EX-KM1".into()], after_file).unwrap();
+        let (rows, total) = db.search("ex-km1", None, 10);
+        assert_eq!(total, 1);
+        assert_ne!(rows[0].name, "From JSON", "the update's row is shown");
+        assert_eq!(db.search("ex-only", None, 10).1, 1, "parts only in the file stay");
     }
 
     #[test]

@@ -10,7 +10,7 @@ The design, decisions and measurements are in [docs/DESIGN.md](docs/DESIGN.md).
 
 Milestones M1-M3 (core, platforms, library and placement, views) are built; M4 vendor import is in progress (see [docs/DESIGN.md](docs/DESIGN.md) §11).
 LabSetup ships no vendor catalog: bring your own as a JSON file, written by hand, with an AI assistant, or for Thorlabs with [scripts/catalog/fetch-thorlabs.py](scripts/catalog/fetch-thorlabs.py), in the format in [docs/CATALOG-FORMAT.md](docs/CATALOG-FORMAT.md).
-The Catalog window's **Update catalog** button fetches the Thorlabs parts in the background (one request per 30 s, one to two hours); see [catalog/README.md](catalog/README.md).
+The Catalog window's **Update catalog** button fetches the Thorlabs parts in the background (one request per 30 s, about 20 min); see [catalog/README.md](catalog/README.md).
 
 ## Build and run
 
@@ -74,7 +74,7 @@ labsetup-cli info     <project> [--json]   title, format version, counts (platfo
 labsetup-cli list     <project> [--json]   one line per part: id, name, vendor/part number, parent, position mm, rotation deg (Z-Y-X)
 labsetup-cli bom      <project> [-o out.csv]   same CSV the app's BOM export writes; stdout when no -o
 labsetup-cli validate <project> [--physics]  load and report problems (`--physics` checks beams & placement); exit 0 ok, 1 problems, 2 usage/IO error
-labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels]  vector top-view SVG with beams, scale bar and legend (no GPU)
+labsetup-cli export-svg <project> -o out.svg [--holes] [--no-labels] [--symbols] [--theme light|dark|bw] [--no-crop] [--arrows]  vector top-view SVG with beams, scale bar and legend (no GPU); --symbols draws parts as real-size schematic symbols with short tags; the page is cropped to the optics unless --no-crop
 labsetup-cli export-modes <project> -o modes.json  optical modes, elements in beam order and unitary matrix as JSON
 labsetup-cli diff     <old> <new> [--json]   parts added, removed, moved and changed, matched by node id
 labsetup-cli catalog  [--search <text>]    built-in + user catalog parts (vendor, part number, name)

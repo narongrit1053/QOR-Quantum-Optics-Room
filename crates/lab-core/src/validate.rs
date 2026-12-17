@@ -631,6 +631,7 @@ mod tests {
             locked: false,
             select_lock: false,
             note: String::new(),
+            symbol_2d: None,
         };
         let on_bb = NodeId(doc.allocate_id());
         doc.nodes.push(make_node(on_bb.0, Parent::Platform(bb_id), Attach::Free));

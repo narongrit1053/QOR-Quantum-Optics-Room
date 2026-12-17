@@ -11,7 +11,7 @@ use lab_app::{
     PlatformViewData, PresetRowData, PreviewLabelData, RoomViewData, SceneRowData, WallChoiceData, ZoneRowData,
 };
 use lab_ui::{
-    AppWindow, ConstraintRow, CornerRow, DoorRow, EditField, InspectorField, LibraryRow, OutlinePreview, PresetRow, PreviewLabel,
+    AppWindow, ConstraintRow, CornerRow, DockRow, DoorRow, EditField, InspectorField, LibraryRow, OutlinePreview, PresetRow, PreviewLabel,
     SceneRow, SetRow, WallChoice, ZoneRow,
 };
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -19,11 +19,11 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 #[derive(Default)]
 pub struct UiModels {
     pub scene: Rc<VecModel<SceneRow>>,
+    pub dock_rows: Rc<VecModel<DockRow>>,
     pub inspector: Rc<VecModel<InspectorField>>,
     pub node_fields: Rc<VecModel<EditField>>,
     pub set_rows: Rc<VecModel<SetRow>>,
     pub constraint_rows: Rc<VecModel<ConstraintRow>>,
-    pub joint_fields: Rc<VecModel<EditField>>,
     pub beam_fields: Rc<VecModel<EditField>>,
     pub platform_outline_fields: Rc<VecModel<EditField>>,
     pub platform_corners: Rc<VecModel<CornerRow>>,
@@ -50,11 +50,11 @@ impl UiModels {
         let models = Rc::new(Self { ui: slint::ComponentHandle::as_weak(ui), ..Self::default() });
         let m = &models;
         ui.set_scene(ModelRc::from(m.scene.clone()));
+        ui.set_dock_rows(ModelRc::from(m.dock_rows.clone()));
         ui.set_inspector(ModelRc::from(m.inspector.clone()));
         ui.set_node_fields(ModelRc::from(m.node_fields.clone()));
         ui.set_set_rows(ModelRc::from(m.set_rows.clone()));
         ui.set_constraint_rows(ModelRc::from(m.constraint_rows.clone()));
-        ui.set_joint_fields(ModelRc::from(m.joint_fields.clone()));
         ui.set_beam_fields(ModelRc::from(m.beam_fields.clone()));
         ui.set_platform_outline_fields(ModelRc::from(m.platform_outline_fields.clone()));
         ui.set_platform_corners(ModelRc::from(m.platform_corners.clone()));

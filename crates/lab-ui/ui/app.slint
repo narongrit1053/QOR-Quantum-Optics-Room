@@ -5,14 +5,13 @@
 // would make fields.slint import app.slint: "Recursive import"), and never export a
 // non-Window component from here (warning "Exported component … doesn't inherit Window").
 
-import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow } from "types.slint";
-import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
+import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
+import { Panel, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
-import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
-import { Sheet, PasteSheet, Toast, ProjectMenu, PresetMenu, PartMenu, ViewportOverlay, ProbeCards, DragValueField } from "overlays.slint";
+import { PropertiesDock, PlatformInspector, RoomInspector } from "inspector.slint";
+import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, ProbeCards, DragValueField } from "overlays.slint";
 import { ImportDialog } from "import.slint";
 import { CatalogBook } from "catalog_book.slint";
 import { ViewCube, CubeFaceRow } from "view_cube.slint";
@@ -22,172 +21,26 @@ import { CommandPalette } from "palette.slint";
 import { LibraryMenu } from "library_menu.slint";
 import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
-import { PreflightSheet } from "preflight.slint";
-import { ProfileSheet } from "profile.slint";
-import { PartsDrawer } from "parts_drawer.slint";
-import { ComparePanel } from "compare.slint";
+import { BottomDock, DockCard, ProfileMark } from "bottom_dock.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
 import { ContextMenu } from "context_menu.slint";
-import { JointPanel } from "joint_panel.slint";
+import { MenuBar, Ribbon, StatusBar, ChromeMetrics } from "chrome.slint";
 import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
+import { SceneDock } from "scene_dock.slint";
+import { DiagramView, DiagramLeftDock, DiagramPropsDock, DiagramBottomDock, Diagram, DiagramRow, DiagramIssue } from "diagram.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow } from "types.slint";
+export { DockCard, ProfileMark }
+export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
 export { StartEntry } from "start_page.slint";
-
-// One scene-tree row: chevron, label (double-click to rename), hover actions and folder menu.
-component SceneItem inherits Rectangle {
-    in property <SceneRow> item;
-    in property <bool> start-rename;
-    callback clicked(bool /* ctrl */, bool /* shift */);
-    callback renamed(string);
-    callback action(string);
-    callback menu(length /* x */, length /* y */);
-    callback rename-started();
-    property <bool> renaming;
-    property <bool> last-ctrl;
-    property <bool> last-shift;
-    property <bool> hot: row-touch.has-hover || lock-btn.hovered || iso-btn.hovered || ungroup-btn.hovered || del-btn.hovered;
-
-    changed start-rename => {
-        if (self.start-rename) {
-            root.renaming = true;
-            root.rename-started();
-        }
-    }
-
-    height: 28px;
-    border-radius: 7px;
-    background: item.selected ? Theme.accent-soft : root.hot ? Theme.control-hover : transparent;
-    if item.selected: Rectangle {
-        x: 0px;
-        width: 3px;
-        height: 16px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 1.5px;
-        background: Theme.accent;
-    }
-
-    row-touch := TouchArea {
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
-                root.last-ctrl = event.modifiers.control;
-                root.last-shift = event.modifiers.shift;
-            }
-            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up && item.kind == 3) {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-        clicked => { root.clicked(root.last-ctrl, root.last-shift); }
-        double-clicked => { if (item.kind != 2) { root.renaming = true; } }
-    }
-    HorizontalLayout {
-        padding-left: 4px + item.depth * 16px;
-        padding-right: 4px;
-        spacing: 4px;
-        Rectangle {
-            width: 16px;
-            if item.expandable: Icon {
-                name: item.expanded ? "chevron-down" : "chevron-right";
-                tint: Theme.text-tertiary;
-                width: 12px;
-                height: 12px;
-                x: 2px;
-                y: (parent.height - self.height) / 2;
-            }
-            if item.expandable: TouchArea { clicked => { root.action("toggle"); } }
-        }
-        if item.kind == 3: Rectangle {
-            width: 14px;
-            Icon {
-                name: "folder";
-                tint: item.selected ? Theme.accent : Theme.text-secondary;
-                width: 13px;
-                height: 13px;
-                y: (parent.height - self.height) / 2;
-            }
-        }
-        if item.is-beam: Rectangle {
-            width: 10px;
-            Rectangle { width: 10px; height: 2px; border-radius: 1px; background: Theme.beam; }
-        }
-        if !root.renaming: Text {
-            text: item.label;
-            color: item.depth > 1 ? Theme.text-secondary : Theme.text;
-            font-size: Theme.font-body;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        if root.renaming: Rectangle {
-            horizontal-stretch: 1;
-            background: Theme.control-bg;
-            border-radius: 5px;
-            edit := TextInput {
-                x: 4px;
-                width: parent.width - 8px;
-                text: item.label;
-                color: Theme.text;
-                font-size: Theme.font-body;
-                vertical-alignment: center;
-                single-line: true;
-                init => { self.focus(); self.select-all(); EditState.focused-id = "scene.rename"; EditState.text-focused = true; }
-                accepted => { root.renaming = false; root.renamed(self.text); }
-                changed has-focus => {
-                    if (!self.has-focus && root.renaming) { root.renaming = false; root.renamed(self.text); }
-                    if (!self.has-focus) { EditState.focused-id = ""; EditState.text-focused = false; }
-                }
-                key-pressed(event) => {
-                    if (event.text == Key.Escape) { self.text = item.label; root.renaming = false; return accept; }
-                    reject
-                }
-            }
-        }
-        if item.detail != "" && !root.hot: Text {
-            text: item.detail;
-            color: Theme.text-tertiary;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-        }
-        lock-btn := IconButton {
-            visible: item.kind == 0 && (root.hot || item.locked);
-            icon: item.locked ? "🔒" : "🔓";
-            size: 22px;
-            icon-size: 12px;
-            active: item.locked;
-            clicked => { root.action(item.locked ? "unlock" : "lock"); }
-        }
-        iso-btn := IconButton {
-            visible: item.kind == 1 && root.hot;
-            icon: "◎";
-            size: 22px;
-            icon-size: 12px;
-            clicked => { root.action("isolate"); }
-        }
-        ungroup-btn := IconButton {
-            visible: item.kind == 3 && root.hot;
-            icon: "⊟";
-            size: 22px;
-            icon-size: 12px;
-            clicked => { root.action("ungroup"); }
-        }
-        del-btn := IconButton {
-            visible: item.kind != 2 && root.hot;
-            icon: "✕";
-            size: 22px;
-            icon-size: 11px;
-            destructive: true;
-            clicked => { root.action("delete"); }
-        }
-    }
-}
+export { Diagram, DiagramRow, DiagramIssue } from "diagram.slint";
 
 export component AppWindow inherits Window {
     icon: @image-url("assets/app-icon.png");
@@ -200,6 +53,29 @@ export component AppWindow inherits Window {
     out property <length> viewport-x: viewport.x;
     out property <length> viewport-width: viewport.width;
     out property <length> viewport-height: viewport.height;
+    out property <length> viewport-y: viewport.y;
+    // Studio chrome: menu bar + ribbon on top, status bar below. Focus mode hides all of it
+    // (and the sidebar and inspector) and gives the whole window to the viewport.
+    in-out property <bool> focus-mode;
+    in-out property <int> ribbon-tab;
+    // 0 = 3D Layout, 1 = 2D Diagram (the page and its own docks cover the 3D ones).
+    in-out property <int> workspace;
+    in-out property <bool> window-maximized;
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
+    callback window-drag();
+    // Edge: 0 W, 1 E, 2 N, 3 S, 4 NW, 5 NE, 6 SW, 7 SE.
+    callback window-resize(int);
+    out property <length> top-h: root.focus-mode ? 0px : ChromeMetrics.top-h;
+    out property <length> bottom-h: root.focus-mode ? 0px : ChromeMetrics.status-h;
+    // Height of the band between the chrome in which the docks sit.
+    out property <length> area-h: root.height - root.top-h - root.bottom-h;
+    // Docked layout (as in the Studio mockup): the scene dock on the left and the properties
+    // dock on the right are flush with the window, the view bar sits above the viewport.
+    out property <length> viewbar-h: 36px;
+    out property <length> left-w: root.focus-mode ? 0px : 260px;
+    out property <length> right-w: root.focus-mode ? 0px : Theme.inspector-width;
 
     // ── Document and sidebar ─────────────────────────────────────────────────
     in property <string> window-title;
@@ -215,6 +91,11 @@ export component AppWindow inherits Window {
     callback agent-badge-clicked();
     in property <[LibraryRow]> library;
     in property <[SceneRow]> scene;
+    // Left dock: Scene tab rows (lab-app scene_dock) and the open tab (0 Scene, 1 Library).
+    in property <[DockRow]> dock-rows;
+    in-out property <int> dock-tab;
+    callback dock-filter(string);
+    callback dock-row-menu(int /* kind */, int /* id */, length /* x */, length /* y */);
     in property <bool> can-undo;
     in property <bool> can-redo;
     // "Undo Change Width"
@@ -226,6 +107,13 @@ export component AppWindow inherits Window {
     in property <int> wall-display;
     // 0 none, 1 node, 2 platform, 3 room.
     in property <int> selection-kind;
+    // Properties dock (part selected): "library-id · category", worst preflight issue
+    // (level 1 problem, 2 warning), and the Hide/Lock button states.
+    in property <string> part-line;
+    in property <string> part-warning;
+    in property <int> part-warning-level;
+    in property <bool> part-hidden;
+    in property <bool> part-locked;
     // Banner under the inspector title; "" hides it.
     in property <string> inspector-error;
 
@@ -236,14 +124,10 @@ export component AppWindow inherits Window {
     in property <[EditField]> node-fields;
     in property <[SetRow]> set-rows;
     in property <[ConstraintRow]> constraint-rows;
-    // M9 E. Joint fields of the selected jointed node (inspector) or of the joint being placed
-    // (floating panel while `joint-editing`).
-    in property <string> joint-kind;
-    in property <bool> joint-flip;
-    in property <[EditField]> joint-fields;
-    in property <bool> joint-editing;
     in property <[EditField]> beam-fields;
     in property <string> beam-text;
+    in property <[string]> symbol-options;
+    in property <int> symbol-index;
     in property <bool> beam-laser;
     in property <bool> beam-on;
     // M6 `view.beams` (saved in Settings).
@@ -260,7 +144,7 @@ export component AppWindow inherits Window {
     in-out property <bool> library-open;
     in property <bool> library-list-view;
     in property <string> library-count;
-    // Pointer tool: 0 select, 1 move, 2 rotate, 3 measure, 4 constrain, 5 joint.
+    // Pointer tool: 0 select, 1 move, 2 rotate, 3 measure, 4 constrain.
     in-out property <int> tool;
     // Measure readout; empty hides the chip.
     in property <string> measure-text;
@@ -377,7 +261,21 @@ export component AppWindow inherits Window {
     in property <int> export-screen-width;
     in property <int> export-screen-height;
     callback export-png(int /* width */, int /* height */);
-    callback export-svg(bool /* holes */, bool /* labels */);
+    // 2D SVG export panel: preview, settings and the part list.
+    in property <image> export-svg-preview;
+    in property <bool> export-svg-symbols;
+    in property <bool> export-svg-holes;
+    in property <bool> export-svg-labels;
+    in property <string> export-svg-margin;
+    in property <string> export-svg-theme;
+    in property <bool> export-svg-crop;
+    in property <bool> export-svg-arrows;
+    in property <string> export-svg-zoom;
+    in property <[SvgPartRow]> export-svg-parts;
+    in property <string> export-svg-selection;
+    callback export-svg();
+    callback export-svg-action(string);
+    callback export-svg-pointer(string /* down | move | up */, float, float, float, float /* x, y, width, height of the preview, px */);
     callback export-cancel();
     in property <string> toast;
     // "" = no button
@@ -430,18 +328,19 @@ export component AppWindow inherits Window {
     in property <string> changelog-button;
     in property <bool> changelog-busy;
     in property <bool> changelog-about;
-    in-out property <bool> preflight-open;
+    // Bottom dock (Beam profile, Problems, Parts list, Compare) under the viewport.
+    in-out property <bool> bottom-open: true;
+    in-out property <int> bottom-tab;
+    in property <[DockCard]> bottom-cards;
+    out property <length> dock-h: root.bottom-open && !root.focus-mode ? 230px : 0px;
     in property <[PreflightRow]> preflight-rows;
     in property <string> preflight-note;
-    in-out property <bool> profile-open;
     in property <string> profile-title;
     in property <string> profile-beam-path;
     in property <string> profile-aperture-path;
     in property <string> profile-dots-path;
     in property <string> profile-x-label;
-    in property <string> profile-y-label;
-    in property <[PreflightRow]> profile-rows;
-    in-out property <bool> parts-open;
+    in property <[ProfileMark]> profile-marks;
     in property <[PartListRow]> parts-rows;
     in property <string> parts-summary;
     callback parts-select(int);
@@ -449,7 +348,6 @@ export component AppWindow inherits Window {
     callback parts-set-price(int, string) -> bool;
     callback parts-open-url(string);
     callback parts-export-order();
-    in-out property <bool> compare-open;
     in property <string> compare-title;
     in property <string> compare-summary;
     in property <[CompareRow]> compare-rows;
@@ -475,7 +373,7 @@ export component AppWindow inherits Window {
     callback toast-action-clicked();
     callback scene-row-clicked(int /* kind */, int /* id */, bool /* ctrl */, bool /* shift */);
     callback scene-row-renamed(int /* kind */, int /* id */, string);
-    callback scene-row-action(int /* kind */, int /* id */, string /* "delete" | "lock" | "unlock" | "toggle" | "ungroup" | "save_bundle" */);
+    callback scene-row-action(int /* kind */, int /* id */, string /* "delete" | "lock" | "unlock" | "hide" | "toggle" | "ungroup" | "save_bundle" */);
     property <int> scene-menu-id: -1;
     property <length> scene-menu-x;
     property <length> scene-menu-y;
@@ -587,7 +485,7 @@ export component AppWindow inherits Window {
     callback catalog-cmd(string /* verb */, string /* arg */);
 
     // Right edge of the sidebar: drags left of it are not over the viewport.
-    out property <length> sidebar-right: sidebar.x + sidebar.width;
+    out property <length> sidebar-right: root.left-w;
     // Development hook for the gallery: an unmodified key press while no text field has
     // focus and no sheet is open. Return true to consume it. The app leaves it unset.
     callback gallery-key(string /* text */) -> bool;
@@ -595,13 +493,15 @@ export component AppWindow inherits Window {
     title: root.window-title;
     preferred-width: 1440px;
     preferred-height: 900px;
-    min-width: 960px;
+    min-width: 1100px;
     min-height: 620px;
+    // No OS title bar: the menu bar carries the window buttons and drags the window.
+    no-frame: true;
     background: Theme.window-bg;
     default-font-family: Theme.font;
     forward-focus: shortcuts;
 
-    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.preflight-open || root.profile-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
+    out property <bool> modal: root.sheet-open || root.paste-target != "" || root.palette-open || root.export-open || root.shortcuts-open || root.changelog-open || root.settings-open || root.library-open || root.import-step != 0 || root.catalog-open;
     changed shortcuts-open => {
         if (!root.shortcuts-open) {
             EditState.focus-viewport += 1;
@@ -657,7 +557,7 @@ export component AppWindow inherits Window {
     // A field in an inspector that is being swapped out must not keep focus (it would keep
     // EditState claimed). Blurring commits it through the focus-lost path.
     changed selection-kind => {
-        if (EditState.focused-id != "" && EditState.focused-id != "sidebar.search") {
+        if (EditState.focused-id != "" && EditState.focused-id != "sidebar.search" && EditState.focused-id != "dock.filter") {
             EditState.focus-viewport += 1;
         }
     }
@@ -693,6 +593,11 @@ export component AppWindow inherits Window {
             // A sheet owns the keyboard; its own focus scope handles the keys.
             if (root.modal) {
                 return reject;
+            }
+            // F11 toggles Focus mode (also while a field is focused).
+            if (event.text == Key.F11) {
+                root.action("view.focus");
+                return accept;
             }
             if (event.modifiers.control && !event.modifiers.alt) {
                 if ((event.text == "z" || event.text == "Z") && !event.modifiers.shift) {
@@ -742,6 +647,28 @@ export component AppWindow inherits Window {
                     root.action(event.modifiers.shift ? "edit.ungroup" : "edit.group");
                     return accept;
                 }
+                if (event.text == "1" && !event.modifiers.shift) {
+                    root.action("workspace.layout");
+                    return accept;
+                }
+                if (event.text == "2" && !event.modifiers.shift) {
+                    root.action("workspace.diagram");
+                    return accept;
+                }
+                return reject;
+            }
+            // 2D Diagram keys: R / Shift+R turn 90°, F flips, F2 edits the label, Delete hides a
+            // part or deletes a note, arrows move it (Shift: 10 mm), Esc clears the selection.
+            if (root.workspace == 1 && !EditState.text-focused && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
+                if (event.text == "r" || event.text == "R") { Diagram.action(event.modifiers.shift ? "rotate:-90" : "rotate:90"); return accept; }
+                if (event.text == "f" || event.text == "F") { Diagram.action("flip"); return accept; }
+                if (event.text == Key.F2) { TableFocus.request = "diagram.label"; return accept; }
+                if (event.text == Key.Delete || event.text == Key.Backspace) { Diagram.action("delete"); return accept; }
+                if (event.text == Key.Escape) { Diagram.action("select-id:"); return accept; }
+                if (event.text == Key.LeftArrow) { Diagram.action(event.modifiers.shift ? "move:-10,0" : "move:-1,0"); return accept; }
+                if (event.text == Key.RightArrow) { Diagram.action(event.modifiers.shift ? "move:10,0" : "move:1,0"); return accept; }
+                if (event.text == Key.UpArrow) { Diagram.action(event.modifiers.shift ? "move:0,-10" : "move:0,-1"); return accept; }
+                if (event.text == Key.DownArrow) { Diagram.action(event.modifiers.shift ? "move:0,10" : "move:0,1"); return accept; }
                 return reject;
             }
             if (event.text == Key.Delete || event.text == Key.Backspace) {
@@ -778,9 +705,11 @@ export component AppWindow inherits Window {
 
         // ── 3D viewport (full bleed) ─────────────────────────────────────────
         viewport := Rectangle {
-            // Split: both panes start right of the sidebar instead of behind it (POLA-70).
-            x: root.view-mode == 2 ? root.sidebar-right : 0;
-            width: parent.width - self.x;
+            // Between the two docks and below the view bar.
+            x: root.left-w;
+            y: root.top-h + root.viewbar-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.area-h - root.viewbar-h - root.dock-h;
             background: Theme.viewport-bg;
 
             Image {
@@ -864,10 +793,6 @@ export component AppWindow inherits Window {
                         root.action("tool.move");
                         return accept;
                     }
-                    if (event.text == "j" || event.text == "J") {
-                        root.action("tool.joint");
-                        return accept;
-                    }
                     if (event.text == "h" || event.text == "H") {
                         root.action("view.hide");
                         return accept;
@@ -888,15 +813,7 @@ export component AppWindow inherits Window {
                         root.action("cpanel.ok");
                         return accept;
                     }
-                    if (event.text == Key.Escape && root.joint-editing) {
-                        root.action("joint.cancel");
-                        return accept;
-                    }
-                    if (event.text == Key.Return && root.joint-editing) {
-                        root.action("joint.ok");
-                        return accept;
-                    }
-                    if (event.text == Key.Escape && (root.tool == 4 || root.tool == 5)) {
+                    if (event.text == Key.Escape && root.tool == 4) {
                         root.action("tool.select");
                         return accept;
                     }
@@ -993,7 +910,7 @@ export component AppWindow inherits Window {
             }
 
             if root.isolated-name != "": Rectangle {
-                y: Theme.inset + 52px;
+                y: 12px;
                 x: (parent.width - self.width) / 2;
                 width: banner-row.preferred-width;
                 height: 32px;
@@ -1051,247 +968,142 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ── Left sidebar: project, library, scene ────────────────────────────
-        sidebar := Panel {
-            x: Theme.inset;
-            y: Theme.inset;
-            width: 272px;
-            height: root.height - 2 * Theme.inset;
-
-            VerticalLayout {
-                padding: 14px;
-                spacing: Theme.gap;
-
-                // Header: project name, "Edited" pill, document note. Opens the project menu.
-                header := Rectangle {
-                    height: header-layout.preferred-height + 8px;
-                    border-radius: Theme.radius-control;
-                    background: header-touch.has-hover ? Theme.control-hover : transparent;
-                    animate background { duration: Theme.quick; }
-
-                    header-touch := TouchArea {
-                        clicked => { project-menu.show(); }
-                    }
-
-                    header-layout := VerticalLayout {
-                        x: 6px;
-                        y: 4px;
-                        width: parent.width - 12px;
-                        spacing: 2px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            name-text := Text {
-                                text: root.project-name;
-                                color: Theme.text;
-                                font-size: Theme.font-title;
-                                font-weight: 650;
-                                overflow: elide;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            if root.dirty: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 18px;
-                                    width: edited-text.preferred-width + 14px;
-                                    border-radius: 9px;
-                                    background: Theme.control-thumb;
-                                    opacity: root.dirty ? 1 : 0;
-                                    animate opacity { duration: Theme.quick; }
-                                    edited-text := Text {
-                                        text: "Edited";
-                                        color: Theme.text-secondary;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                // Icon only when the name, pill and buttons need the room.
-                                property <bool> icon-only: name-text.preferred-width + (root.dirty ? 50px : 0px) + palette-text.preferred-width + 12px + 16px + 24px + 40px > header-layout.width;
-                                width: self.icon-only ? 24px : palette-text.preferred-width + 12px;
-                                height: 24px;
-                                accessible-role: button;
-                                accessible-label: "Command palette (Ctrl+K)";
-                                border-radius: Theme.radius-control;
-                                background: palette-touch.has-hover ? Theme.control-hover : Theme.control-bg;
-                                palette-touch := TouchArea {
-                                    clicked => { root.action("palette.open"); }
-                                }
-                                Icon { visible: parent.icon-only; x: 4px; y: 4px; name: "search"; tint: Theme.text-secondary; }
-                                palette-text := Text {
-                                    visible: !parent.icon-only;
-                                    text: "Search  Ctrl+K";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-caption;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Icon { name: "chevron-down"; tint: Theme.text-tertiary; }
-                            }
-                            // Cycles Dark, Light, High contrast.
-                            VerticalLayout {
-                                alignment: center;
-                                theme-button := Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: Theme.radius-control;
-                                    background: theme-touch.has-hover ? Theme.control-hover : transparent;
-                                    accessible-role: button;
-                                    accessible-label: "Change theme";
-                                    Icon { name: "theme"; tint: Theme.text-secondary; }
-                                    theme-touch := TouchArea {
-                                        clicked => { root.action(Theme.mode == 0 ? "view.theme.light" : Theme.mode == 1 ? "view.theme.contrast" : "view.theme.dark"); }
-                                    }
-                                }
-                            }
-                        }
-                        Text {
-                            text: root.project-detail;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-caption;
-                            overflow: elide;
-                        }
-                        if root.document-note != "": Text {
-                            text: root.document-note;
-                            color: Theme.warning;
-                            font-size: Theme.font-caption;
-                            overflow: elide;
-                        }
-                        // Live control: an AI agent is connected. Click opens Settings.
-                        if root.agent-status != "": Rectangle {
-                            height: 18px;
-                            width: min(agent-text.preferred-width + 14px, parent.width);
-                            border-radius: 9px;
-                            background: Theme.control-thumb;
-                            accessible-role: button;
-                            accessible-label: root.agent-status;
-                            accessible-action-default => { root.agent-badge-clicked(); }
-                            agent-text := Text {
-                                text: root.agent-status;
-                                color: Theme.text-secondary;
-                                font-size: 10px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            TouchArea { clicked => { root.agent-badge-clicked(); } }
-                        }
-                    }
-
-                    project-menu := ProjectMenu {
-                        x: 0;
-                        y: parent.height + 4px;
-                        busy: root.busy;
-                        recent: root.recent-files;
-                        action(id) => { root.action(id); }
-                    }
-                }
-
-                PillButton {
-                    label: "Import STEP…";
-                    clicked => { root.action("import.step"); }
-                }
-                PillButton {
-                    label: "Import from URL…";
-                    clicked => { root.action("import.url"); }
-                }
-                PillButton {
-                    label: "Import Folder into Library…";
-                    clicked => { root.action("library.import_folder"); }
-                }
-
-                PillButton {
-                    label: "Library (A)";
-                    clicked => { root.action("library.open"); }
-                }
-
-
-                HorizontalLayout {
-                    SectionHeader {
-                        text: "SCENE";
-                        horizontal-stretch: 1;
-                    }
-                    Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        add-button := IconButton {
-                            icon: "+";
-                            size: 24px;
-                            icon-size: 15px;
-                            clicked => { add-menu.show(); }
-                        }
-                        add-menu := PresetMenu {
-                            x: 0;
-                            y: parent.height + 4px;
-                            presets: root.presets;
-                            title: "Add a platform";
-                            chosen(id) => { root.action("platform.add." + id); }
-                        }
-                    }
-                }
-                ListView {
-                    vertical-stretch: 1;
-                    min-height: (root.height - 2 * Theme.inset) * 0.4;
-                    for row in root.scene: SceneItem {
-                        item: row;
-                        start-rename: row.kind == 3 && root.scene-rename-id == row.id;
-                        rename-started => { root.scene-rename-id = -1; }
-                        clicked(ctrl, shift) => { root.scene-row-clicked(row.kind, row.id, ctrl, shift); }
-                        renamed(text) => { root.scene-row-renamed(row.kind, row.id, text); }
-                        action(a) => { root.scene-row-action(row.kind, row.id, a); }
-                        menu(x, y) => {
-                            root.scene-menu-id = row.id;
-                            root.scene-menu-x = x;
-                            root.scene-menu-y = y;
-                            scene-group-menu.show();
-                        }
-                    }
-                }
+        // ── Left dock: Scene | Library (final studio mockup) ─────────────────
+        SceneDock {
+            x: 0;
+            y: root.top-h;
+            width: root.left-w;
+            height: root.area-h;
+            visible: !root.focus-mode;
+            tab <=> root.dock-tab;
+            rows: root.dock-rows;
+            library: root.library;
+            library-count: root.library-count;
+            presets: root.presets;
+            note: root.document-note;
+            agent-status: root.agent-status;
+            row-clicked(kind, id, ctrl, shift) => { root.scene-row-clicked(kind, id, ctrl, shift); }
+            row-action(kind, id, a) => { root.scene-row-action(kind, id, a); }
+            row-menu(kind, id, x, y) => { root.dock-row-menu(kind, id, x, y); }
+            filter(t) => { root.dock-filter(t); }
+            library-search(t) => { root.library-search(t); }
+            library-toggle(g) => { root.library-toggle(g); }
+            library-drag(id, k, x, y) => { root.library-drag(id, k, x, y); }
+            library-menu(id, x, y) => {
+                root.library-menu-part = id;
+                root.library-cmd("menu", id, "");
+                root.library-menu-x = x;
+                root.library-menu-y = y;
+                part-menu.show();
             }
+            add-platform(id) => { root.action("platform.add." + id); }
+            agent-clicked => { root.agent-badge-clicked(); }
+        }
+
+        // ── Bottom dock (under the viewport, between the side docks) ─────────
+        BottomDock {
+            x: root.left-w;
+            y: root.top-h + root.area-h - root.dock-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.dock-h;
+            visible: root.dock-h > 0;
+            tab <=> root.bottom-tab;
+            profile-title: root.profile-title;
+            beam-path: root.profile-beam-path;
+            aperture-path: root.profile-aperture-path;
+            dots-path: root.profile-dots-path;
+            x-label: root.profile-x-label;
+            marks: root.profile-marks;
+            cards: root.bottom-cards;
+            problems: root.preflight-rows;
+            problems-note: root.preflight-note;
+            parts: root.parts-rows;
+            parts-summary: root.parts-summary;
+            compare-title: root.compare-title;
+            compare-summary: root.compare-summary;
+            compare-rows: root.compare-rows;
+            compare-touched-count: root.compare-touched-count;
+            close => { root.bottom-open = false; }
+            problem-select(i) => { root.action("preflight.select." + i); }
+            problems-rerun => { root.action("view.preflight"); }
+            part-select(i) => { root.parts-select(i); }
+            set-stock(i, t) => { return root.parts-set-stock(i, t); }
+            set-price(i, t) => { return root.parts-set-price(i, t); }
+            open-url(u) => { root.parts-open-url(u); }
+            export-order => { root.parts-export-order(); }
+            compare-select(i) => { root.compare-select(i); }
+            compare-highlight-all => { root.compare-highlight-all(); }
+            compare-choose => { root.compare-choose(); }
         }
 
         // ── Inspector (slides in when something is selected) ─────────────────
         inspector-panel := Panel {
-            property <bool> shown: root.selection-kind != 0 && !root.wizard-open;
+            property <bool> shown: root.selection-kind != 0 && !root.wizard-open && !root.focus-mode;
             property <length> content-height: root.selection-kind == 1 ? node-inspector.preferred-height
                 : root.selection-kind == 2 ? platform-inspector.preferred-height
                 : root.selection-kind == 3 ? room-inspector.preferred-height : 0px;
+            // Docked and always present: an empty state while nothing is selected.
             width: Theme.inspector-width;
-            height: min(root.height - 2 * Theme.inset, max(self.content-height, 80px));
-            y: Theme.inset;
-            x: self.shown ? root.width - self.width - Theme.inset : root.width + 24px;
-            opacity: self.shown ? 1 : 0;
-            animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
-            animate opacity { duration: Theme.smooth; }
-            animate height { duration: 180ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
+            height: root.area-h;
+            y: root.top-h;
+            x: root.width - root.right-w;
+            visible: !root.focus-mode;
+            border-radius: 0;
+            border-width: 0;
+            drop-shadow-blur: 0;
+            background: Theme.dock-bg;
+            Rectangle {
+                width: 1px;
+                background: Theme.hairline;
+            }
+            if root.selection-kind == 0 && !root.wizard-open: VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+                alignment: start;
+                Text {
+                    text: "PROPERTIES";
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-caption;
+                    font-weight: 600;
+                    letter-spacing: 0.6px;
+                }
+                Text {
+                    text: "Nothing selected";
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Select a part or platform in the scene or the viewport to see and edit its properties here.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+            }
 
             Flickable {
                 mouse-drag-pan-enabled: false;
                 content-height: inspector-panel.content-height;
 
                 // The three inspectors cross-fade (180 ms) when the selection kind changes.
-                node-inspector := NodeInspector {
+                node-inspector := PropertiesDock {
                     y: 0;
                     height: self.preferred-height;
                     opacity: root.selection-kind == 1 ? 1 : 0;
                     visible: self.opacity > 0;
                     animate opacity { duration: 180ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
                     title: root.selection-title;
-                    detail: root.selection-detail;
+                    part-line: root.part-line;
+                    warning: root.part-warning;
+                    warning-level: root.part-warning-level;
+                    hidden: root.part-hidden;
+                    locked: root.part-locked;
                     fields: root.inspector;
                     edit-fields: root.node-fields;
+                    symbol-options: root.symbol-options;
+                    symbol-index: root.symbol-index;
                     set-rows: root.set-rows;
                     constraint-rows: root.constraint-rows;
-                    joint-kind: root.joint-editing ? "" : root.joint-kind;
-                    joint-flip: root.joint-flip;
-                    joint-fields: root.joint-fields;
                     beam-fields: root.beam-fields;
                     beam-text: root.beam-text;
                     beam-laser: root.beam-laser;
@@ -1376,10 +1188,14 @@ export component AppWindow inherits Window {
         // ── Connector wizard (POLA-60; replaces the inspector while open) ────
         wizard-panel := Panel {
             width: Theme.inspector-width;
-            height: min(root.height - 2 * Theme.inset, 560px);
-            y: Theme.inset;
-            x: root.wizard-open ? root.width - self.width - Theme.inset : root.width + 24px;
+            height: root.area-h;
+            y: root.top-h;
+            x: root.wizard-open ? root.width - self.width : root.width + 24px;
             opacity: root.wizard-open ? 1 : 0;
+            border-radius: 0;
+            border-width: 0;
+            drop-shadow-blur: 0;
+            background: Theme.dock-bg;
             animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
             animate opacity { duration: Theme.smooth; }
             WizardPanel {
@@ -1453,8 +1269,8 @@ export component AppWindow inherits Window {
 
         // M8 view cube: top-right of the viewport, left of the inspector; 3D only.
         if root.view-mode == 0: ViewCube {
-            x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: Theme.inset + 44px;
+            x: viewport.x + viewport.width - self.width - Theme.inset;
+            y: viewport.y + 12px;
             faces: root.cube-faces;
             hover(x, y) => { root.view-cube-hover(x, y); }
             clicked(x, y) => { root.view-cube-clicked(x, y); }
@@ -1464,8 +1280,8 @@ export component AppWindow inherits Window {
 
         // Pre-release bug report: bottom-right of the viewport, opens a new GitHub issue.
         Rectangle {
-            x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: root.height - self.height - 18px;
+            x: viewport.x + viewport.width - self.width - Theme.inset;
+            y: root.height - root.bottom-h - self.height - 18px;
             width: 34px;
             height: 34px;
             border-radius: 8px;
@@ -1488,26 +1304,32 @@ export component AppWindow inherits Window {
             }
         }
 
-        // M9 E. The joint being placed: left of the inspector, below the view cube.
-        if root.joint-editing: JointPanel {
-            x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: Theme.inset + 200px;
-            kind: root.joint-kind;
-            flip: root.joint-flip;
-            fields: root.joint-fields;
-            action(id) => { root.action(id); }
-            field-committed(id, text) => { return root.field-committed(id, text); }
-            field-edited(id, text) => { root.field-edited(id, text); }
-        }
-
         // ── View switcher and units (top centre) ─────────────────────────────
         // Centred on the 3D/Top/Split control alone, so Blueprint and Labels appearing in Top do
         // not shift it.
+        Rectangle {
+            x: viewport.x;
+            y: root.top-h;
+            width: viewport.width;
+            height: root.viewbar-h;
+            background: Theme.dock-bg;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.hairline;
+            }
+        }
+        // Clipped to the view bar so a narrow viewport never spills over the docks.
+        Rectangle {
+            x: viewport.x;
+            y: root.top-h;
+            width: viewport.width;
+            height: root.viewbar-h;
+            clip: true;
         HorizontalLayout {
-            x: min(
-                sidebar.x + sidebar.width + (root.width - sidebar.x - sidebar.width - view-switch.preferred-width) / 2,
-                (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.preferred-width - Theme.inset);
-            y: Theme.inset;
+            // Left-aligned in the view bar; in Focus mode it clears the "Exit focus" pill.
+            x: root.focus-mode ? 150px : 12px;
+            y: (parent.height - self.preferred-height) / 2;
             width: self.preferred-width;
             height: self.preferred-height;
             spacing: Theme.gap;
@@ -1535,7 +1357,7 @@ export component AppWindow inherits Window {
                     clicked => { root.action("view.beams_recalc"); }
                 }
             }
-            VerticalLayout {
+            if viewport.width >= 760px: VerticalLayout {
                 alignment: center;
                 ToolButton {
                     label: "Demo parts";
@@ -1581,14 +1403,17 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        }
 
         // ── Floating pill toolbar (bottom centre of the free viewport span) ──
         toolbar := Rectangle {
-            property <length> free-span: (inspector-panel.shown ? inspector-panel.x : root.width) - (sidebar.x + sidebar.width);
+            property <length> free-span: viewport.width;
             property <bool> compact: self.free-span < 550px;
 
-            x: (sidebar.x + sidebar.width) + (self.free-span - self.width) / 2;
-            y: root.height - self.height - 18px;
+            // The ribbon carries these tools; the pill is the toolbar of Focus mode.
+            visible: root.focus-mode;
+            x: viewport.x + (self.free-span - self.width) / 2;
+            y: root.height - root.bottom-h - self.height - 18px;
             width: tools.preferred-width;
             height: 42px;
             border-radius: 21px;
@@ -1672,55 +1497,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ── Status chip (bottom left of the viewport, stacks above toolbar if narrow) ──
-        status-chip := Rectangle {
-            property <bool> stack: (self.x + status-row.preferred-width + 12px) > toolbar.x;
-
-            x: sidebar.x + sidebar.width + Theme.inset;
-            y: self.stack
-                ? toolbar.y - (root.toast != "" ? 48px : 0px) - self.height - 8px
-                : root.height - self.height - 18px;
-            height: 26px;
-            width: status-row.preferred-width;
-            border-radius: 13px;
-            background: Theme.panel-bg;
-            border-width: Theme.border-width;
-            border-color: Theme.panel-border;
-            animate y { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
-
-            status-row := HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 12px;
-                spacing: 8px;
-                if root.busy: VerticalLayout {
-                    alignment: center;
-                    Spinner { }
-                }
-                if !root.busy: Rectangle {
-                    width: 7px;
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 3.5px;
-                        background: root.rendering ? Theme.accent : Theme.ok;
-                        animate background { duration: Theme.quick; }
-                    }
-                }
-                Text {
-                    text: root.status;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.gpu;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
         // ── Measure readout (bottom centre, above the toolbar) ───────────────
         // The Profiler pins probes only in Top or Split view, and not while the wizard inspects a part.
         if !(root.tool == 6 && (root.view-mode == 0 || root.wizard-open)) && ((root.tool == 3 && root.measure-text != "") || root.tool-hint != ""): Rectangle {
@@ -1751,6 +1527,169 @@ export component AppWindow inherits Window {
             text: root.toast;
             action-label: root.toast-action;
             action-clicked => { root.toast-action-clicked(); }
+        }
+
+        // ── 2D Diagram workspace: the page and its docks, over the 3D ones ───
+        DiagramView {
+            x: root.left-w;
+            y: root.top-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.area-h - root.dock-h;
+            visible: root.workspace == 1;
+        }
+        DiagramLeftDock {
+            x: 0;
+            y: root.top-h;
+            width: root.left-w;
+            height: root.area-h;
+            visible: root.workspace == 1 && !root.focus-mode;
+        }
+        DiagramBottomDock {
+            x: root.left-w;
+            y: root.top-h + root.area-h - root.dock-h;
+            width: root.width - root.left-w - root.right-w;
+            height: root.dock-h;
+            visible: root.workspace == 1 && root.dock-h > 0;
+            close => { root.bottom-open = false; }
+        }
+        DiagramPropsDock {
+            x: root.width - root.right-w;
+            y: root.top-h;
+            width: root.right-w;
+            height: root.area-h;
+            visible: root.workspace == 1 && !root.focus-mode;
+        }
+
+        // ── Studio chrome: menu bar and ribbon on top, status bar below ───────
+        MenuBar {
+            y: 0;
+            width: root.width;
+            visible: !root.focus-mode;
+            project-name: root.project-name;
+            dirty: root.dirty;
+            busy: root.busy;
+            recent: root.recent-files;
+            maximized: root.window-maximized;
+            workspace: root.workspace;
+            action(id) => { root.action(id); }
+            window-minimize => { root.window-minimize(); }
+            window-toggle-maximize => { root.window-toggle-maximize(); }
+            window-close => { root.window-close(); }
+            window-drag => { root.window-drag(); }
+        }
+        Ribbon {
+            y: ChromeMetrics.menu-h;
+            width: root.width;
+            visible: !root.focus-mode;
+            tab <=> root.ribbon-tab;
+            tool: root.tool;
+            can-undo: root.can-undo;
+            can-redo: root.can-redo;
+            undo-label: root.undo-label;
+            redo-label: root.redo-label;
+            show-beams: root.show-beams;
+            beams-stale: root.beams-stale;
+            blueprint: root.blueprint;
+            view-mode: root.view-mode;
+            workspace: root.workspace;
+            diagram-outline: Diagram.outline;
+            diagram-bw: Diagram.bw;
+            diagram-labels: Diagram.labels;
+            diagram-holes: Diagram.holes;
+            diagram-arrows: Diagram.arrows;
+            diagram-crop: Diagram.crop;
+            action(id) => { root.action(id); }
+        }
+        StatusBar {
+            y: root.height - self.height;
+            width: root.width;
+            visible: !root.focus-mode;
+            status: root.status;
+            gpu: root.gpu;
+            busy: root.busy;
+            rendering: root.rendering;
+            dirty: root.dirty;
+            view-mode: root.view-mode;
+            selection: root.selection-title;
+            unit: root.unit-label;
+            detail: root.project-detail;
+            agent: root.agent-status;
+        }
+        // Resize handles on the window edges (a frameless window has no native ones); none
+        // while maximised.
+        if !root.window-maximized: Rectangle {
+            TouchArea {
+                x: 0;
+                y: 6px;
+                width: 4px;
+                height: root.height - 12px;
+                mouse-cursor: MouseCursor.ew-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(0); } }
+            }
+            TouchArea {
+                x: root.width - 4px;
+                y: 6px;
+                width: 4px;
+                height: root.height - 12px;
+                mouse-cursor: MouseCursor.ew-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(1); } }
+            }
+            TouchArea {
+                x: 6px;
+                y: 0;
+                width: root.width - 12px;
+                height: 4px;
+                mouse-cursor: MouseCursor.ns-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(2); } }
+            }
+            TouchArea {
+                x: 6px;
+                y: root.height - 4px;
+                width: root.width - 12px;
+                height: 4px;
+                mouse-cursor: MouseCursor.ns-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(3); } }
+            }
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: MouseCursor.nwse-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(4); } }
+            }
+            TouchArea {
+                x: root.width - 6px;
+                y: 0;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: MouseCursor.nesw-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(5); } }
+            }
+            TouchArea {
+                x: 0;
+                y: root.height - 6px;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: MouseCursor.nesw-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(6); } }
+            }
+            TouchArea {
+                x: root.width - 6px;
+                y: root.height - 6px;
+                width: 6px;
+                height: 6px;
+                mouse-cursor: MouseCursor.nwse-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.window-resize(7); } }
+            }
+        }
+        // Focus mode: one way back.
+        if root.focus-mode: PillButton {
+            x: 12px;
+            y: (root.viewbar-h - self.preferred-height) / 2;
+            width: self.preferred-width;
+            label: "Exit focus (F11)";
+            clicked => { root.action("view.focus"); }
         }
 
         // POLA-165: library menu (A), over the viewport and sidebar.
@@ -1852,38 +1791,6 @@ export component AppWindow inherits Window {
             define-connectors(id) => { root.import-define-connectors(id); }
         }
 
-        PartsDrawer {
-            x: root.width - self.width - Theme.inset;
-            y: Theme.inset;
-            width: min(640px, max(420px, root.width - 310px));
-            height: root.height - 2 * Theme.inset;
-            open: root.parts-open;
-            rows: root.parts-rows;
-            summary: root.parts-summary;
-            select(i) => { root.parts-select(i); }
-            set-stock(i, t) => { return root.parts-set-stock(i, t); }
-            set-price(i, t) => { return root.parts-set-price(i, t); }
-            open-url(u) => { root.parts-open-url(u); }
-            export-order => { root.parts-export-order(); }
-            close => { root.parts-open = false; }
-        }
-
-        ComparePanel {
-            x: root.width - self.width - Theme.inset;
-            y: Theme.inset;
-            width: min(560px, max(380px, root.width - 310px));
-            height: root.height - 2 * Theme.inset;
-            open: root.compare-open;
-            title: root.compare-title;
-            summary: root.compare-summary;
-            rows: root.compare-rows;
-            touched-count: root.compare-touched-count;
-            select(i) => { root.compare-select(i); }
-            highlight-all => { root.compare-highlight-all(); }
-            choose => { root.compare-choose(); }
-            close => { root.compare-open = false; }
-        }
-
         CommandPalette {
             width: root.width;
             height: root.height;
@@ -1935,31 +1842,6 @@ export component AppWindow inherits Window {
             confirm => { root.action("update.install"); }
         }
 
-        PreflightSheet {
-            width: root.width;
-            height: root.height;
-            open: root.preflight-open;
-            rows: root.preflight-rows;
-            note: root.preflight-note;
-            close => { root.preflight-open = false; }
-            select(i) => { root.action("preflight.select." + i); }
-            rerun => { root.action("view.preflight"); }
-        }
-
-        ProfileSheet {
-            width: root.width;
-            height: root.height;
-            open: root.profile-open;
-            title: root.profile-title;
-            beam-path: root.profile-beam-path;
-            aperture-path: root.profile-aperture-path;
-            dots-path: root.profile-dots-path;
-            x-label: root.profile-x-label;
-            y-label: root.profile-y-label;
-            rows: root.profile-rows;
-            close => { root.profile-open = false; }
-        }
-
         StartPage {
             width: root.width;
             height: root.height;
@@ -1977,6 +1859,11 @@ export component AppWindow inherits Window {
                 }
             }
             close => { root.start-page-visible = false; }
+            maximized: root.window-maximized;
+            window-minimize => { root.window-minimize(); }
+            window-toggle-maximize => { root.window-toggle-maximize(); }
+            window-close => { root.window-close(); }
+            window-drag => { root.window-drag(); }
         }
 
         PasteSheet {
@@ -1995,7 +1882,20 @@ export component AppWindow inherits Window {
             screen-width: root.export-screen-width;
             screen-height: root.export-screen-height;
             export(w, h) => { root.export-png(w, h); }
-            export-svg(holes, labels) => { root.export-svg(holes, labels); }
+            svg-preview: root.export-svg-preview;
+            svg-symbols: root.export-svg-symbols;
+            svg-holes: root.export-svg-holes;
+            svg-labels: root.export-svg-labels;
+            svg-margin: root.export-svg-margin;
+            svg-theme: root.export-svg-theme;
+            svg-crop: root.export-svg-crop;
+            svg-arrows: root.export-svg-arrows;
+            svg-zoom: root.export-svg-zoom;
+            svg-parts: root.export-svg-parts;
+            svg-selection: root.export-svg-selection;
+            export-svg() => { root.export-svg(); }
+            svg-action(a) => { root.export-svg-action(a); }
+            svg-pointer(kind, x, y, w, h) => { root.export-svg-pointer(kind, x, y, w, h); }
             cancel => { root.export-cancel(); }
         }
     }

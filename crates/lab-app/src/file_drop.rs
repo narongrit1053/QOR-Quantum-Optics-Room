@@ -26,6 +26,12 @@ thread_local! {
 pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     let (w, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.window().on_winit_window_event(move |_, event| {
+        // The frameless window's maximise button follows the real state (also after snapping).
+        if let WindowEvent::Resized(_) = event {
+            if let Some(ui) = w.upgrade() {
+                crate::window_chrome::sync(&ui);
+            }
+        }
         if let WindowEvent::DroppedFile(path) = event {
             let (w, a, m, path) = (w.clone(), a.clone(), m.clone(), path.clone());
             // Out of the winit callback, so no app borrow can be live.
@@ -143,10 +149,12 @@ fn cursor(ui: &AppWindow) -> Option<Vec2> {
     }
     let scale = ui.window().scale_factor();
     let (x, y) = (p.x as f32 / scale, p.y as f32 / scale);
-    let vx = ui.get_viewport_x();
-    let inside =
-        x > ui.get_sidebar_right() && x < vx + ui.get_viewport_width() && y >= 0.0 && y < ui.get_viewport_height();
-    inside.then(|| Vec2::new((x - vx) * scale, y * scale))
+    let (vx, vy) = (ui.get_viewport_x(), ui.get_viewport_y());
+    let inside = x > ui.get_sidebar_right()
+        && x < vx + ui.get_viewport_width()
+        && y >= vy
+        && y < vy + ui.get_viewport_height();
+    inside.then(|| Vec2::new((x - vx) * scale, (y - vy) * scale))
 }
 
 #[cfg(not(windows))]

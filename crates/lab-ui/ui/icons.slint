@@ -27,6 +27,37 @@ export component Icon inherits Rectangle {
         if (n == "folder") { return "M3 6 L9 6 L11 8 L21 8 L21 19 L3 19 Z"; }
         if (n == "ungroup") { return "M4 4 L12 4 L12 12 L4 12 Z M12 12 L20 12 L20 20 L12 20 Z"; }
         if (n == "bug") { return "M9 7 A3 3 0 0 1 15 7 M8 9 L16 9 L16 15 A4 4 0 0 1 8 15 Z M12 9 L12 19 M4 13 L8 13 M16 13 L20 13 M5 7 L8 9.5 M19 7 L16 9.5 M5 19 L8.5 16.5 M19 19 L15.5 16.5"; }
+        if (n == "select") { return "M6 3 L6 19 L10.5 15 L13.5 21 L16 20 L13 14 L19 14 Z"; }
+        if (n == "move") { return "M12 3 L12 21 M3 12 L21 12 M12 3 L9 6 M12 3 L15 6 M12 21 L9 18 M12 21 L15 18 M3 12 L6 9 M3 12 L6 15 M21 12 L18 9 M21 12 L18 15"; }
+        if (n == "rotate") { return "M20 12 A8 8 0 1 1 16 5.1 M20 4 L20 9 L15 9"; }
+        if (n == "measure") { return "M3 15 L15 3 L21 9 L9 21 Z M7 11 L9 13 M10 8 L12 10 M13 5 L15 7"; }
+        if (n == "constrain") { return "M9 8 L5 8 A4 4 0 0 0 5 16 L9 16 M15 8 L19 8 A4 4 0 0 1 19 16 L15 16 M8 12 L16 12"; }
+        if (n == "joint") { return "M12 8 A4 4 0 1 0 12 16 A4 4 0 0 0 12 8 Z M12 3 L12 8 M12 16 L12 21 M3 12 L8 12 M16 12 L21 12"; }
+        if (n == "isolate") { return "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15 M8 8 L16 8 L16 16 L8 16 Z"; }
+        if (n == "frame") { return "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15"; }
+        if (n == "blueprint") { return "M4 4 L20 4 L20 20 L4 20 Z M4 9.3 L20 9.3 M4 14.7 L20 14.7 M9.3 4 L9.3 20 M14.7 4 L14.7 20"; }
+        if (n == "duplicate") { return "M8 8 L19 8 L19 19 L8 19 Z M5 15 L5 5 L15 5"; }
+        if (n == "library") { return "M4 4 L10 4 L10 10 L4 10 Z M14 4 L20 4 L20 10 L14 10 Z M4 14 L10 14 L10 20 L4 20 Z M14 14 L20 14 L20 20 L14 20 Z"; }
+        if (n == "catalog") { return "M5 4 L19 4 L19 20 L5 20 Z M9 4 L9 20 M12 8 L16 8 M12 12 L16 12"; }
+        if (n == "import") { return "M12 4 L12 15 M7 10 L12 15 L17 10 M5 19 L19 19"; }
+        if (n == "globe") { return "M12 3 A9 9 0 1 0 12 21 A9 9 0 0 0 12 3 Z M3 12 L21 12 M12 3 A14 9 0 0 1 12 21 M12 3 A14 9 0 0 0 12 21"; }
+        if (n == "door") { return "M6 21 L6 3 L16 3 L16 21 M3 21 L19 21 M13 12 L13 12.5"; }
+        if (n == "window") { return "M4 4 L20 4 L20 20 L4 20 Z M12 4 L12 20 M4 12 L20 12"; }
+        if (n == "zone") { return "M4 5 L20 5 L20 19 L4 19 Z M9 12 L15 12"; }
+        if (n == "beam") { return "M3 12 L17 12 M13 8 L17 12 L13 16 M20 5 L20 19"; }
+        if (n == "refresh") { return "M20 11 A8 8 0 1 0 18 17 M20 4 L20 11 L13 11"; }
+        if (n == "chart") { return "M4 4 L4 20 L20 20 M7 15 L11 10 L14 13 L19 7"; }
+        if (n == "check-circle") { return "M12 3 A9 9 0 1 0 12 21 A9 9 0 0 0 12 3 Z M8 12 L11 15 L16 9"; }
+        if (n == "list") { return "M8 6 L20 6 M8 12 L20 12 M8 18 L20 18 M4 6 L4 6.1 M4 12 L4 12.1 M4 18 L4 18.1"; }
+        if (n == "compare") { return "M4 4 L11 4 L11 20 L4 20 Z M13 4 L20 4 L20 20 L13 20 Z"; }
+        if (n == "matrix") { return "M8 4 L5 4 L5 20 L8 20 M16 4 L19 4 L19 20 L16 20 M9 9 L9.1 9 M15 9 L15.1 9 M9 15 L9.1 15 M15 15 L15.1 15"; }
+        if (n == "image") { return "M4 5 L20 5 L20 19 L4 19 Z M4 16 L9 11 L13 15 L16 12 L20 16"; }
+        if (n == "table") { return "M4 5 L20 5 L20 19 L4 19 Z M4 10 L20 10 M4 14.5 L20 14.5 M10 5 L10 19"; }
+        if (n == "save") { return "M5 4 L16 4 L20 8 L20 20 L5 20 Z M8 4 L8 9 L15 9 L15 4 M8 20 L8 14 L17 14 L17 20"; }
+        if (n == "alert") { return "M12 4 L21 20 L3 20 Z M12 10 L12 14 M12 17 L12 17.1"; }
+        if (n == "panel") { return "M4 5 L20 5 L20 19 L4 19 Z M15 5 L15 19"; }
+        if (n == "eye") { return "M2 12 A14 9 0 0 1 22 12 A14 9 0 0 1 2 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 0 0 12 9 Z"; }
+        if (n == "bundle") { return "M4 8 L12 4 L20 8 L20 16 L12 20 L4 16 Z M4 8 L12 12 L20 8 M12 12 L12 20"; }
         return "";
     }
 

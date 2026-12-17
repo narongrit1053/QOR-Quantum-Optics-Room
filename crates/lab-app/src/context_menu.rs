@@ -15,7 +15,7 @@ fn rows(app: &AppState, target: Option<SelectionTarget>) -> Vec<(&'static str, &
     match target {
         Some(SelectionTarget::Node(id)) => {
             let mut rows = vec![
-                ("tool.joint", "Joint"),
+                ("tool.constrain", "Constrain"),
                 ("tool.move", "Move"),
                 ("edit.rotate_90", "Rotate 90°"),
                 ("edit.duplicate", "Duplicate"),
@@ -50,7 +50,18 @@ fn rows(app: &AppState, target: Option<SelectionTarget>) -> Vec<(&'static str, &
 
 /// Opens the menu at `pos` (physical px, viewport-relative).
 pub fn open(ui: &AppWindow, app: &AppState, target: Option<SelectionTarget>, pos: Vec2) {
-    let items: Vec<PaletteItem> = rows(app, target)
+    show(ui, rows(app, target), pos);
+}
+
+/// The menu for a left dock row: the part menu plus the Show/Hide Mounts toggle.
+pub fn open_from_dock(ui: &AppWindow, app: &AppState, target: Option<SelectionTarget>, pos: Vec2) {
+    let mut rows = rows(app, target);
+    rows.push(if app.show_mounts { ("scene.show_mounts", "Hide Mounts") } else { ("scene.show_mounts", "Show Mounts") });
+    show(ui, rows, pos);
+}
+
+fn show(ui: &AppWindow, rows: Vec<(&'static str, &'static str)>, pos: Vec2) {
+    let items: Vec<PaletteItem> = rows
         .into_iter()
         .map(|(id, title)| PaletteItem { id: id.into(), title: title.into(), group: "".into(), shortcut: "".into() })
         .collect();
