@@ -5,14 +5,13 @@
 // would make fields.slint import app.slint: "Recursive import"), and never export a
 // non-Window component from here (warning "Exported component … doesn't inherit Window").
 
-import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
-import { Panel, SectionHeader, Glyph, ListRow, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
+import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
+import { Panel, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { NodeInspector, PlatformInspector, RoomInspector } from "inspector.slint";
-import { Sheet, PasteSheet, Toast, ProjectMenu, PresetMenu, PartMenu, ViewportOverlay, ProbeCards, DragValueField } from "overlays.slint";
+import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, ProbeCards, DragValueField } from "overlays.slint";
 import { ImportDialog } from "import.slint";
 import { CatalogBook } from "catalog_book.slint";
 import { ViewCube, CubeFaceRow } from "view_cube.slint";
@@ -34,160 +33,14 @@ import { MenuBar, Ribbon, StatusBar, ChromeMetrics } from "chrome.slint";
 import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
+import { SceneDock } from "scene_dock.slint";
 
 export { Theme }
-export { SceneRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
+export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, ProbeCard, ProbePass, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
 export { StartEntry } from "start_page.slint";
-
-// One scene-tree row: chevron, label (double-click to rename), hover actions and folder menu.
-component SceneItem inherits Rectangle {
-    in property <SceneRow> item;
-    in property <bool> start-rename;
-    callback clicked(bool /* ctrl */, bool /* shift */);
-    callback renamed(string);
-    callback action(string);
-    callback menu(length /* x */, length /* y */);
-    callback rename-started();
-    property <bool> renaming;
-    property <bool> last-ctrl;
-    property <bool> last-shift;
-    property <bool> hot: row-touch.has-hover || lock-btn.hovered || iso-btn.hovered || ungroup-btn.hovered || del-btn.hovered;
-
-    changed start-rename => {
-        if (self.start-rename) {
-            root.renaming = true;
-            root.rename-started();
-        }
-    }
-
-    height: 28px;
-    border-radius: 7px;
-    background: item.selected ? Theme.accent-soft : root.hot ? Theme.control-hover : transparent;
-    if item.selected: Rectangle {
-        x: 0px;
-        width: 3px;
-        height: 16px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 1.5px;
-        background: Theme.accent;
-    }
-
-    row-touch := TouchArea {
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
-                root.last-ctrl = event.modifiers.control;
-                root.last-shift = event.modifiers.shift;
-            }
-            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up && item.kind == 3) {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-        clicked => { root.clicked(root.last-ctrl, root.last-shift); }
-        double-clicked => { if (item.kind != 2) { root.renaming = true; } }
-    }
-    HorizontalLayout {
-        padding-left: 4px + item.depth * 16px;
-        padding-right: 4px;
-        spacing: 4px;
-        Rectangle {
-            width: 16px;
-            if item.expandable: Icon {
-                name: item.expanded ? "chevron-down" : "chevron-right";
-                tint: Theme.text-tertiary;
-                width: 12px;
-                height: 12px;
-                x: 2px;
-                y: (parent.height - self.height) / 2;
-            }
-            if item.expandable: TouchArea { clicked => { root.action("toggle"); } }
-        }
-        if item.kind == 3: Rectangle {
-            width: 14px;
-            Icon {
-                name: "folder";
-                tint: item.selected ? Theme.accent : Theme.text-secondary;
-                width: 13px;
-                height: 13px;
-                y: (parent.height - self.height) / 2;
-            }
-        }
-        if item.is-beam: Rectangle {
-            width: 10px;
-            Rectangle { width: 10px; height: 2px; border-radius: 1px; background: Theme.beam; }
-        }
-        if !root.renaming: Text {
-            text: item.label;
-            color: item.depth > 1 ? Theme.text-secondary : Theme.text;
-            font-size: Theme.font-body;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        if root.renaming: Rectangle {
-            horizontal-stretch: 1;
-            background: Theme.control-bg;
-            border-radius: 5px;
-            edit := TextInput {
-                x: 4px;
-                width: parent.width - 8px;
-                text: item.label;
-                color: Theme.text;
-                font-size: Theme.font-body;
-                vertical-alignment: center;
-                single-line: true;
-                init => { self.focus(); self.select-all(); EditState.focused-id = "scene.rename"; EditState.text-focused = true; }
-                accepted => { root.renaming = false; root.renamed(self.text); }
-                changed has-focus => {
-                    if (!self.has-focus && root.renaming) { root.renaming = false; root.renamed(self.text); }
-                    if (!self.has-focus) { EditState.focused-id = ""; EditState.text-focused = false; }
-                }
-                key-pressed(event) => {
-                    if (event.text == Key.Escape) { self.text = item.label; root.renaming = false; return accept; }
-                    reject
-                }
-            }
-        }
-        if item.detail != "" && !root.hot: Text {
-            text: item.detail;
-            color: Theme.text-tertiary;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-        }
-        lock-btn := IconButton {
-            visible: item.kind == 0 && (root.hot || item.locked);
-            icon: item.locked ? "🔒" : "🔓";
-            size: 22px;
-            icon-size: 12px;
-            active: item.locked;
-            clicked => { root.action(item.locked ? "unlock" : "lock"); }
-        }
-        iso-btn := IconButton {
-            visible: item.kind == 1 && root.hot;
-            icon: "◎";
-            size: 22px;
-            icon-size: 12px;
-            clicked => { root.action("isolate"); }
-        }
-        ungroup-btn := IconButton {
-            visible: item.kind == 3 && root.hot;
-            icon: "⊟";
-            size: 22px;
-            icon-size: 12px;
-            clicked => { root.action("ungroup"); }
-        }
-        del-btn := IconButton {
-            visible: item.kind != 2 && root.hot;
-            icon: "✕";
-            size: 22px;
-            icon-size: 11px;
-            destructive: true;
-            clicked => { root.action("delete"); }
-        }
-    }
-}
 
 export component AppWindow inherits Window {
     icon: @image-url("assets/app-icon.png");
@@ -219,7 +72,7 @@ export component AppWindow inherits Window {
     // Docked layout (as in the Studio mockup): the scene dock on the left and the properties
     // dock on the right are flush with the window, the view bar sits above the viewport.
     out property <length> viewbar-h: 36px;
-    out property <length> left-w: root.focus-mode ? 0px : 272px;
+    out property <length> left-w: root.focus-mode ? 0px : 260px;
     out property <length> right-w: root.focus-mode ? 0px : Theme.inspector-width;
 
     // ── Document and sidebar ─────────────────────────────────────────────────
@@ -236,6 +89,11 @@ export component AppWindow inherits Window {
     callback agent-badge-clicked();
     in property <[LibraryRow]> library;
     in property <[SceneRow]> scene;
+    // Left dock: Scene tab rows (lab-app scene_dock) and the open tab (0 Scene, 1 Library).
+    in property <[DockRow]> dock-rows;
+    in-out property <int> dock-tab;
+    callback dock-filter(string);
+    callback dock-row-menu(int /* kind */, int /* id */, length /* x */, length /* y */);
     in property <bool> can-undo;
     in property <bool> can-redo;
     // "Undo Change Width"
@@ -506,7 +364,7 @@ export component AppWindow inherits Window {
     callback toast-action-clicked();
     callback scene-row-clicked(int /* kind */, int /* id */, bool /* ctrl */, bool /* shift */);
     callback scene-row-renamed(int /* kind */, int /* id */, string);
-    callback scene-row-action(int /* kind */, int /* id */, string /* "delete" | "lock" | "unlock" | "toggle" | "ungroup" | "save_bundle" */);
+    callback scene-row-action(int /* kind */, int /* id */, string /* "delete" | "lock" | "unlock" | "hide" | "toggle" | "ungroup" | "save_bundle" */);
     property <int> scene-menu-id: -1;
     property <length> scene-menu-x;
     property <length> scene-menu-y;
@@ -690,7 +548,7 @@ export component AppWindow inherits Window {
     // A field in an inspector that is being swapped out must not keep focus (it would keep
     // EditState claimed). Blurring commits it through the focus-lost path.
     changed selection-kind => {
-        if (EditState.focused-id != "" && EditState.focused-id != "sidebar.search") {
+        if (EditState.focused-id != "" && EditState.focused-id != "sidebar.search" && EditState.focused-id != "dock.filter") {
             EditState.focus-viewport += 1;
         }
     }
@@ -1079,207 +937,36 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ── Left sidebar: project, library, scene ────────────────────────────
-        sidebar := Panel {
-            x: root.focus-mode ? -self.width : 0px;
+        // ── Left dock: Scene | Library (final studio mockup) ─────────────────
+        SceneDock {
+            x: 0;
             y: root.top-h;
-            width: 272px;
+            width: root.left-w;
             height: root.area-h;
             visible: !root.focus-mode;
-            border-radius: 0;
-            border-width: 0;
-            drop-shadow-blur: 0;
-            background: Theme.dock-bg;
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                background: Theme.hairline;
+            tab <=> root.dock-tab;
+            rows: root.dock-rows;
+            library: root.library;
+            library-count: root.library-count;
+            presets: root.presets;
+            note: root.document-note;
+            agent-status: root.agent-status;
+            row-clicked(kind, id, ctrl, shift) => { root.scene-row-clicked(kind, id, ctrl, shift); }
+            row-action(kind, id, a) => { root.scene-row-action(kind, id, a); }
+            row-menu(kind, id, x, y) => { root.dock-row-menu(kind, id, x, y); }
+            filter(t) => { root.dock-filter(t); }
+            library-search(t) => { root.library-search(t); }
+            library-toggle(g) => { root.library-toggle(g); }
+            library-drag(id, k, x, y) => { root.library-drag(id, k, x, y); }
+            library-menu(id, x, y) => {
+                root.library-menu-part = id;
+                root.library-cmd("menu", id, "");
+                root.library-menu-x = x;
+                root.library-menu-y = y;
+                part-menu.show();
             }
-
-            VerticalLayout {
-                padding: 14px;
-                spacing: Theme.gap;
-
-                // Header: project name, "Edited" pill, document note. Opens the project menu.
-                header := Rectangle {
-                    height: header-layout.preferred-height + 8px;
-                    border-radius: Theme.radius-control;
-                    background: header-touch.has-hover ? Theme.control-hover : transparent;
-                    animate background { duration: Theme.quick; }
-
-                    header-touch := TouchArea {
-                        clicked => { project-menu.show(); }
-                    }
-
-                    header-layout := VerticalLayout {
-                        x: 6px;
-                        y: 4px;
-                        width: parent.width - 12px;
-                        spacing: 2px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            name-text := Text {
-                                text: root.project-name;
-                                color: Theme.text;
-                                font-size: Theme.font-title;
-                                font-weight: 650;
-                                overflow: elide;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            if root.dirty: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 18px;
-                                    width: edited-text.preferred-width + 14px;
-                                    border-radius: 9px;
-                                    background: Theme.control-thumb;
-                                    opacity: root.dirty ? 1 : 0;
-                                    animate opacity { duration: Theme.quick; }
-                                    edited-text := Text {
-                                        text: "Edited";
-                                        color: Theme.text-secondary;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                // Icon only when the name, pill and buttons need the room.
-                                property <bool> icon-only: name-text.preferred-width + (root.dirty ? 50px : 0px) + palette-text.preferred-width + 12px + 16px + 24px + 40px > header-layout.width;
-                                width: self.icon-only ? 24px : palette-text.preferred-width + 12px;
-                                height: 24px;
-                                accessible-role: button;
-                                accessible-label: "Command palette (Ctrl+K)";
-                                border-radius: Theme.radius-control;
-                                background: palette-touch.has-hover ? Theme.control-hover : Theme.control-bg;
-                                palette-touch := TouchArea {
-                                    clicked => { root.action("palette.open"); }
-                                }
-                                Icon { visible: parent.icon-only; x: 4px; y: 4px; name: "search"; tint: Theme.text-secondary; }
-                                palette-text := Text {
-                                    visible: !parent.icon-only;
-                                    text: "Search  Ctrl+K";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-caption;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Icon { name: "chevron-down"; tint: Theme.text-tertiary; }
-                            }
-                            // Cycles Dark, Light, High contrast.
-                            VerticalLayout {
-                                alignment: center;
-                                theme-button := Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: Theme.radius-control;
-                                    background: theme-touch.has-hover ? Theme.control-hover : transparent;
-                                    accessible-role: button;
-                                    accessible-label: "Change theme";
-                                    Icon { name: "theme"; tint: Theme.text-secondary; }
-                                    theme-touch := TouchArea {
-                                        clicked => { root.action(Theme.mode == 0 ? "view.theme.light" : Theme.mode == 1 ? "view.theme.contrast" : "view.theme.dark"); }
-                                    }
-                                }
-                            }
-                        }
-                        Text {
-                            text: root.project-detail;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-caption;
-                            overflow: elide;
-                        }
-                        if root.document-note != "": Text {
-                            text: root.document-note;
-                            color: Theme.warning;
-                            font-size: Theme.font-caption;
-                            overflow: elide;
-                        }
-                        // Live control: an AI agent is connected. Click opens Settings.
-                        if root.agent-status != "": Rectangle {
-                            height: 18px;
-                            width: min(agent-text.preferred-width + 14px, parent.width);
-                            border-radius: 9px;
-                            background: Theme.control-thumb;
-                            accessible-role: button;
-                            accessible-label: root.agent-status;
-                            accessible-action-default => { root.agent-badge-clicked(); }
-                            agent-text := Text {
-                                text: root.agent-status;
-                                color: Theme.text-secondary;
-                                font-size: 10px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            TouchArea { clicked => { root.agent-badge-clicked(); } }
-                        }
-                    }
-
-                    project-menu := ProjectMenu {
-                        x: 0;
-                        y: parent.height + 4px;
-                        busy: root.busy;
-                        recent: root.recent-files;
-                        action(id) => { root.action(id); }
-                    }
-                }
-
-                PillButton {
-                    label: "Library (A)";
-                    clicked => { root.action("library.open"); }
-                }
-
-
-                HorizontalLayout {
-                    SectionHeader {
-                        text: "SCENE";
-                        horizontal-stretch: 1;
-                    }
-                    Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        add-button := IconButton {
-                            icon: "+";
-                            size: 24px;
-                            icon-size: 15px;
-                            clicked => { add-menu.show(); }
-                        }
-                        add-menu := PresetMenu {
-                            x: 0;
-                            y: parent.height + 4px;
-                            presets: root.presets;
-                            title: "Add a platform";
-                            chosen(id) => { root.action("platform.add." + id); }
-                        }
-                    }
-                }
-                ListView {
-                    vertical-stretch: 1;
-                    min-height: (root.area-h - 2 * Theme.inset) * 0.4;
-                    for row in root.scene: SceneItem {
-                        item: row;
-                        start-rename: row.kind == 3 && root.scene-rename-id == row.id;
-                        rename-started => { root.scene-rename-id = -1; }
-                        clicked(ctrl, shift) => { root.scene-row-clicked(row.kind, row.id, ctrl, shift); }
-                        renamed(text) => { root.scene-row-renamed(row.kind, row.id, text); }
-                        action(a) => { root.scene-row-action(row.kind, row.id, a); }
-                        menu(x, y) => {
-                            root.scene-menu-id = row.id;
-                            root.scene-menu-x = x;
-                            root.scene-menu-y = y;
-                            scene-group-menu.show();
-                        }
-                    }
-                }
-            }
+            add-platform(id) => { root.action("platform.add." + id); }
+            agent-clicked => { root.agent-badge-clicked(); }
         }
 
         // ── Inspector (slides in when something is selected) ─────────────────

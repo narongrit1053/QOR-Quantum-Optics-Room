@@ -145,6 +145,9 @@ pub struct AppState {
     pub compare_nodes: Vec<Option<lab_core::NodeId>>,
     /// Distinct added/moved/changed nodes in the open document for `Highlight All`.
     pub compare_touched: Vec<lab_core::NodeId>,
+    /// Left dock Scene tab: the filter text and whether mounts get their own rows.
+    pub dock_filter: String,
+    pub show_mounts: bool,
 }
 
 fn now_nanos() -> u128 {
@@ -204,6 +207,8 @@ impl AppState {
             stock: lab_app::stock::StockBook::new(),
             compare_nodes: Vec::new(),
             compare_touched: Vec::new(),
+            dock_filter: String::new(),
+            show_mounts: false,
         }
     }
 

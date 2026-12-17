@@ -38,6 +38,7 @@ mod update;
 mod window_chrome;
 mod thumbs;
 mod scene;
+mod scene_dock;
 mod settings_ui;
 mod svg_panel;
 mod ui_models;

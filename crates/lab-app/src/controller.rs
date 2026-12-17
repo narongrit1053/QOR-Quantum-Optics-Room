@@ -99,7 +99,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             let a = a.borrow();
             let prev = current_sel(&a.session);
             multi_select::scene_row_click(&a.session.doc, &prev, kind, id, ctrl, shift, || {
-                (0..m.scene.row_count()).filter_map(|i| m.scene.row_data(i)).map(|r| (r.kind, r.id)).collect()
+                (0..m.dock_rows.row_count()).filter_map(|i| m.dock_rows.row_data(i)).map(|r| (r.kind, r.id)).collect()
             })
         }) else {
             return;
@@ -230,6 +230,7 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     ui.set_show_builtin_parts(app.settings.show_builtin_parts);
     ui_models::fill_presets(models, preset_rows(app.units()));
     ui_models::fill_scene(models, scene_rows(&session.doc, session.selection, &session.extra, &app.scene_collapsed));
+    crate::scene_dock::fill(app, models);
     crate::relations::fill(ui, &session.doc, session.selection);
 }
 
@@ -610,10 +611,16 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             a.send(ViewportRequest::SetHidden(Vec::new()));
             a.send(ViewportRequest::IsolateNodes(None));
             a.send(ViewportRequest::Isolate(None));
+            crate::scene_dock::fill(&a, models);
         }
         "view.part_box" => {
             // Opens the part box with the Constrain Components panel (POLA-147).
             run_action(ui, app, models, "tool.constrain");
+        }
+        "scene.show_mounts" => {
+            let mut a = app.borrow_mut();
+            a.show_mounts = !a.show_mounts;
+            crate::scene_dock::fill(&a, models);
         }
         "view.hide" => {
             let mut a = app.borrow_mut();
@@ -632,6 +639,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
             let ids = a.hidden.iter().copied().collect();
             a.send(ViewportRequest::SetHidden(ids));
+            crate::scene_dock::fill(&a, models);
         }
         "view.isolate_selection" => {
             let nodes = app.borrow().session.selected_nodes();

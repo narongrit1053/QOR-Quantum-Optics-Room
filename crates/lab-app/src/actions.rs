@@ -83,6 +83,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("view.focus", "Focus Mode", "View", "fullscreen hide panels ribbon menu canvas distraction free", "F11"),
     a("view.hide", "Hide/Show", "View", "visibility toggle selection", "H"),
     a("view.walls", "Hide Room Walls", "View", "room visibility", ""),
+    a("scene.show_mounts", "Show/Hide Mounts in Scene", "View", "posts holders bases scene list", ""),
     a("view.isolate_selection", "Isolate Selection", "View", "focus hide others", ""),
     a("view.part_box", "Open Part Box", "View", "floating preview pick", ""),
     a("edit.rotate_90", "Rotate 90°", "Edit", "turn quarter", ""),
