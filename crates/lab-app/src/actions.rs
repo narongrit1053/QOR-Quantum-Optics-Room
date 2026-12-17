@@ -81,6 +81,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("tool.joint", "Joint", "Tools", "constrain mate revolute slider rigid assemble", "J"),
     a("tool.ground", "Ground", "Tools", "fix lock anchor", ""),
     // Rigid Group returns with multi-selection (POLA-182): one selected node cannot group.
+    a("view.focus", "Focus Mode", "View", "fullscreen hide panels ribbon menu canvas distraction free", "F11"),
     a("view.hide", "Hide/Show", "View", "visibility toggle selection", "H"),
     a("view.walls", "Hide Room Walls", "View", "room visibility", ""),
     a("view.isolate_selection", "Isolate Selection", "View", "focus hide others", ""),

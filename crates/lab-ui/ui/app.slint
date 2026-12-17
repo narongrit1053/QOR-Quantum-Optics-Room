@@ -30,6 +30,7 @@ import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
 import { ContextMenu } from "context_menu.slint";
+import { MenuBar, Ribbon, StatusBar, ChromeMetrics } from "chrome.slint";
 import { JointPanel } from "joint_panel.slint";
 import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
@@ -200,6 +201,15 @@ export component AppWindow inherits Window {
     out property <length> viewport-x: viewport.x;
     out property <length> viewport-width: viewport.width;
     out property <length> viewport-height: viewport.height;
+    out property <length> viewport-y: viewport.y;
+    // Studio chrome: menu bar + ribbon on top, status bar below. Focus mode hides all of it
+    // (and the sidebar and inspector) and gives the whole window to the viewport.
+    in-out property <bool> focus-mode;
+    in-out property <int> ribbon-tab;
+    out property <length> top-h: root.focus-mode ? 0px : ChromeMetrics.top-h;
+    out property <length> bottom-h: root.focus-mode ? 0px : ChromeMetrics.status-h;
+    // Height of the band between the chrome in which panels float.
+    out property <length> area-h: root.height - root.top-h - root.bottom-h;
 
     // ── Document and sidebar ─────────────────────────────────────────────────
     in property <string> window-title;
@@ -603,7 +613,7 @@ export component AppWindow inherits Window {
     callback catalog-cmd(string /* verb */, string /* arg */);
 
     // Right edge of the sidebar: drags left of it are not over the viewport.
-    out property <length> sidebar-right: sidebar.x + sidebar.width;
+    out property <length> sidebar-right: max(0px, sidebar.x + sidebar.width);
     // Development hook for the gallery: an unmodified key press while no text field has
     // focus and no sheet is open. Return true to consume it. The app leaves it unset.
     callback gallery-key(string /* text */) -> bool;
@@ -710,6 +720,11 @@ export component AppWindow inherits Window {
             if (root.modal) {
                 return reject;
             }
+            // F11 toggles Focus mode (also while a field is focused).
+            if (event.text == Key.F11) {
+                root.action("view.focus");
+                return accept;
+            }
             if (event.modifiers.control && !event.modifiers.alt) {
                 if ((event.text == "z" || event.text == "Z") && !event.modifiers.shift) {
                     if (!EditState.field-dirty) {
@@ -796,7 +811,9 @@ export component AppWindow inherits Window {
         viewport := Rectangle {
             // Split: both panes start right of the sidebar instead of behind it (POLA-70).
             x: root.view-mode == 2 ? root.sidebar-right : 0;
+            y: root.top-h;
             width: parent.width - self.x;
+            height: root.area-h;
             background: Theme.viewport-bg;
 
             Image {
@@ -1069,10 +1086,11 @@ export component AppWindow inherits Window {
 
         // ── Left sidebar: project, library, scene ────────────────────────────
         sidebar := Panel {
-            x: Theme.inset;
-            y: Theme.inset;
+            x: root.focus-mode ? -self.width - Theme.inset : Theme.inset;
+            y: root.top-h + Theme.inset;
             width: 272px;
-            height: root.height - 2 * Theme.inset;
+            height: root.area-h - 2 * Theme.inset;
+            visible: !root.focus-mode;
 
             VerticalLayout {
                 padding: 14px;
@@ -1211,19 +1229,6 @@ export component AppWindow inherits Window {
                 }
 
                 PillButton {
-                    label: "Import STEP…";
-                    clicked => { root.action("import.step"); }
-                }
-                PillButton {
-                    label: "Import from URL…";
-                    clicked => { root.action("import.url"); }
-                }
-                PillButton {
-                    label: "Import Folder into Library…";
-                    clicked => { root.action("library.import_folder"); }
-                }
-
-                PillButton {
                     label: "Library (A)";
                     clicked => { root.action("library.open"); }
                 }
@@ -1254,7 +1259,7 @@ export component AppWindow inherits Window {
                 }
                 ListView {
                     vertical-stretch: 1;
-                    min-height: (root.height - 2 * Theme.inset) * 0.4;
+                    min-height: (root.area-h - 2 * Theme.inset) * 0.4;
                     for row in root.scene: SceneItem {
                         item: row;
                         start-rename: row.kind == 3 && root.scene-rename-id == row.id;
@@ -1275,13 +1280,13 @@ export component AppWindow inherits Window {
 
         // ── Inspector (slides in when something is selected) ─────────────────
         inspector-panel := Panel {
-            property <bool> shown: root.selection-kind != 0 && !root.wizard-open;
+            property <bool> shown: root.selection-kind != 0 && !root.wizard-open && !root.focus-mode;
             property <length> content-height: root.selection-kind == 1 ? node-inspector.preferred-height
                 : root.selection-kind == 2 ? platform-inspector.preferred-height
                 : root.selection-kind == 3 ? room-inspector.preferred-height : 0px;
             width: Theme.inspector-width;
-            height: min(root.height - 2 * Theme.inset, max(self.content-height, 80px));
-            y: Theme.inset;
+            height: min(root.area-h - 2 * Theme.inset, max(self.content-height, 80px));
+            y: root.top-h + Theme.inset;
             x: self.shown ? root.width - self.width - Theme.inset : root.width + 24px;
             opacity: self.shown ? 1 : 0;
             animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
@@ -1394,8 +1399,8 @@ export component AppWindow inherits Window {
         // ── Connector wizard (POLA-60; replaces the inspector while open) ────
         wizard-panel := Panel {
             width: Theme.inspector-width;
-            height: min(root.height - 2 * Theme.inset, 560px);
-            y: Theme.inset;
+            height: min(root.area-h - 2 * Theme.inset, 560px);
+            y: root.top-h + Theme.inset;
             x: root.wizard-open ? root.width - self.width - Theme.inset : root.width + 24px;
             opacity: root.wizard-open ? 1 : 0;
             animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
@@ -1472,7 +1477,7 @@ export component AppWindow inherits Window {
         // M8 view cube: top-right of the viewport, left of the inspector; 3D only.
         if root.view-mode == 0: ViewCube {
             x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: Theme.inset + 44px;
+            y: root.top-h + Theme.inset + 44px;
             faces: root.cube-faces;
             hover(x, y) => { root.view-cube-hover(x, y); }
             clicked(x, y) => { root.view-cube-clicked(x, y); }
@@ -1483,7 +1488,7 @@ export component AppWindow inherits Window {
         // Pre-release bug report: bottom-right of the viewport, opens a new GitHub issue.
         Rectangle {
             x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: root.height - self.height - 18px;
+            y: root.height - root.bottom-h - self.height - 18px;
             width: 34px;
             height: 34px;
             border-radius: 8px;
@@ -1509,7 +1514,7 @@ export component AppWindow inherits Window {
         // M9 E. The joint being placed: left of the inspector, below the view cube.
         if root.joint-editing: JointPanel {
             x: (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.width - Theme.inset;
-            y: Theme.inset + 200px;
+            y: root.top-h + Theme.inset + 200px;
             kind: root.joint-kind;
             flip: root.joint-flip;
             fields: root.joint-fields;
@@ -1523,9 +1528,9 @@ export component AppWindow inherits Window {
         // not shift it.
         HorizontalLayout {
             x: min(
-                sidebar.x + sidebar.width + (root.width - sidebar.x - sidebar.width - view-switch.preferred-width) / 2,
+                root.sidebar-right + (root.width - root.sidebar-right - view-switch.preferred-width) / 2,
                 (root.wizard-open ? wizard-panel.x : inspector-panel.shown ? inspector-panel.x : root.width) - self.preferred-width - Theme.inset);
-            y: Theme.inset;
+            y: root.top-h + Theme.inset;
             width: self.preferred-width;
             height: self.preferred-height;
             spacing: Theme.gap;
@@ -1602,11 +1607,13 @@ export component AppWindow inherits Window {
 
         // ── Floating pill toolbar (bottom centre of the free viewport span) ──
         toolbar := Rectangle {
-            property <length> free-span: (inspector-panel.shown ? inspector-panel.x : root.width) - (sidebar.x + sidebar.width);
+            property <length> free-span: (inspector-panel.shown ? inspector-panel.x : root.width) - root.sidebar-right;
             property <bool> compact: self.free-span < 550px;
 
-            x: (sidebar.x + sidebar.width) + (self.free-span - self.width) / 2;
-            y: root.height - self.height - 18px;
+            // The ribbon carries these tools; the pill is the toolbar of Focus mode.
+            visible: root.focus-mode;
+            x: root.sidebar-right + (self.free-span - self.width) / 2;
+            y: root.height - root.bottom-h - self.height - 18px;
             width: tools.preferred-width;
             height: 42px;
             border-radius: 21px;
@@ -1690,55 +1697,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ── Status chip (bottom left of the viewport, stacks above toolbar if narrow) ──
-        status-chip := Rectangle {
-            property <bool> stack: (self.x + status-row.preferred-width + 12px) > toolbar.x;
-
-            x: sidebar.x + sidebar.width + Theme.inset;
-            y: self.stack
-                ? toolbar.y - (root.toast != "" ? 48px : 0px) - self.height - 8px
-                : root.height - self.height - 18px;
-            height: 26px;
-            width: status-row.preferred-width;
-            border-radius: 13px;
-            background: Theme.panel-bg;
-            border-width: Theme.border-width;
-            border-color: Theme.panel-border;
-            animate y { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.9, 0.25, 1.0); }
-
-            status-row := HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 12px;
-                spacing: 8px;
-                if root.busy: VerticalLayout {
-                    alignment: center;
-                    Spinner { }
-                }
-                if !root.busy: Rectangle {
-                    width: 7px;
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 3.5px;
-                        background: root.rendering ? Theme.accent : Theme.ok;
-                        animate background { duration: Theme.quick; }
-                    }
-                }
-                Text {
-                    text: root.status;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.gpu;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
         // ── Measure readout (bottom centre, above the toolbar) ───────────────
         // The Profiler pins probes only in Top or Split view, and not while the wizard inspects a part.
         if !(root.tool == 6 && (root.view-mode == 0 || root.wizard-open)) && ((root.tool == 3 && root.measure-text != "") || root.tool-hint != ""): Rectangle {
@@ -1769,6 +1727,57 @@ export component AppWindow inherits Window {
             text: root.toast;
             action-label: root.toast-action;
             action-clicked => { root.toast-action-clicked(); }
+        }
+
+        // ── Studio chrome: menu bar and ribbon on top, status bar below ───────
+        MenuBar {
+            y: 0;
+            width: root.width;
+            visible: !root.focus-mode;
+            project-name: root.project-name;
+            dirty: root.dirty;
+            busy: root.busy;
+            recent: root.recent-files;
+            action(id) => { root.action(id); }
+        }
+        Ribbon {
+            y: ChromeMetrics.menu-h;
+            width: root.width;
+            visible: !root.focus-mode;
+            tab <=> root.ribbon-tab;
+            tool: root.tool;
+            can-undo: root.can-undo;
+            can-redo: root.can-redo;
+            undo-label: root.undo-label;
+            redo-label: root.redo-label;
+            show-beams: root.show-beams;
+            beams-stale: root.beams-stale;
+            blueprint: root.blueprint;
+            view-mode: root.view-mode;
+            action(id) => { root.action(id); }
+        }
+        StatusBar {
+            y: root.height - self.height;
+            width: root.width;
+            visible: !root.focus-mode;
+            status: root.status;
+            gpu: root.gpu;
+            busy: root.busy;
+            rendering: root.rendering;
+            dirty: root.dirty;
+            view-mode: root.view-mode;
+            selection: root.selection-title;
+            unit: root.unit-label;
+            detail: root.project-detail;
+            agent: root.agent-status;
+        }
+        // Focus mode: one way back.
+        if root.focus-mode: PillButton {
+            x: Theme.inset;
+            y: Theme.inset;
+            width: self.preferred-width;
+            label: "Exit focus (F11)";
+            clicked => { root.action("view.focus"); }
         }
 
         // POLA-165: library menu (A), over the viewport and sidebar.
@@ -1872,9 +1881,9 @@ export component AppWindow inherits Window {
 
         PartsDrawer {
             x: root.width - self.width - Theme.inset;
-            y: Theme.inset;
+            y: root.top-h + Theme.inset;
             width: min(640px, max(420px, root.width - 310px));
-            height: root.height - 2 * Theme.inset;
+            height: root.area-h - 2 * Theme.inset;
             open: root.parts-open;
             rows: root.parts-rows;
             summary: root.parts-summary;
@@ -1888,9 +1897,9 @@ export component AppWindow inherits Window {
 
         ComparePanel {
             x: root.width - self.width - Theme.inset;
-            y: Theme.inset;
+            y: root.top-h + Theme.inset;
             width: min(560px, max(380px, root.width - 310px));
-            height: root.height - 2 * Theme.inset;
+            height: root.area-h - 2 * Theme.inset;
             open: root.compare-open;
             title: root.compare-title;
             summary: root.compare-summary;

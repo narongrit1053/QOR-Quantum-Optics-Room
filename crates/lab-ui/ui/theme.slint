@@ -51,6 +51,9 @@ export global Theme {
     // Text on an accent or danger fill, and on the selected segment thumb (white thumb in high contrast).
     out property <color> on-accent: mode == 2 ? #000000 : #FFFFFF;
     out property <color> thumb-text: mode == 2 ? #000000 : text;
+    // Menu bar, ribbon and status bar (the Studio chrome): opaque, a step off the window colour.
+    out property <color> chrome-bg: mode == 1 ? #ECECF0 : mode == 2 ? #000000 : #121316;
+    out property <color> ribbon-bg: mode == 1 ? #F7F7F9 : mode == 2 ? #000000 : #1A1B1F;
     out property <color> sheet-border: mode == 1 ? #00000026 : mode == 2 ? #FFFFFF : #FFFFFF1A;
 
     // Geometry (8-pt grid)

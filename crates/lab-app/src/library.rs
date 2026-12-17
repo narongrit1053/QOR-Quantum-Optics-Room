@@ -661,12 +661,14 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
 /// `DragPart` only while the pointer is over the viewport.
 pub fn drag(ui: &AppWindow, app: &Rc<RefCell<AppState>>, item: DragItem, kind: i32, x: f32, y: f32) {
     let scale = ui.window().scale_factor();
-    // The viewport fills the window (the sidebar floats over its left part), except in Split,
-    // where it starts at `viewport_x`.
-    let vx = ui.get_viewport_x();
-    let inside =
-        x > ui.get_sidebar_right() && x < vx + ui.get_viewport_width() && y >= 0.0 && y < ui.get_viewport_height();
-    let pos = Vec2::new((x - vx) * scale, y * scale);
+    // The viewport fills the band between the menu bar/ribbon and the status bar (the sidebar
+    // floats over its left part), except in Split, where it starts at `viewport_x`.
+    let (vx, vy) = (ui.get_viewport_x(), ui.get_viewport_y());
+    let inside = x > ui.get_sidebar_right()
+        && x < vx + ui.get_viewport_width()
+        && y >= vy
+        && y < vy + ui.get_viewport_height();
+    let pos = Vec2::new((x - vx) * scale, (y - vy) * scale);
     let ds = ui.global::<lab_ui::DragState>();
     let mods = Modifiers { shift: ds.get_shift(), ctrl: ds.get_ctrl(), alt: false };
     let mut app = app.borrow_mut();

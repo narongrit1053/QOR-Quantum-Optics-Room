@@ -1,0 +1,579 @@
+// Studio chrome: menu bar, ribbon and status bar around the viewport.
+// Every button here runs an existing command id (see lab-app actions.rs); nothing has its own logic.
+import { Theme } from "theme.slint";
+import { PaletteItem } from "types.slint";
+import { Icon } from "icons.slint";
+import { Spinner } from "components.slint";
+import { ContextMenu } from "context_menu.slint";
+import { ProjectMenu } from "overlays.slint";
+
+export global ChromeMetrics {
+    out property <length> menu-h: 28px;
+    out property <length> tabs-h: 24px;
+    out property <length> body-h: 64px;
+    out property <length> top-h: menu-h + tabs-h + body-h;
+    out property <length> status-h: 24px;
+}
+
+// A title in the menu bar. The popup is opened by the parent.
+component MenuTitle inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: label.preferred-width + 20px;
+    height: 22px;
+    border-radius: 5px;
+    background: touch.has-hover ? Theme.control-hover : transparent;
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component MenuBar inherits Rectangle {
+    in property <string> project-name;
+    in property <bool> dirty;
+    in property <bool> busy;
+    in property <[string]> recent;
+    callback action(string /* command id */);
+
+    height: ChromeMetrics.menu-h;
+    background: Theme.chrome-bg;
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.hairline;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: "LabSetup";
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 700;
+            }
+        }
+        Rectangle { width: 10px; }
+        VerticalLayout {
+            alignment: center;
+            file-title := MenuTitle { text: "File"; clicked => { file-menu.show(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            edit-title := MenuTitle { text: "Edit"; clicked => { edit-menu.show(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            view-title := MenuTitle { text: "View"; clicked => { view-menu.show(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            insert-title := MenuTitle { text: "Insert"; clicked => { insert-menu.show(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            window-title := MenuTitle { text: "Window"; clicked => { window-menu.show(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            help-title := MenuTitle { text: "Help"; clicked => { help-menu.show(); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.project-name + (root.dirty ? "  ·  Edited" : "  ·  Saved");
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+        }
+    }
+
+    // Command search, centred in the bar: opens the palette.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(320px, parent.width * 0.32);
+        height: 22px;
+        border-radius: 6px;
+        background: search-touch.has-hover ? Theme.control-hover : Theme.control-bg;
+        accessible-role: button;
+        accessible-label: "Search commands and parts (Ctrl+K)";
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Icon { name: "search"; tint: Theme.text-secondary; width: 14px; height: 14px; }
+            }
+            Text {
+                text: "Search commands and parts";
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: "Ctrl K";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+            }
+        }
+        search-touch := TouchArea { clicked => { root.action("palette.open"); } }
+    }
+
+    file-menu := ProjectMenu {
+        x: file-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        busy: root.busy;
+        recent: root.recent;
+        action(id) => { root.action(id); }
+    }
+    edit-menu := ContextMenu {
+        x: edit-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        menu-width: 230px;
+        rows: [
+            { id: "edit.undo", title: "Undo", group: "", shortcut: "Ctrl+Z" },
+            { id: "edit.redo", title: "Redo", group: "", shortcut: "Ctrl+Y" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "edit.cut", title: "Cut", group: "", shortcut: "Ctrl+X" },
+            { id: "edit.copy", title: "Copy", group: "", shortcut: "Ctrl+C" },
+            { id: "edit.paste", title: "Paste", group: "", shortcut: "Ctrl+V" },
+            { id: "edit.duplicate", title: "Duplicate", group: "", shortcut: "Ctrl+D" },
+            { id: "selection.delete", title: "Delete Selection", group: "", shortcut: "Del" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "edit.group", title: "Group", group: "", shortcut: "Ctrl+G" },
+            { id: "edit.ungroup", title: "Ungroup", group: "", shortcut: "Ctrl+Shift+G" },
+            { id: "edit.rotate_90", title: "Rotate 90°", group: "", shortcut: "" },
+            { id: "edit.aim_mirror", title: "Aim Mirror at Target", group: "", shortcut: "" },
+        ];
+        chosen(id) => { root.action(id); }
+    }
+    view-menu := ContextMenu {
+        x: view-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        menu-width: 240px;
+        rows: [
+            { id: "view.3d", title: "3D View", group: "", shortcut: "P" },
+            { id: "view.top", title: "Top View", group: "", shortcut: "T" },
+            { id: "view.split", title: "Split View", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "view.frame_all", title: "Frame All", group: "", shortcut: "Shift+F" },
+            { id: "view.frame_selection", title: "Frame Selection", group: "", shortcut: "F" },
+            { id: "view.isolate_selection", title: "Isolate Selection", group: "", shortcut: "" },
+            { id: "view.show_all", title: "Show All", group: "", shortcut: "Esc" },
+            { id: "view.hide", title: "Hide / Show Selection", group: "", shortcut: "H" },
+            { id: "view.walls", title: "Hide Room Walls", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "view.beams", title: "Show Beams", group: "", shortcut: "" },
+            { id: "view.beams_recalc", title: "Recalculate Beam Blocking", group: "", shortcut: "" },
+            { id: "view.blueprint", title: "Toggle Blueprint", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "view.theme.dark", title: "Dark Theme", group: "", shortcut: "" },
+            { id: "view.theme.light", title: "Light Theme", group: "", shortcut: "" },
+            { id: "view.theme.contrast", title: "High Contrast Theme", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "view.focus", title: "Focus Mode", group: "", shortcut: "F11" },
+        ];
+        chosen(id) => { root.action(id); }
+    }
+    insert-menu := ContextMenu {
+        x: insert-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        menu-width: 260px;
+        rows: [
+            { id: "library.open", title: "Open Library", group: "", shortcut: "A" },
+            { id: "catalog.open", title: "Catalog…", group: "", shortcut: "" },
+            { id: "import.step", title: "Import Vendor Part…", group: "", shortcut: "" },
+            { id: "import.url", title: "Import from URL…", group: "", shortcut: "" },
+            { id: "library.import_folder", title: "Import Folder into Library…", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "room.door.add", title: "Add Door", group: "", shortcut: "" },
+            { id: "room.window.add", title: "Add Window", group: "", shortcut: "" },
+            { id: "platform.zone.add_rect", title: "Add Rectangular Zone", group: "", shortcut: "" },
+            { id: "platform.zone.add_circle", title: "Add Circular Zone", group: "", shortcut: "" },
+            { id: "platform.import_dxf", title: "Import Platform Outline (DXF)…", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "library.save_bundle", title: "Save Selection as Bundle…", group: "", shortcut: "" },
+        ];
+        chosen(id) => { root.action(id); }
+    }
+    window-menu := ContextMenu {
+        x: window-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        menu-width: 230px;
+        rows: [
+            { id: "view.preflight", title: "Setup Preflight", group: "", shortcut: "" },
+            { id: "view.beam_profile", title: "Beam Profile", group: "", shortcut: "" },
+            { id: "view.parts_list", title: "Parts List", group: "", shortcut: "" },
+            { id: "file.compare", title: "Compare with…", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "palette.open", title: "Command Palette", group: "", shortcut: "Ctrl+K" },
+            { id: "app.settings", title: "Settings…", group: "", shortcut: "Ctrl+," },
+        ];
+        chosen(id) => { root.action(id); }
+    }
+    help-menu := ContextMenu {
+        x: help-title.absolute-position.x - root.absolute-position.x;
+        y: root.height;
+        menu-width: 230px;
+        rows: [
+            { id: "help.shortcuts", title: "Keyboard Shortcuts", group: "", shortcut: "?" },
+            { id: "help.changelog", title: "What's New", group: "", shortcut: "" },
+            { id: "help.about", title: "About & Licenses", group: "", shortcut: "" },
+            { id: "-", title: "", group: "", shortcut: "" },
+            { id: "app.check_updates", title: "Check for Updates", group: "", shortcut: "" },
+            { id: "agents.connect", title: "Connect AI Agents", group: "", shortcut: "" },
+        ];
+        chosen(id) => { root.action(id); }
+    }
+}
+
+// One ribbon command: icon over a short label.
+component RibbonButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <string> tip-text: root.tip != "" ? root.tip : root.label;
+    min-width: 50px;
+    border-radius: 6px;
+    background: root.active ? Theme.accent-soft : touch.has-hover && root.enabled ? Theme.control-hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+
+    VerticalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 5px;
+        padding-bottom: 3px;
+        spacing: 4px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                width: 22px;
+                height: 22px;
+                tint: !root.enabled ? Theme.text-tertiary.with-alpha(0.6) : root.active ? Theme.accent : Theme.text;
+            }
+        }
+        Text {
+            text: root.label;
+            color: !root.enabled ? Theme.text-tertiary : root.active ? Theme.accent : Theme.text-secondary;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tip-text}"); }
+}
+
+// A titled group of ribbon buttons, with a divider to its right.
+component RibbonGroup inherits Rectangle {
+    in property <string> title;
+    in property <bool> last;
+    VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 3px;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 2px;
+            padding-left: 4px;
+            padding-right: 4px;
+            @children
+        }
+        Text {
+            text: root.title;
+            color: Theme.text-tertiary;
+            font-size: 10px;
+            horizontal-alignment: center;
+        }
+    }
+    if !root.last: Rectangle {
+        x: parent.width - 1px;
+        y: 8px;
+        width: 1px;
+        height: parent.height - 16px;
+        background: Theme.hairline;
+    }
+}
+
+component RibbonTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    width: label.preferred-width + 28px;
+    background: !root.active && touch.has-hover ? Theme.control-hover.with-alpha(0.5) : transparent;
+    border-radius: 5px;
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.active ? 650 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 10px;
+        y: parent.height - 2px;
+        width: parent.width - 20px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Ribbon inherits Rectangle {
+    in-out property <int> tab: 0;
+    in property <int> tool;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> undo-label;
+    in property <string> redo-label;
+    in property <bool> show-beams;
+    in property <bool> beams-stale;
+    in property <bool> blueprint;
+    in property <int> view-mode;
+    callback action(string /* command id */);
+
+    height: ChromeMetrics.tabs-h + ChromeMetrics.body-h;
+    background: Theme.ribbon-bg;
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: ChromeMetrics.tabs-h;
+            padding-left: 8px;
+            padding-top: 1px;
+            spacing: 2px;
+            RibbonTab { text: "Home"; active: root.tab == 0; clicked => { root.tab = 0; } }
+            RibbonTab { text: "Insert"; active: root.tab == 1; clicked => { root.tab = 1; } }
+            RibbonTab { text: "Beam"; active: root.tab == 2; clicked => { root.tab = 2; } }
+            RibbonTab { text: "Analyze"; active: root.tab == 3; clicked => { root.tab = 3; } }
+            RibbonTab { text: "Export"; active: root.tab == 4; clicked => { root.tab = 4; } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.hairline;
+        }
+        if root.tab == 0: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Edit";
+                RibbonButton { icon: "undo"; label: "Undo"; tip: root.undo-label; enabled: root.can-undo; clicked => { root.action("edit.undo"); } }
+                RibbonButton { icon: "redo"; label: "Redo"; tip: root.redo-label; enabled: root.can-redo; clicked => { root.action("edit.redo"); } }
+                RibbonButton { icon: "duplicate"; label: "Duplicate"; clicked => { root.action("edit.duplicate"); } }
+            }
+            RibbonGroup {
+                title: "Tools";
+                RibbonButton { icon: "select"; label: "Select"; active: root.tool == 0; clicked => { root.action("tool.select"); } }
+                RibbonButton { icon: "move"; label: "Move"; tip: "Move (M)"; active: root.tool == 1; clicked => { root.action("tool.move"); } }
+                RibbonButton { icon: "rotate"; label: "Rotate"; active: root.tool == 2; clicked => { root.action("tool.rotate"); } }
+                RibbonButton { icon: "measure"; label: "Measure"; tip: "Measure (I)"; active: root.tool == 3; clicked => { root.action("tool.measure"); } }
+            }
+            RibbonGroup {
+                title: "Assemble";
+                RibbonButton { icon: "constrain"; label: "Constrain"; active: root.tool == 4; clicked => { root.action("tool.constrain"); } }
+                RibbonButton { icon: "joint"; label: "Joint"; tip: "Joint (J)"; active: root.tool == 5; clicked => { root.action("tool.joint"); } }
+                RibbonButton { icon: "isolate"; label: "Isolate"; tip: "Isolate selection"; clicked => { root.action("view.isolate_selection"); } }
+            }
+            RibbonGroup {
+                title: "View";
+                last: true;
+                RibbonButton { icon: "frame"; label: "Frame all"; tip: "Frame all (Shift+F)"; clicked => { root.action("view.frame_all"); } }
+                RibbonButton { icon: "blueprint"; label: "Blueprint"; active: root.blueprint; clicked => { root.action("view.blueprint"); } }
+                RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show selection (H)"; clicked => { root.action("view.hide"); } }
+            }
+        }
+        if root.tab == 1: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Parts";
+                RibbonButton { icon: "library"; label: "Library"; tip: "Open library (A)"; clicked => { root.action("library.open"); } }
+                RibbonButton { icon: "catalog"; label: "Catalog"; clicked => { root.action("catalog.open"); } }
+                RibbonButton { icon: "import"; label: "Import STEP"; tip: "Import vendor part"; clicked => { root.action("import.step"); } }
+                RibbonButton { icon: "globe"; label: "From URL"; clicked => { root.action("import.url"); } }
+                RibbonButton { icon: "folder"; label: "Folder"; tip: "Import folder into library"; clicked => { root.action("library.import_folder"); } }
+            }
+            RibbonGroup {
+                title: "Room";
+                RibbonButton { icon: "door"; label: "Door"; clicked => { root.action("room.door.add"); } }
+                RibbonButton { icon: "window"; label: "Window"; clicked => { root.action("room.window.add"); } }
+            }
+            RibbonGroup {
+                title: "Platform";
+                last: true;
+                RibbonButton { icon: "zone"; label: "Rect zone"; tip: "Add rectangular zone"; clicked => { root.action("platform.zone.add_rect"); } }
+                RibbonButton { icon: "circle"; label: "Round zone"; tip: "Add circular zone"; clicked => { root.action("platform.zone.add_circle"); } }
+                RibbonButton { icon: "square"; label: "DXF outline"; tip: "Import platform outline (DXF)"; clicked => { root.action("platform.import_dxf"); } }
+                RibbonButton { icon: "bundle"; label: "Bundle"; tip: "Save selection as bundle"; clicked => { root.action("library.save_bundle"); } }
+            }
+        }
+        if root.tab == 2: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Beams";
+                RibbonButton { icon: "beam"; label: "Show beams"; active: root.show-beams; clicked => { root.action("view.beams"); } }
+                RibbonButton { icon: "refresh"; label: "Recalculate"; tip: "Recalculate beam blocking"; active: root.beams-stale; clicked => { root.action("view.beams_recalc"); } }
+            }
+            RibbonGroup {
+                title: "Probe";
+                last: true;
+                RibbonButton { icon: "target"; label: "Profiler"; tip: "Beam profiler"; active: root.tool == 6; clicked => { root.action("tool.probe"); } }
+                RibbonButton { icon: "rotate"; label: "Aim mirror"; tip: "Aim mirror at target"; clicked => { root.action("edit.aim_mirror"); } }
+                RibbonButton { icon: "chart"; label: "Beam profile"; clicked => { root.action("view.beam_profile"); } }
+            }
+        }
+        if root.tab == 3: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Checks";
+                last: true;
+                RibbonButton { icon: "check-circle"; label: "Preflight"; tip: "Setup preflight"; clicked => { root.action("view.preflight"); } }
+                RibbonButton { icon: "chart"; label: "Beam profile"; clicked => { root.action("view.beam_profile"); } }
+                RibbonButton { icon: "list"; label: "Parts list"; clicked => { root.action("view.parts_list"); } }
+                RibbonButton { icon: "compare"; label: "Compare"; tip: "Compare with another project"; clicked => { root.action("file.compare"); } }
+                RibbonButton { icon: "matrix"; label: "Modes JSON"; tip: "Export quantum modes (JSON)"; clicked => { root.action("file.export_modes"); } }
+            }
+        }
+        if root.tab == 4: HorizontalLayout {
+            height: ChromeMetrics.body-h - 1px;
+            padding-left: 6px;
+            alignment: start;
+            RibbonGroup {
+                title: "Drawing";
+                RibbonButton { icon: "blueprint"; label: "SVG"; tip: "Export SVG (top view)"; clicked => { root.action("file.export_svg"); } }
+                RibbonButton { icon: "image"; label: "PNG"; tip: "Export PNG"; clicked => { root.action("file.export_png"); } }
+            }
+            RibbonGroup {
+                title: "Data";
+                RibbonButton { icon: "table"; label: "BOM"; tip: "Export bill of materials (CSV)"; clicked => { root.action("file.export_bom"); } }
+                RibbonButton { icon: "matrix"; label: "Modes JSON"; tip: "Export quantum modes (JSON)"; clicked => { root.action("file.export_modes"); } }
+            }
+            RibbonGroup {
+                title: "Project";
+                last: true;
+                RibbonButton { icon: "save"; label: "Save"; tip: "Save (Ctrl+S)"; clicked => { root.action("file.save"); } }
+                RibbonButton { icon: "folder"; label: "Save as folder"; clicked => { root.action("file.save_folder"); } }
+            }
+        }
+    }
+}
+
+export component StatusBar inherits Rectangle {
+    in property <string> status;
+    in property <string> gpu;
+    in property <bool> busy;
+    in property <bool> rendering;
+    in property <bool> dirty;
+    in property <int> view-mode;
+    in property <string> selection;
+    in property <string> unit;
+    in property <string> detail;
+    in property <string> agent;
+
+    height: ChromeMetrics.status-h;
+    background: Theme.chrome-bg;
+
+    Rectangle {
+        height: 1px;
+        background: Theme.hairline;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.busy: VerticalLayout { alignment: center; Spinner { } }
+                if !root.busy: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.dirty ? Theme.warning : root.rendering ? Theme.accent : Theme.ok;
+                    }
+                }
+                Text {
+                    text: root.status != "" ? root.status : (root.dirty ? "Edited" : "Saved");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.view-mode == 0 ? "3D view" : root.view-mode == 1 ? "Top view" : "Split view";
+            color: Theme.text-tertiary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.selection != "" ? "Selected: " + root.selection : "Nothing selected";
+            color: Theme.text-secondary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.agent != "": Text {
+            text: root.agent;
+            color: Theme.accent;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.detail;
+            color: Theme.text-tertiary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.unit;
+            color: Theme.text-tertiary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.gpu;
+            color: Theme.text-tertiary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+    }
+}
