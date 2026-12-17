@@ -32,6 +32,10 @@ export component ExportSheet inherits Rectangle {
     in property <bool> svg-holes;
     in property <bool> svg-labels: true;
     in property <string> svg-margin;
+    in property <string> svg-theme: "Light";
+    in property <bool> svg-crop: true;
+    in property <bool> svg-arrows;
+    in property <string> svg-zoom: "100%";
     in property <[SvgPartRow]> svg-parts;
     in property <string> svg-selection;
     // Viewport size in physical pixels; the default is twice that.
@@ -100,7 +104,7 @@ export component ExportSheet inherits Rectangle {
         }
 
         Rectangle {
-            width: root.svg-mode ? 860px : 380px;
+            width: root.svg-mode ? 1100px : 380px;
             height: layout.preferred-height;
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2 - 40px;
@@ -123,7 +127,7 @@ export component ExportSheet inherits Rectangle {
                     font-weight: 650;
                 }
                 Text {
-                    text: root.svg-mode ? "Vector top-view drawing. Click a part in the preview to select it, drag to move it. Changes affect the exported drawing only, not the 3D scene." : "The current view as a PNG, in pixels.";
+                    text: root.svg-mode ? "Vector top-view drawing. Click a part in the preview to select it, drag to move it. Scroll to zoom, drag empty paper to pan when zoomed. Changes affect the exported drawing only, not the 3D scene." : "The current view as a PNG, in pixels.";
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
                 }
@@ -155,8 +159,8 @@ export component ExportSheet inherits Rectangle {
                     spacing: 16px;
                     // Preview: click selects a part (or its label), drag moves it.
                     Rectangle {
-                        width: 520px;
-                        height: 440px;
+                        width: 740px;
+                        height: 520px;
                         background: #ffffff;
                         border-radius: Theme.radius-control;
                         clip: true;
@@ -167,6 +171,16 @@ export component ExportSheet inherits Rectangle {
                             height: parent.height;
                         }
                         TouchArea {
+                            scroll-event(e) => {
+                                if (e.delta-y > 0) {
+                                    root.svg-action("zoom:in");
+                                    return accept;
+                                } else if (e.delta-y < 0) {
+                                    root.svg-action("zoom:out");
+                                    return accept;
+                                }
+                                reject
+                            }
                             pointer-event(e) => {
                                 if (e.button == PointerEventButton.left) {
                                     if (e.kind == PointerEventKind.down) {
@@ -199,6 +213,20 @@ export component ExportSheet inherits Rectangle {
                             PillButton { label: "Margin −"; enabled: root.open; clicked => { root.svg-action("margin:-1"); } }
                             Text { text: root.svg-margin; color: Theme.text; font-size: 12px; vertical-alignment: center; }
                             PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("margin:1"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { label: "Theme: " + root.svg-theme; enabled: root.open; clicked => { root.svg-action("theme"); } }
+                            PillButton { label: root.svg-crop ? "Crop: Optics" : "Crop: Platform"; enabled: root.open; clicked => { root.svg-action("crop"); } }
+                            PillButton { label: root.svg-arrows ? "Arrows: On" : "Arrows: Off"; enabled: root.open; clicked => { root.svg-action("arrows"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "Zoom"; color: Theme.text-secondary; font-size: Theme.font-caption; vertical-alignment: center; }
+                            PillButton { label: "−"; enabled: root.open; clicked => { root.svg-action("zoom:out"); } }
+                            Text { text: root.svg-zoom; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                            PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("zoom:in"); } }
+                            PillButton { label: "Fit"; enabled: root.open; clicked => { root.svg-action("zoom:fit"); } }
                         }
                         Text { text: "Parts"; color: Theme.text-secondary; font-size: Theme.font-caption; }
                         Rectangle {

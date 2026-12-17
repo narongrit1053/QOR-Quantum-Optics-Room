@@ -383,6 +383,10 @@ export component AppWindow inherits Window {
     in property <bool> export-svg-holes;
     in property <bool> export-svg-labels;
     in property <string> export-svg-margin;
+    in property <string> export-svg-theme;
+    in property <bool> export-svg-crop;
+    in property <bool> export-svg-arrows;
+    in property <string> export-svg-zoom;
     in property <[SvgPartRow]> export-svg-parts;
     in property <string> export-svg-selection;
     callback export-svg();
@@ -2010,6 +2014,10 @@ export component AppWindow inherits Window {
             svg-holes: root.export-svg-holes;
             svg-labels: root.export-svg-labels;
             svg-margin: root.export-svg-margin;
+            svg-theme: root.export-svg-theme;
+            svg-crop: root.export-svg-crop;
+            svg-arrows: root.export-svg-arrows;
+            svg-zoom: root.export-svg-zoom;
             svg-parts: root.export-svg-parts;
             svg-selection: root.export-svg-selection;
             export-svg() => { root.export-svg(); }

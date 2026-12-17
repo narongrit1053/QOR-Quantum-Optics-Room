@@ -1,11 +1,12 @@
 {
- "version": 1,
+ "version": 2,
  "unit": "mm",
- "note": "Symbols are drawn with the beam entering from the left along +x. beam_axis says which part-local axis the symbol +x follows.",
+ "note": "Symbol origin = the part's optical port; +x = beam direction. bbox is [x0,y0,x1,y1] in symbol space. beam_axis says which part-local axis the symbol +x follows (+y: out through the port normal, -y: reflective parts). Sizes are real mm and are never rescaled to the footprint.",
  "symbols": [
   {
    "id": "laser",
    "name": "Laser head",
+   "family": "source",
    "kinds": [
     "source"
    ],
@@ -16,28 +17,139 @@
    "parts": [
     "generic:laser-head"
    ],
-   "size": [
-    60,
-    26
-   ],
-   "anchor": [
+   "beam_axis": "+y",
+   "bbox": [
+    -70,
+    -15,
     0,
-    0
+    15
+   ],
+   "size": [
+    70,
+    30
+   ]
+  },
+  {
+   "id": "plate-wave",
+   "name": "Wave plate",
+   "family": "plate",
+   "kinds": [
+    "hwp",
+    "qwp",
+    "waveplate"
+   ],
+   "generators": [
+    "waveplate"
+   ],
+   "parts": [
+    "generic:hwp-1in",
+    "generic:qwp-1in"
    ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -1.6,
+    -12.7,
+    1.6,
+    12.7
+   ],
+   "size": [
+    3.2,
+    25.4
+   ]
+  },
+  {
+   "id": "plate-pol",
+   "name": "Linear polarizer",
+   "family": "plate",
+   "kinds": [
+    "polarizer"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:polarizer-1in"
+   ],
+   "beam_axis": "+y",
+   "bbox": [
+    -1.6,
+    -12.7,
+    1.6,
+    12.7
+   ],
+   "size": [
+    3.2,
+    25.4
+   ]
+  },
+  {
+   "id": "plate-filter",
+   "name": "Filter",
+   "family": "plate",
+   "kinds": [
+    "filter"
+   ],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -1.6,
+    -12.7,
+    1.6,
+    12.7
+   ],
+   "size": [
+    3.2,
+    25.4
+   ]
+  },
+  {
+   "id": "plate-dichroic",
+   "name": "Dichroic mirror",
+   "family": "plate",
+   "kinds": [
+    "dichroic"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:dichroic-1in"
+   ],
+   "beam_axis": "-y",
+   "bbox": [
+    -1.6,
+    -12.7,
+    1.6,
+    12.7
+   ],
+   "size": [
+    3.2,
+    25.4
+   ]
+  },
+  {
+   "id": "plate-split",
+   "name": "Plate beamsplitter",
+   "family": "plate",
+   "kinds": [
+    "bs",
+    "splitter"
+   ],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -1.6,
+    -12.7,
+    1.6,
+    12.7
+   ],
+   "size": [
+    3.2,
+    25.4
    ]
   },
   {
    "id": "mirror",
-   "name": "Mirror",
+   "name": "Flat mirror",
+   "family": "mirror",
    "kinds": [
     "mirror"
    ],
@@ -47,156 +159,22 @@
     "generic:mirror-1in",
     "generic:mirror-2in"
    ],
-   "size": [
-    10,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "-y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      -1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "flip-mirror",
-   "name": "Flip mirror",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    14,
-    25.4
-   ],
-   "anchor": [
+   "bbox": [
     0,
-    0
-   ],
-   "beam_axis": "-y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "pass",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "dichroic",
-   "name": "Dichroic mirror",
-   "kinds": [
-    "dichroic"
-   ],
-   "generators": [],
-   "parts": [
-    "generic:dichroic-1in"
+    -12.7,
+    6,
+    12.7
    ],
    "size": [
-    10,
+    6,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "-y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "reflect",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "pass",
-     "dir": [
-      1,
-      0
-     ]
-    }
    ]
   },
   {
-   "id": "bs-plate",
-   "name": "Plate beam splitter",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    25.4,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "through",
-     "dir": [
-      1,
-      0
-     ]
-    },
-    {
-     "name": "reflect",
-     "dir": [
-      0,
-      -1
-     ]
-    }
-   ]
-  },
-  {
-   "id": "bs-cube",
-   "name": "Beam splitter cube",
+   "id": "cube-bs",
+   "name": "Beamsplitter cube",
+   "family": "cube",
    "kinds": [
     "bs",
     "splitter"
@@ -208,42 +186,22 @@
     "generic:bs-cube-0.5in",
     "generic:bs-cube-1in"
    ],
+   "beam_axis": "+y",
+   "bbox": [
+    -12.7,
+    -12.7,
+    12.7,
+    12.7
+   ],
    "size": [
     25.4,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "through",
-     "dir": [
-      1,
-      0
-     ]
-    },
-    {
-     "name": "reflect",
-     "dir": [
-      0,
-      -1
-     ]
-    }
    ]
   },
   {
-   "id": "pbs-cube",
-   "name": "Polarising beam splitter cube",
+   "id": "cube-pbs",
+   "name": "Polarizing beamsplitter cube",
+   "family": "cube",
    "kinds": [
     "pbs"
    ],
@@ -252,42 +210,22 @@
     "generic:pbs-cube-0.5in",
     "generic:pbs-cube-1in"
    ],
+   "beam_axis": "+y",
+   "bbox": [
+    -12.7,
+    -12.7,
+    12.7,
+    12.7
+   ],
    "size": [
     25.4,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "p-through",
-     "dir": [
-      1,
-      0
-     ]
-    },
-    {
-     "name": "s-reflect",
-     "dir": [
-      0,
-      -1
-     ]
-    }
    ]
   },
   {
    "id": "lens-convex",
-   "name": "Convex lens (biconvex)",
+   "name": "Lens, biconvex (f > 0)",
+   "family": "lens",
    "kinds": [
     "lens"
    ],
@@ -299,558 +237,117 @@
     "generic:lens-1in",
     "generic:lens-2in"
    ],
+   "beam_axis": "+y",
+   "bbox": [
+    -3,
+    -12.7,
+    3,
+    12.7
+   ],
    "size": [
     6,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
    ]
   },
   {
    "id": "lens-concave",
-   "name": "Concave lens (biconcave)",
+   "name": "Lens, biconcave (f < 0)",
+   "family": "lens",
    "kinds": [],
    "generators": [],
    "parts": [],
-   "size": [
-    6,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -4,
+    -12.7,
+    4,
+    12.7
+   ],
+   "size": [
+    8,
+    25.4
    ]
   },
   {
    "id": "lens-plano-convex",
-   "name": "Plano-convex lens",
+   "name": "Lens, plano-convex (curved side faces the beam)",
+   "family": "lens",
    "kinds": [],
    "generators": [],
    "parts": [],
-   "size": [
-    6,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -2.5,
+    -12.7,
+    3,
+    12.7
+   ],
+   "size": [
+    5.5,
+    25.4
    ]
   },
   {
    "id": "lens-plano-concave",
-   "name": "Plano-concave lens",
+   "name": "Lens, plano-concave (curved side faces the beam)",
+   "family": "lens",
    "kinds": [],
    "generators": [],
    "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -3,
+    -12.7,
+    3,
+    12.7
+   ],
    "size": [
     6,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
    ]
   },
   {
    "id": "lens-meniscus-convex",
-   "name": "Positive meniscus lens",
+   "name": "Lens, positive meniscus",
+   "family": "lens",
    "kinds": [],
    "generators": [],
    "parts": [],
-   "size": [
-    8,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -3.5,
+    -12.7,
+    3.5,
+    12.7
+   ],
+   "size": [
+    7.0,
+    25.4
    ]
   },
   {
    "id": "lens-meniscus-concave",
-   "name": "Negative meniscus lens",
+   "name": "Lens, negative meniscus",
+   "family": "lens",
    "kinds": [],
    "generators": [],
    "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -2.5,
+    -12.7,
+    3,
+    12.7
+   ],
    "size": [
-    8,
+    5.5,
     25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
    ]
   },
   {
-   "id": "objective",
-   "name": "Microscope objective",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    30,
-    18
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "hwp",
-   "name": "Half-wave plate",
-   "kinds": [
-    "hwp"
-   ],
-   "generators": [],
-   "parts": [
-    "generic:hwp-1in"
-   ],
-   "size": [
-    5,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "qwp",
-   "name": "Quarter-wave plate",
-   "kinds": [
-    "qwp"
-   ],
-   "generators": [],
-   "parts": [
-    "generic:qwp-1in"
-   ],
-   "size": [
-    5,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "polarizer",
-   "name": "Polariser",
-   "kinds": [
-    "polarizer"
-   ],
-   "generators": [],
-   "parts": [
-    "generic:polarizer-1in"
-   ],
-   "size": [
-    6,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "nd-filter",
-   "name": "ND filter",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    5,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "bandpass-filter",
-   "name": "Bandpass filter",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    6,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "iris",
-   "name": "Iris diaphragm",
-   "kinds": [],
-   "generators": [
-    "iris"
-   ],
-   "parts": [],
-   "size": [
-    8,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "pinhole",
-   "name": "Pinhole",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    5,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "beam-dump",
-   "name": "Beam dump",
-   "kinds": [
-    "dump"
-   ],
-   "generators": [
-    "beam_dump"
-   ],
-   "parts": [],
-   "size": [
-    20,
-    20
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "prism",
-   "name": "Prism",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    25.4,
-    22
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "grating",
-   "name": "Diffraction grating",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    10,
-    25.4
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "-y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      -1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "aom",
-   "name": "Acousto-optic modulator",
+   "id": "box-aom",
+   "name": "Acousto-optic modulator (AOM)",
+   "family": "box",
    "kinds": [
     "aom"
    ],
@@ -859,35 +356,22 @@
     "generic:aom",
     "generic:aom-first-order"
    ],
-   "size": [
-    30,
-    28
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -30,
+    -15,
+    30,
+    21
+   ],
+   "size": [
+    60,
+    36
    ]
   },
   {
-   "id": "eom",
-   "name": "Electro-optic modulator",
+   "id": "box-eom",
+   "name": "Electro-optic modulator (EOM)",
+   "family": "box",
    "kinds": [
     "eom"
    ],
@@ -895,35 +379,45 @@
    "parts": [
     "generic:eom"
    ],
-   "size": [
-    30,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -30,
+    -12,
+    30,
+    12
+   ],
+   "size": [
+    60,
+    24
    ]
   },
   {
-   "id": "crystal",
+   "id": "box-iso",
+   "name": "Optical (Faraday) isolator",
+   "family": "box",
+   "kinds": [
+    "isolator"
+   ],
+   "generators": [],
+   "parts": [
+    "generic:isolator"
+   ],
+   "beam_axis": "+y",
+   "bbox": [
+    -30,
+    -14,
+    30,
+    14
+   ],
+   "size": [
+    60,
+    28
+   ]
+  },
+  {
+   "id": "box-crystal",
    "name": "Nonlinear crystal in oven",
+   "family": "box",
    "kinds": [
     "crystal"
    ],
@@ -933,71 +427,110 @@
    "parts": [
     "generic:crystal-oven"
    ],
-   "size": [
-    36,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+   "bbox": [
+    -30,
+    -18,
+    30,
+    18
+   ],
+   "size": [
+    60,
+    36
    ]
   },
   {
-   "id": "isolator",
-   "name": "Optical isolator",
+   "id": "box-cell",
+   "name": "Vapour cell",
+   "family": "box",
    "kinds": [
-    "isolator"
+    "cell"
    ],
    "generators": [],
-   "parts": [
-    "generic:isolator"
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -25,
+    -10,
+    25,
+    10
    ],
    "size": [
-    40,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+    50,
+    20
    ]
   },
   {
-   "id": "fiber-coupler",
-   "name": "Fibre coupler",
+   "id": "detector-pd",
+   "name": "Photodetector (amplified)",
+   "family": "detector",
+   "kinds": [
+    "detector"
+   ],
+   "generators": [
+    "photodiode"
+   ],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -29,
+    25,
+    29
+   ],
+   "size": [
+    25,
+    58
+   ]
+  },
+  {
+   "id": "detector-spcm",
+   "name": "Single-photon counter (SPCM)",
+   "family": "detector",
+   "kinds": [],
+   "generators": [
+    "spcm"
+   ],
+   "parts": [
+    "generic:spcm"
+   ],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -13,
+    53,
+    13
+   ],
+   "size": [
+    53,
+    26
+   ]
+  },
+  {
+   "id": "detector-cam",
+   "name": "Camera",
+   "family": "detector",
+   "kinds": [],
+   "generators": [
+    "camera"
+   ],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -7,
+    -17,
+    42,
+    17
+   ],
+   "size": [
+    49,
+    34
+   ]
+  },
+  {
+   "id": "coupler",
+   "name": "Fibre port (collimator)",
+   "family": "coupler",
    "kinds": [
     "fiber"
    ],
@@ -1007,268 +540,123 @@
    "parts": [
     "generic:fiber-output"
    ],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -6.5,
+    42,
+    6.5
+   ],
    "size": [
-    36,
+    42,
+    13.0
+   ]
+  },
+  {
+   "id": "aperture",
+   "name": "Iris diaphragm",
+   "family": "aperture",
+   "kinds": [
+    "iris"
+   ],
+   "generators": [
+    "iris"
+   ],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -1.5,
+    -14,
+    1.5,
     14
    ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "fiber",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "fiber-cable",
-   "name": "Optical fibre",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
    "size": [
-    44,
-    12
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+    3.0,
+    28
    ]
   },
   {
-   "id": "photodiode",
-   "name": "Photodiode",
+   "id": "block",
+   "name": "Beam block",
+   "family": "block",
    "kinds": [
-    "detector"
+    "dump"
    ],
    "generators": [
-    "photodiode"
+    "beam_dump"
    ],
    "parts": [],
-   "size": [
-    20,
-    20
-   ],
-   "anchor": [
-    0,
-    0
-   ],
    "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    }
+   "bbox": [
+    0,
+    -15,
+    30,
+    15
+   ],
+   "size": [
+    30,
+    30
    ]
   },
   {
-   "id": "spcm",
-   "name": "Single-photon counting module",
-   "kinds": [],
-   "generators": [
-    "spcm"
+   "id": "prism",
+   "name": "Prism",
+   "family": "dispersive",
+   "kinds": [
+    "prism"
    ],
-   "parts": [
-    "generic:spcm"
-   ],
-   "size": [
-    28,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "camera",
-   "name": "Camera",
-   "kinds": [],
-   "generators": [
-    "camera"
-   ],
+   "generators": [],
    "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -12.7,
+    -12,
+    12.7,
+    10
+   ],
    "size": [
-    28,
+    25.4,
     22
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    }
    ]
   },
   {
-   "id": "spectrometer",
-   "name": "Spectrometer",
-   "kinds": [],
+   "id": "grating",
+   "name": "Diffraction grating",
+   "family": "dispersive",
+   "kinds": [
+    "grating"
+   ],
    "generators": [],
    "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    -2.2,
+    -12.7,
+    5,
+    12.7
+   ],
    "size": [
-    40,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    }
+    7.2,
+    25.4
    ]
   },
   {
-   "id": "shutter",
-   "name": "Shutter",
+   "id": "mirror-concave",
+   "name": "Curved (concave) mirror",
+   "family": "mirror",
    "kinds": [],
    "generators": [],
    "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    -2.07,
+    -12.7,
+    4.43,
+    12.7
+   ],
    "size": [
-    16,
-    20
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "cavity",
-   "name": "Fabry-Perot cavity",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    44,
-    26
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
-   ]
-  },
-  {
-   "id": "vapor-cell",
-   "name": "Vapour cell",
-   "kinds": [],
-   "generators": [],
-   "parts": [],
-   "size": [
-    36,
-    24
-   ],
-   "anchor": [
-    0,
-    0
-   ],
-   "beam_axis": "+y",
-   "ports": [
-    {
-     "name": "in",
-     "dir": [
-      -1,
-      0
-     ]
-    },
-    {
-     "name": "out",
-     "dir": [
-      1,
-      0
-     ]
-    }
+    6.5,
+    25.4
    ]
   }
  ]

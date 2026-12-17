@@ -68,6 +68,17 @@ impl Default for PartExport {
     }
 }
 
+/// Colour scheme of the exported SVG.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SvgTheme {
+    #[default]
+    Light,
+    Dark,
+    /// Black ink on white, no colour: for print.
+    BlackWhite,
+}
+
 /// Settings of the top-view SVG export, saved with the project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,12 +89,17 @@ pub struct SvgExport {
     pub labels: bool,
     /// Page margin as a percentage of the drawing size.
     pub margin_pct: f64,
+    pub theme: SvgTheme,
+    /// Fit the page to the optics (parts and beams on the path), not the whole platform.
+    pub crop: bool,
+    /// Draw an arrowhead on each beam.
+    pub arrows: bool,
     pub parts: Vec<PartExport>,
 }
 
 impl Default for SvgExport {
     fn default() -> Self {
-        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, parts: Vec::new() }
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new() }
     }
 }
 

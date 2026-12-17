@@ -15,13 +15,11 @@ macro_rules! symbol_files {
 
 /// `(id, svg file)` of every symbol. Keep in step with `manifest.json` (a test checks it).
 const FILES: &[(&str, &str)] = symbol_files!(
-    "laser", "mirror", "flip-mirror", "dichroic", "bs-plate", "bs-cube",
-    "pbs-cube", "lens-convex", "lens-concave", "lens-plano-convex", "lens-plano-concave",
-    "lens-meniscus-convex", "lens-meniscus-concave", "objective", "hwp", "qwp",
-    "polarizer", "nd-filter", "bandpass-filter", "iris", "pinhole", "beam-dump",
-    "prism", "grating", "aom", "eom", "crystal", "isolator",
-    "fiber-coupler", "fiber-cable", "photodiode", "spcm", "camera", "spectrometer",
-    "shutter", "cavity", "vapor-cell"
+    "laser", "mirror", "mirror-concave", "plate-dichroic", "plate-split", "plate-wave", "plate-pol",
+    "plate-filter", "cube-bs", "cube-pbs", "lens-convex", "lens-concave", "lens-plano-convex",
+    "lens-plano-concave", "lens-meniscus-convex", "lens-meniscus-concave", "aperture", "block",
+    "prism", "grating", "box-aom", "box-eom", "box-crystal", "box-iso", "box-cell", "coupler",
+    "detector-pd", "detector-spcm", "detector-cam"
 );
 
 #[derive(Debug, Deserialize)]
@@ -40,11 +38,12 @@ struct Entry {
     #[serde(default)]
     parts: Vec<String>,
     size: [f64; 2],
+    bbox: [f64; 4],
     beam_axis: String,
 }
 
-/// One symbol: nominal size in mm (width along the beam, height across it), drawn centred on the
-/// optical axis with the beam entering from the left.
+/// One symbol in real mm. Its origin is the part's optical port, +x is the beam direction and
+/// `bbox` is the drawing's box `[x0, y0, x1, y1]` around that origin.
 #[derive(Debug)]
 pub struct Symbol {
     pub id: String,
@@ -53,6 +52,7 @@ pub struct Symbol {
     pub generators: Vec<String>,
     pub parts: Vec<String>,
     pub size: [f64; 2],
+    pub bbox: [f64; 4],
     /// The symbol's +x follows the part's -Y axis (mirrors and other reflective parts).
     pub reversed: bool,
     /// The drawing inside the root `<svg>`.
@@ -80,6 +80,7 @@ pub fn symbols() -> &'static [Symbol] {
                     generators: e.generators,
                     parts: e.parts,
                     size: e.size,
+                    bbox: e.bbox,
                 })
             })
             .collect()
@@ -114,7 +115,8 @@ pub fn lens_shape(name: &str, shape: Option<&str>, focal_mm: Option<f64>) -> &'s
 
 /// The best symbol for a part, or `None` (the export then draws its outline).
 /// Order: exact part id, then generator, then kind. A lens part gets the drawing for its
-/// `lens` shape (see [`lens_shape`]); `None` keeps the matched symbol.
+/// `lens` shape (see [`lens_shape`]) and a concave mirror its own drawing; `None` keeps the
+/// matched symbol.
 pub fn symbol_for(part_id: &str, kind: Option<&str>, generator: Option<&str>, lens: Option<&str>) -> Option<&'static Symbol> {
     let score = |s: &Symbol| -> u8 {
         if s.parts.iter().any(|p| p == part_id) {
@@ -130,6 +132,7 @@ pub fn symbol_for(part_id: &str, kind: Option<&str>, generator: Option<&str>, le
     let best = symbols().iter().map(|s| (score(s), s)).filter(|(n, _)| *n > 0).reduce(|a, b| if b.0 > a.0 { b } else { a })?.1;
     match lens {
         Some(shape) if best.id == "lens-convex" => symbol(&format!("lens-{shape}")).or(Some(best)),
+        Some("concave") if best.id == "mirror" => symbol("mirror-concave").or(Some(best)),
         _ => Some(best),
     }
 }
@@ -141,16 +144,15 @@ mod tests {
     #[test]
     fn every_manifest_entry_has_a_valid_file() {
         let manifest: Manifest = serde_json::from_str(MANIFEST).unwrap();
-        assert!(manifest.symbols.len() >= 30);
+        assert_eq!(manifest.symbols.len(), 29);
         assert_eq!(symbols().len(), manifest.symbols.len(), "a manifest id has no embedded file");
         for s in symbols() {
             assert!(s.size[0] > 0.0 && s.size[1] > 0.0, "{} has no size", s.id);
+            let [x0, y0, x1, y1] = s.bbox;
+            assert!((x1 - x0 - s.size[0]).abs() < 0.01 && (y1 - y0 - s.size[1]).abs() < 0.01, "{}: bbox and size differ", s.id);
             assert!(s.inner.starts_with(&format!("<g id=\"{}\"", s.id)), "{}: root group id", s.id);
-            for banned in ["<text", "href", "<script", "<image", "<defs"] {
-                assert!(!s.inner.contains(banned), "{} contains {banned}", s.id);
-            }
-            // Colour comes from `currentColor`; a fixed colour could not be recoloured.
-            for banned in ["rgb(", "stroke-width"] {
+            // The words are outlined paths (Inter Bold, OFL): no live text, nothing external.
+            for banned in ["<text", "href", "<script", "<image", "<defs", "rgb(", "stroke-width"] {
                 assert!(!s.inner.contains(banned), "{} contains {banned}", s.id);
             }
         }
@@ -160,16 +162,35 @@ mod tests {
     }
 
     #[test]
+    fn every_symbol_is_reachable_from_a_part() {
+        for s in symbols() {
+            let by_part = s.parts.first().and_then(|p| symbol_for(p, None, None, None));
+            let by_kind = s.kinds.first().and_then(|k| symbol_for("x:any", Some(k), s.generators.first().map(String::as_str), None));
+            let by_gen = s.generators.first().and_then(|g| symbol_for("x:any", None, Some(g), None));
+            let by_shape = s.id.strip_prefix("lens-").and_then(|shape| symbol_for("generic:lens-1in", Some("lens"), Some("lens"), Some(shape)));
+            let concave_mirror = (s.id == "mirror-concave").then(|| symbol_for("generic:mirror-1in", Some("mirror"), None, Some("concave"))).flatten();
+            let found = [by_part, by_kind, by_gen, by_shape, concave_mirror].into_iter().flatten().any(|f| f.id == s.id);
+            assert!(found, "no part reaches the symbol {}", s.id);
+        }
+    }
+
+    #[test]
     fn lookup_prefers_part_id_then_generator_then_kind() {
         let id = |p, k, g| symbol_for(p, k, g, None).map(|s| s.id.as_str());
-        assert_eq!(id("generic:aom", Some("modulator"), Some("modulator_box")), Some("aom"));
-        assert_eq!(id("generic:eom", Some("modulator"), Some("modulator_box")), Some("eom"));
-        assert_eq!(id("generic:bs-cube-1in", Some("bs"), Some("cube")), Some("bs-cube"));
-        assert_eq!(id("x:pbs", Some("pbs"), Some("cube")), Some("pbs-cube"));
-        assert_eq!(id("x:spcm", Some("detector"), Some("spcm")), Some("spcm"));
-        assert_eq!(id("x:pd", Some("detector"), Some("photodiode")), Some("photodiode"));
+        assert_eq!(id("generic:aom", Some("modulator"), Some("modulator_box")), Some("box-aom"));
+        assert_eq!(id("generic:eom", Some("modulator"), Some("modulator_box")), Some("box-eom"));
+        assert_eq!(id("generic:bs-cube-1in", Some("bs"), Some("cube")), Some("cube-bs"));
+        assert_eq!(id("x:plate-bs", Some("bs"), Some("mirror")), Some("plate-split"));
+        assert_eq!(id("x:pbs", Some("pbs"), Some("cube")), Some("cube-pbs"));
+        assert_eq!(id("x:spcm", Some("detector"), Some("spcm")), Some("detector-spcm"));
+        assert_eq!(id("x:cam", Some("detector"), Some("camera")), Some("detector-cam"));
+        assert_eq!(id("x:pd", Some("detector"), Some("photodiode")), Some("detector-pd"));
         assert_eq!(id("x:m", Some("mirror"), None), Some("mirror"));
-        assert_eq!(id("x:iris", Some("iris"), Some("iris")), Some("iris"));
+        assert_eq!(id("x:iris", Some("iris"), Some("iris")), Some("aperture"));
+        assert_eq!(id("x:dump", Some("dump"), Some("beam_dump")), Some("block"));
+        assert_eq!(id("x:hwp", Some("hwp"), Some("waveplate")), Some("plate-wave"));
+        assert_eq!(symbol_for("x:cm", Some("mirror"), None, Some("concave")).map(|s| s.id.as_str()), Some("mirror-concave"));
+        assert_eq!(symbol_for("x:m", Some("mirror"), None, Some("convex")).map(|s| s.id.as_str()), Some("mirror"));
         let lens = |shape| symbol_for("generic:lens-1in", Some("lens"), Some("lens"), Some(shape)).map(|s| s.id.as_str());
         for shape in ["convex", "concave", "plano-convex", "plano-concave", "meniscus-convex", "meniscus-concave"] {
             let want = symbol(&format!("lens-{shape}")).expect("a symbol for every lens shape");
