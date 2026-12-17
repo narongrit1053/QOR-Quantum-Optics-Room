@@ -1,5 +1,7 @@
 # Catalog database and in-app Thorlabs update
 
+> **Superseded in part (v0.0.19):** the update now uses 1,000-item pages and takes about 20 min (commit 3397132), and the newest source wins over a JSON file (commit 041fcf4). See `catalog/README.md` for current behaviour.
+
 Status: draft for approval, 2026-11-21.
 
 ## Why

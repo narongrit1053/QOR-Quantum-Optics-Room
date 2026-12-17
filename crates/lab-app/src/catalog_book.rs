@@ -25,6 +25,8 @@ const THUMB_PX: u32 = 128;
 /// Decoded thumbnails kept per session (about 64 KB each); the cache restarts past this.
 const THUMBS_MAX: usize = 1000;
 /// How often decoded thumbnails reach the rows.
+/// Pause after each thumbnail download.
+const THUMB_GAP: Duration = Duration::from_millis(250);
 const THUMB_BATCH: Duration = Duration::from_millis(200);
 const START_FAILED: &str =
     "Update stopped: another LabSetup window is updating, or the update folder is not writable. Press Update to continue.";
@@ -232,6 +234,8 @@ fn fetch_thumbs(items: &[BookItem]) {
                 .and_then(|_| crate::import_url::require_https(&url))
                 .and_then(|_| crate::import_url::curl(&["--", &url], None))
                 .and_then(|bytes| std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string()))
+                // A short pause between downloads, to go easy on the image server.
+                .inspect(|_| std::thread::sleep(THUMB_GAP))
         };
         match downloaded.and_then(|_| small_pixels(&path)) {
             Ok(pixels) => DECODED.lock().unwrap().push((part, pixels)),

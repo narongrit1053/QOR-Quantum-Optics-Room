@@ -5,7 +5,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lab_catalog::db::{CatalogDb, UpdateError};
@@ -14,6 +13,8 @@ use lab_catalog::thorlabs::{self, Planner, EXCLUDE, GRAPHQL_URL, SECTIONS, SMALL
 const GAP_S: i64 = 30; // robots.txt Crawl-delay
 const RETRY_WAIT_S: u64 = 60;
 const TRIES: usize = 3;
+/// Hard ceiling per update run; a normal full update needs about 35 to 45.
+const MAX_REQUESTS: usize = 300;
 const CACHE_MAX_AGE_S: i64 = 7 * 86_400;
 const LOCK_STALE_S: i64 = 5 * 60;
 const TICK: Duration = Duration::from_millis(250);
@@ -106,6 +107,7 @@ fn run(dir: &Path, on_event: &dyn Fn(UpdateEvent)) -> Result<usize, Halt> {
 
     db.stage_begin().map_err(generic)?;
     let mut planner = Planner::new(&SECTIONS, db.second_level_counts());
+    let mut sent = 0;
     while let Some(req) = planner.next() {
         if CANCEL.load(Ordering::SeqCst) {
             return Err(Halt::Cancelled);
@@ -115,14 +117,20 @@ fn run(dir: &Path, on_event: &dyn Fn(UpdateEvent)) -> Result<usize, Halt> {
         let file = dir.join(thorlabs::cache_name(&req.query, req.offset));
         let (json, fresh) = match fs::read_to_string(&file) {
             Ok(json) => (json, false),
-            Err(_) => match fetch(dir, &db, &thorlabs::request_body(&req.query, req.offset, req.page_size), if large { 1 } else { TRIES }) {
-                Ok(json) => (json, true),
-                Err(Halt::Stop(_)) if large => {
-                    planner.use_small_pages();
-                    continue;
+            Err(_) if sent >= MAX_REQUESTS => {
+                return Err(Halt::Stop(format!("Update stopped after {MAX_REQUESTS} requests. The old parts are kept.")));
+            }
+            Err(_) => {
+                sent += 1;
+                match fetch(dir, &db, &thorlabs::request_body(&req.query, req.offset, req.page_size), if large { 1 } else { TRIES }) {
+                    Ok(json) => (json, true),
+                    Err(Halt::Stop(_)) if large => {
+                        planner.use_small_pages();
+                        continue;
+                    }
+                    Err(halt) => return Err(halt),
                 }
-                Err(halt) => return Err(halt),
-            },
+            }
         };
         let page = match thorlabs::parse_page(&json, &req.section, &EXCLUDE) {
             Ok(page) => page,
@@ -180,22 +188,14 @@ fn fetch(dir: &Path, db: &CatalogDb, body: &str, tries: usize) -> Result<String,
     Err(generic(error))
 }
 
-/// Runs curl on its own thread so Cancel need not wait up to 120 s for it; a cancelled request is
-/// left to finish and its result dropped.
+/// Runs one request; Cancel kills curl at once.
 fn curl_or_cancel(body: String) -> Result<Result<Vec<u8>, String>, Halt> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let args = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", GRAPHQL_URL];
-        let _ = tx.send(crate::import_url::curl(&args, Some(&body)));
-    });
-    loop {
-        match rx.recv_timeout(TICK) {
-            Ok(result) => return Ok(result),
-            Err(RecvTimeoutError::Timeout) if CANCEL.load(Ordering::SeqCst) => return Err(Halt::Cancelled),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(Err("the download stopped unexpectedly".into())),
-        }
+    let args = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", GRAPHQL_URL];
+    let result = crate::import_url::curl_or_cancel(&args, Some(&body), &CANCEL);
+    if CANCEL.load(Ordering::SeqCst) {
+        return Err(Halt::Cancelled);
     }
+    Ok(result)
 }
 
 fn sleep_or_cancel(secs: u64) -> Result<(), Halt> {

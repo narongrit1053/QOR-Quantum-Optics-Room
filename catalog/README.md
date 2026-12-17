@@ -6,12 +6,12 @@ To use a catalog, copy it to `%APPDATA%\LabSetup\catalogs\` (the **Open catalogs
 
 ## In the app
 
-**Update catalog** in the Catalog window does the same as the script below, in the background: the same three sections, the same exclusions, one request per 30 s. A full update takes one to two hours. Keep working meanwhile.
+**Update catalog** in the Catalog window does the same as the script below, in the background: the same three sections, the same exclusions, one request per 30 s, up to 1,000 parts per request. A full update takes about 17 to 23 min; the window shows the request count and the time left. Keep working meanwhile.
 
 - **Cancel** keeps the progress for up to 7 days. Press **Update catalog** again to resume. Progress is cached in `%LOCALAPPDATA%\LabSetup\catalog-update\`.
 - The update refuses a big drop: if a section comes back empty or with fewer than 70% of its last count, the old parts are kept.
-- Updated parts include thumbnail links. The window downloads thumbnails as they are shown and caches them in `%LOCALAPPDATA%\LabSetup\thumbs\`. They are for your own viewing only.
-- A JSON file's entry wins over an updated entry for the same part. A `thorlabs.json` you copied into the catalogs folder therefore overrides the update. The window then shows a hint naming the file; remove the file after your first update.
+- Updated parts include thumbnail links. The window downloads the thumbnails of the listed parts (up to 500), one at a time, and caches them in `%LOCALAPPDATA%\LabSetup\thumbs\` with a small 128 px copy next to each. They are for your own viewing only.
+- A finished update wins over a JSON file's entry for the same part when the update is newer than the file; otherwise the file wins. This applies to every JSON file, including your own extras: re-save a file to make its entries win again.
 
 At startup LabSetup imports the `*.json` files in the catalogs folder into a local database, `%LOCALAPPDATA%\LabSetup\catalog.sqlite`. The database is a cache you can delete: it costs one re-import, plus one update to get the updated Thorlabs parts back.
 
@@ -44,10 +44,10 @@ Checked 2026-11-20 on thorlabs.com:
 
 | Source | What it says | What it means for you |
 |---|---|---|
-| `robots.txt` | `Crawl-delay: 30`; `Disallow: /search`; `Disallow: /*.step$`, `/*.zip$`, `/*.dxf$` | Automated tools must wait 30 s between requests (the script does), must not use the site search pages, and must not fetch STEP, ZIP or DXF files. The script reads only `/graphql`, at one request per 30 s, and never downloads a STEP file. |
+| `robots.txt` | `Crawl-delay: 30`; `Disallow: /search`; `Disallow: /*.step$`, `/*.zip$`, `/*.dxf$` | Automated tools must wait 30 s between requests (the script does), must not use the site search pages, and must not fetch STEP, ZIP or DXF files. The script and **Update catalog** read only `/graphql`, at one request per 30 s. Neither downloads STEP files. |
 | [Legal → Copyright](https://www.thorlabs.com/legal) | Site texts, images, photos, videos and graphics are copyrighted; reproduction, editing or distribution without permission is prohibited. | The catalog holds part numbers, short titles, categories and links, for your own use. Don't publish or share the file, and don't add images or long product texts. Ask Thorlabs first if you want more. |
 
-The script stores `step` and `cad_pdf` links but downloads nothing. Download each STEP file yourself (LabSetup's download list, or product page → CAD → **Step**), then import it with **Import STEP…** or **Import Folder into Library…**.
+The script stores `step` and `cad_pdf` links but downloads nothing. **Download & import** in the Catalog window fetches the STEP file of each part you picked, one at a time, into `%LOCALAPPDATA%\LabSetup\downloads\`, for your own use only. You can also download a STEP file yourself (product page → CAD → **Step**) and import it with **Import STEP…** or **Import Folder into Library…**.
 
 ## Before you use the file
 

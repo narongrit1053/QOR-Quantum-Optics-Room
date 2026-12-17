@@ -96,7 +96,7 @@ pub fn step_url_from_graphql(json: &str, part: &str) -> Result<String, String> {
 
 fn curl_command() -> Command {
     let mut cmd = Command::new(CURL);
-    cmd.args(["-sSfL", "--max-time", "120", "-A", "Mozilla/5.0 LabSetup"]);
+    cmd.args(["-sSfL", "--max-time", "120", "-A", concat!("LabSetup/", env!("CARGO_PKG_VERSION"))]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -106,6 +106,11 @@ fn curl_command() -> Command {
 }
 
 pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String> {
+    curl_or_cancel(args, stdin, &NO_CANCEL)
+}
+
+/// [`curl`] that kills curl and returns "Cancelled." once `cancel` is set.
+pub(crate) fn curl_or_cancel(args: &[&str], stdin: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let mut cmd = curl_command();
     cmd.args(args);
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -115,11 +120,32 @@ pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let _ = pipe.write_all(text.as_bytes());
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("Download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    // Read on threads, so a full pipe never blocks curl while we poll for Cancel.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.map(|mut p| p.read_to_end(&mut bytes));
+            bytes
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Cancelled.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if !status.success() {
+        return Err(format!("Download failed: {}", String::from_utf8_lossy(&err).trim()));
     }
-    Ok(out.stdout)
+    Ok(out)
 }
 
 /// Downloads `url` to `target`; kills curl and returns "Cancelled." once `cancel` is set.
@@ -248,6 +274,15 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(curl_to_file("https://10.255.255.1/x.step", &target, &cancel), Err("Cancelled.".into()));
         assert!(started.elapsed().as_secs() < 5 && !target.exists());
+    }
+
+    #[test]
+    fn cancelled_request_kills_curl() {
+        let cancel = AtomicBool::new(true);
+        let started = std::time::Instant::now();
+        let args = ["-X", "POST", "--data-binary", "@-", "https://10.255.255.1/graphql"];
+        assert_eq!(curl_or_cancel(&args, Some("{}"), &cancel), Err("Cancelled.".into()));
+        assert!(started.elapsed().as_secs() < 5);
     }
 
     #[test]

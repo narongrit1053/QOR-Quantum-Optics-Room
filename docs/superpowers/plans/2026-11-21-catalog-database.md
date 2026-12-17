@@ -1,5 +1,7 @@
 # Catalog Database and In-App Thorlabs Update Implementation Plan
 
+> **Superseded in part (v0.0.19):** the update now uses 1,000-item pages and takes about 20 min (commit 3397132), and the newest source wins over a JSON file (commit 041fcf4). See `catalog/README.md` for current behaviour.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the in-memory JSON catalog with a local SQLite database that opens instantly, and add an
