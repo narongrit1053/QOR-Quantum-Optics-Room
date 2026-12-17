@@ -243,6 +243,8 @@ struct ScenePart {
     /// Direction the symbol's +x takes on the page, radians.
     angle: f64,
     optical: bool,
+    /// For a base, post or mount: the optic in its stack, whose move and hide it follows.
+    holds: Option<NodeId>,
     symbol: Option<&'static Symbol>,
     /// Port-to-port length (mm) a stretching symbol (the cavity) is drawn at.
     length: Option<f64>,
@@ -557,6 +559,7 @@ impl SvgScene {
                 origin,
                 angle,
                 optical: !ports.is_empty(),
+                holds: None,
                 symbol,
                 length,
                 tag: String::new(),
@@ -602,7 +605,26 @@ impl SvgScene {
                 [from.or(Some(s.source)), s.hit.as_ref().map(|h| h.0).or(s.blocked)]
             })
             .collect();
+        // A stack (base, post, mount, optic) follows its optic: linked by node parents, else by a
+        // group, else by name ("M1 · mount" holds "M1").
+        let group = |id| doc.group_of(id).map(|g| g.id);
+        let optics: Vec<(NodeId, NodeId, String)> = parts.iter().filter(|p| p.optical).map(|p| (p.id, doc.chain_root(p.id), p.name.clone())).collect();
+        for p in parts.iter_mut().filter(|p| !p.optical) {
+            let root = doc.chain_root(p.id);
+            let owner = p.name.split_once(" · ").map(|(o, _)| o);
+            p.holds = optics
+                .iter()
+                .find(|(_, r, _)| *r == root)
+                .or_else(|| optics.iter().find(|(id, ..)| group(*id).is_some() && group(*id) == group(p.id)))
+                .or_else(|| optics.iter().find(|(.., name)| Some(name.as_str()) == owner))
+                .map(|(id, ..)| *id);
+        }
         Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams, beam_parts }
+    }
+
+    /// The part a click on `id` moves: the optic a holder carries, else the part itself.
+    pub fn optic_for(&self, id: NodeId) -> NodeId {
+        self.parts.iter().find(|p| p.id == id).and_then(|p| p.holds).unwrap_or(id)
     }
 
     /// The parts the panel lists: those on the optical path.
@@ -636,12 +658,22 @@ impl SvgScene {
     pub fn render(&self, options: &SvgOptions) -> Rendered {
         let pal = palette(options.theme);
         let neutral = |id| PartExport::new(id);
-        let adj_of = |id: NodeId| options.parts.iter().find(|a| a.id == id).cloned().unwrap_or_else(|| neutral(id));
+        let own = |id: NodeId| options.parts.iter().find(|a| a.id == id).cloned();
+        // A holder without its own adjustment moves and hides with its optic (no turn: it has no symbol).
+        let adj_of = |p: &ScenePart| {
+            own(p.id).unwrap_or_else(|| {
+                let mut a = neutral(p.id);
+                if let Some(o) = p.holds.and_then(own) {
+                    (a.dx, a.dy, a.hidden) = (o.dx, o.dy, o.hidden);
+                }
+                a
+            })
+        };
         // The polygon each visible part covers on the page, after its adjustment. A symbol keeps
         // its real size (times the part's own scale) around its port.
         let mut shown: Vec<(&ScenePart, PartExport, Vec<DVec2>)> = Vec::new();
         for p in &self.parts {
-            let a = adj_of(p.id);
+            let a = adj_of(p);
             if a.hidden {
                 continue;
             }
@@ -1161,12 +1193,30 @@ mod tests {
         assert_ne!(moved_label.svg, base.svg, "dragging the label changes it");
         let hidden = adj(&|a| a.hidden = true);
         assert!(!hidden.svg.contains(">M1<") && base.svg.contains(">M1<"), "a hidden part loses its label too");
-        assert_eq!(hidden.hits.len() + 1, base.hits.len());
+        let stack = scene.parts.iter().filter(|p| p.id == m1 || p.holds == Some(m1)).count();
+        assert_eq!(hidden.hits.len() + stack, base.hits.len(), "its mount and post hide with it");
         assert!(doc.content_eq(&before), "the document never changes");
         // The same adjustments work on the real outline.
         let mut a = PartExport::new(m1);
         a.dx = 30.0;
         assert_ne!(scene.render(&SvgOptions { parts: vec![a], ..Default::default() }).svg, scene.render(&SvgOptions::default()).svg);
+    }
+
+    #[test]
+    fn holders_follow_their_optic() {
+        let (doc, scene) = demo_scene();
+        let m1 = id_of(&doc, "M1");
+        let holders: Vec<_> = scene.parts.iter().filter(|p| p.holds == Some(m1)).collect();
+        assert!(holders.iter().any(|h| h.name == "M1 · mount"), "the mount holds M1");
+        for holder in holders {
+            assert_eq!(scene.optic_for(holder.id), m1);
+            let at = |o: &SvgOptions| scene.render(o).hits.into_iter().find(|h| h.id == holder.id).map(|h| h.outline[0]);
+            let mut a = PartExport::new(m1);
+            a.dx = 40.0;
+            let (before, after) = (at(&SvgOptions::default()), at(&SvgOptions { parts: vec![a], ..Default::default() }));
+            let (b, m) = (before.unwrap(), after.unwrap());
+            assert!((m.x - b.x - 40.0).abs() < 1e-6, "{} moves with M1", holder.name);
+        }
     }
 
     #[test]

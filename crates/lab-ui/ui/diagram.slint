@@ -374,8 +374,9 @@ export component DiagramLeftDock inherits Rectangle {
 export component DiagramPropsDock inherits Rectangle {
     background: Theme.dock-bg;
     TouchArea { }
-    Rectangle { width: 1px; background: Theme.hairline; }
+    Rectangle { x: 0; width: 1px; background: Theme.hairline; }
     VerticalLayout {
+        alignment: start;
         padding: 14px;
         padding-top: 8px;
         spacing: 4px;

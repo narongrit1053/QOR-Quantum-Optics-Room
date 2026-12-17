@@ -211,13 +211,14 @@ impl SvgEditor {
 
     fn pick(&self, at: DVec2) -> Option<(NodeId, Grab)> {
         let label = |h: &PartHit| h.label.is_some_and(|(lo, hi)| at.cmpge(lo).all() && at.cmple(hi).all());
+        // A click on a mount or post picks the optic it holds: the stack moves as one.
         self.last
             .hits
             .iter()
             .rev()
             .find(|h| label(h))
             .map(|h| (h.id, Grab::Label))
-            .or_else(|| self.last.hits.iter().rev().find(|h| inside(&h.outline, at)).map(|h| (h.id, Grab::Part)))
+            .or_else(|| self.last.hits.iter().rev().find(|h| inside(&h.outline, at)).map(|h| (self.scene.optic_for(h.id), Grab::Part)))
     }
 
     /// Pointer events from the preview. Returns true when the drawing changed.

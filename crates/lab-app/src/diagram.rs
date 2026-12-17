@@ -155,7 +155,7 @@ fn pointer(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, k
 
 /// Stores the diagram in the project when it differs (one undo step).
 fn commit(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
-    let settings = {
+    let (settings, select) = {
         let a = app.borrow();
         let slot = a.diagram.borrow();
         let Some(editor) = slot.as_ref() else { return };
@@ -163,9 +163,10 @@ fn commit(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
         if settings == a.session.doc.svg_export {
             return;
         }
-        settings
+        // The edited part becomes the app's selection too, so the refresh keeps it selected.
+        (settings, editor.selected().filter(|_| editor.selected_note().is_none()).map(SelectionTarget::Node))
     };
-    controller::execute(ui, app, models, "diagram.edit", Command::SetSvgExport(Box::new(settings)), "Edit diagram".into(), None, Vec::new());
+    controller::execute(ui, app, models, "diagram.edit", Command::SetSvgExport(Box::new(settings)), "Edit diagram".into(), select, Vec::new());
 }
 
 /// A part selected in the diagram is selected in the app as well (and the other way round in
