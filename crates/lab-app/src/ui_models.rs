@@ -23,7 +23,6 @@ pub struct UiModels {
     pub node_fields: Rc<VecModel<EditField>>,
     pub set_rows: Rc<VecModel<SetRow>>,
     pub constraint_rows: Rc<VecModel<ConstraintRow>>,
-    pub joint_fields: Rc<VecModel<EditField>>,
     pub beam_fields: Rc<VecModel<EditField>>,
     pub platform_outline_fields: Rc<VecModel<EditField>>,
     pub platform_corners: Rc<VecModel<CornerRow>>,
@@ -54,7 +53,6 @@ impl UiModels {
         ui.set_node_fields(ModelRc::from(m.node_fields.clone()));
         ui.set_set_rows(ModelRc::from(m.set_rows.clone()));
         ui.set_constraint_rows(ModelRc::from(m.constraint_rows.clone()));
-        ui.set_joint_fields(ModelRc::from(m.joint_fields.clone()));
         ui.set_beam_fields(ModelRc::from(m.beam_fields.clone()));
         ui.set_platform_outline_fields(ModelRc::from(m.platform_outline_fields.clone()));
         ui.set_platform_corners(ModelRc::from(m.platform_corners.clone()));

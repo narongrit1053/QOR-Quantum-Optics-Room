@@ -482,7 +482,6 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Assemble";
                 RibbonButton { icon: "constrain"; label: "Constrain"; active: root.tool == 4; clicked => { root.action("tool.constrain"); } }
-                RibbonButton { icon: "joint"; label: "Joint"; tip: "Joint (J)"; active: root.tool == 5; clicked => { root.action("tool.joint"); } }
                 RibbonButton { icon: "isolate"; label: "Isolate"; tip: "Isolate selection"; clicked => { root.action("view.isolate_selection"); } }
             }
             RibbonGroup {

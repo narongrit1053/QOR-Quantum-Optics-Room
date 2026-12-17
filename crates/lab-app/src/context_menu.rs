@@ -15,7 +15,7 @@ fn rows(app: &AppState, target: Option<SelectionTarget>) -> Vec<(&'static str, &
     match target {
         Some(SelectionTarget::Node(id)) => {
             let mut rows = vec![
-                ("tool.joint", "Joint"),
+                ("tool.constrain", "Constrain"),
                 ("tool.move", "Move"),
                 ("edit.rotate_90", "Rotate 90°"),
                 ("edit.duplicate", "Duplicate"),

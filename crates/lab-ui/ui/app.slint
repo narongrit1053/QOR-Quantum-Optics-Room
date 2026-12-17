@@ -31,7 +31,6 @@ import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
 import { ContextMenu } from "context_menu.slint";
 import { MenuBar, Ribbon, StatusBar, ChromeMetrics } from "chrome.slint";
-import { JointPanel } from "joint_panel.slint";
 import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
@@ -258,12 +257,6 @@ export component AppWindow inherits Window {
     in property <[EditField]> node-fields;
     in property <[SetRow]> set-rows;
     in property <[ConstraintRow]> constraint-rows;
-    // M9 E. Joint fields of the selected jointed node (inspector) or of the joint being placed
-    // (floating panel while `joint-editing`).
-    in property <string> joint-kind;
-    in property <bool> joint-flip;
-    in property <[EditField]> joint-fields;
-    in property <bool> joint-editing;
     in property <[EditField]> beam-fields;
     in property <string> beam-text;
     in property <[string]> symbol-options;
@@ -284,7 +277,7 @@ export component AppWindow inherits Window {
     in-out property <bool> library-open;
     in property <bool> library-list-view;
     in property <string> library-count;
-    // Pointer tool: 0 select, 1 move, 2 rotate, 3 measure, 4 constrain, 5 joint.
+    // Pointer tool: 0 select, 1 move, 2 rotate, 3 measure, 4 constrain.
     in-out property <int> tool;
     // Measure readout; empty hides the chip.
     in property <string> measure-text;
@@ -911,10 +904,6 @@ export component AppWindow inherits Window {
                         root.action("tool.move");
                         return accept;
                     }
-                    if (event.text == "j" || event.text == "J") {
-                        root.action("tool.joint");
-                        return accept;
-                    }
                     if (event.text == "h" || event.text == "H") {
                         root.action("view.hide");
                         return accept;
@@ -935,15 +924,7 @@ export component AppWindow inherits Window {
                         root.action("cpanel.ok");
                         return accept;
                     }
-                    if (event.text == Key.Escape && root.joint-editing) {
-                        root.action("joint.cancel");
-                        return accept;
-                    }
-                    if (event.text == Key.Return && root.joint-editing) {
-                        root.action("joint.ok");
-                        return accept;
-                    }
-                    if (event.text == Key.Escape && (root.tool == 4 || root.tool == 5)) {
+                    if (event.text == Key.Escape && root.tool == 4) {
                         root.action("tool.select");
                         return accept;
                     }
@@ -1365,9 +1346,6 @@ export component AppWindow inherits Window {
                     symbol-index: root.symbol-index;
                     set-rows: root.set-rows;
                     constraint-rows: root.constraint-rows;
-                    joint-kind: root.joint-editing ? "" : root.joint-kind;
-                    joint-flip: root.joint-flip;
-                    joint-fields: root.joint-fields;
                     beam-fields: root.beam-fields;
                     beam-text: root.beam-text;
                     beam-laser: root.beam-laser;
@@ -1566,18 +1544,6 @@ export component AppWindow inherits Window {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => { root.action("bug.report"); }
             }
-        }
-
-        // M9 E. The joint being placed: left of the inspector, below the view cube.
-        if root.joint-editing: JointPanel {
-            x: viewport.x + viewport.width - self.width - Theme.inset;
-            y: viewport.y + 12px + 156px;
-            kind: root.joint-kind;
-            flip: root.joint-flip;
-            fields: root.joint-fields;
-            action(id) => { root.action(id); }
-            field-committed(id, text) => { return root.field-committed(id, text); }
-            field-edited(id, text) => { root.field-edited(id, text); }
         }
 
         // ── View switcher and units (top centre) ─────────────────────────────

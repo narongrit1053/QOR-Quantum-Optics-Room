@@ -235,7 +235,6 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
 
 /// The inspector for the current selection, including every choice property.
 fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
-    crate::joint::fill(ui, app, models);
     let doc = &app.session.doc;
     let units = app.units();
     let kind = match app.session.selection {
@@ -388,9 +387,6 @@ pub fn close_sheet(ui: &AppWindow, app: &mut AppState) {
 // ── Edit pipeline ──────────────────────────────────────────────────────────────────────────
 
 fn on_field_committed(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, id: &str, text: &str) -> bool {
-    if id.starts_with("joint.") {
-        return crate::joint::field_committed(ui, app, models, id, text);
-    }
     if id.starts_with("cpanel.") {
         return crate::constrain::panel_field(ui, app, models, id, text);
     }
@@ -739,13 +735,12 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 app.borrow().send(ViewportRequest::ClearProbes(Some(i)));
             }
         }
-        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.joint" | "tool.probe" => {
+        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.probe" => {
             let (index, tool) = match id {
                 "tool.move" => (1, Tool::Move),
                 "tool.rotate" => (2, Tool::Rotate),
                 "tool.measure" => (3, Tool::Measure),
                 "tool.constrain" => (4, Tool::Constrain),
-                "tool.joint" => (5, Tool::Joint),
                 "tool.probe" => (6, Tool::Probe),
                 _ => (0, Tool::Select),
             };
@@ -754,7 +749,6 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
-            crate::joint::reset(ui, app, models, tool == Tool::Joint);
             match tool {
                 Tool::Measure => set_hint(ui, "Click the first point"),
                 // Cards follow committed edits; during a gizmo drag they update on release.
@@ -868,9 +862,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             }
         }
         _ if id.starts_with("file.") => files::handle_file_action(ui, app, models, id),
-        "tool.ground" => crate::joint::ground(ui, app, models),
-        "tool.rigid_group" => crate::joint::rigid(ui, app, models),
-        _ if id.starts_with("joint.") => crate::joint::action(ui, app, models, id),
+        "tool.ground" => crate::constrain::ground(ui, app, models),
         _ if id.starts_with("cpanel.") => crate::constrain::panel_action(ui, app, models, id),
         _ if id.starts_with("relation.") => crate::relations::run(ui, app, models, id),
         _ if id.starts_with("constraint.") => {

@@ -78,7 +78,6 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("tool.constrain", "Constrain", "Tools", "joint mate flush concentric angle align face axis", ""),
     a("tool.rotate_left", "Rotate −15°", "Tools", "turn nudge counterclockwise", "Shift+R"),
     a("tool.rotate_right", "Rotate +15°", "Tools", "turn nudge clockwise", "R"),
-    a("tool.joint", "Joint", "Tools", "constrain mate revolute slider rigid assemble", "J"),
     a("tool.ground", "Ground", "Tools", "fix lock anchor", ""),
     // Rigid Group returns with multi-selection (POLA-182): one selected node cannot group.
     a("view.focus", "Focus Mode", "View", "fullscreen hide panels ribbon menu canvas distraction free", "F11"),
