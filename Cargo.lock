@@ -3954,6 +3954,7 @@ dependencies = [
  "async-channel",
  "blake3",
  "embed-resource",
+ "image",
  "image-webp",
  "lab-catalog",
  "lab-core",
