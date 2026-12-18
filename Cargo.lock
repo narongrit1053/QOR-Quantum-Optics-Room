@@ -3954,6 +3954,7 @@ dependencies = [
  "async-channel",
  "blake3",
  "embed-resource",
+ "i-slint-backend-testing",
  "image",
  "image-webp",
  "lab-catalog",

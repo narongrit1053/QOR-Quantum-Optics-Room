@@ -584,7 +584,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 (mirror, a.session.extra.first().copied(), is_m, name)
             };
             if let (Some(mirror), Some(target)) = (sel, first_extra) {
-                match crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target)) {
+                // Bound first: a borrow in the match head would live through the arms' borrow_mut.
+                let aimed = crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target));
+                match aimed {
                     Ok((outcome, msg)) => {
                         if apply_outcome(ui, app, models, id, Ok(outcome)) {
                             app.borrow_mut().toast_undo = true;
@@ -1407,7 +1409,9 @@ pub fn on_aim_target(
         (None, Some(p)) => lab_app::aim::Target::Point(p),
         (None, None) => return,
     };
-    match crate::beams::aim_with_message(&app.borrow(), mirror, target) {
+    // Bound first: a borrow in the match head would live through the arms' borrow_mut.
+    let aimed = crate::beams::aim_with_message(&app.borrow(), mirror, target);
+    match aimed {
         Ok((outcome, msg)) => {
             if apply_outcome(ui, app, models, "edit.aim_mirror", Ok(outcome)) {
                 app.borrow_mut().toast_undo = true;
@@ -1533,4 +1537,75 @@ fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<
             show_toast(&ui, &app.borrow(), &msg, true);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A headless window and the demo project, wired like `main`.
+    fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let models = UiModels::install(&ui);
+        let session = lab_app::Session::new_clean(lab_core::sample::demo_document(), None);
+        let mut state = AppState::new(session, lab_file::Settings::default());
+        state.catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
+        crate::beams::retrace(&mut state);
+        (ui, Rc::new(RefCell::new(state)), models)
+    }
+
+    fn node(app: &Rc<RefCell<AppState>>, name: &str) -> NodeId {
+        app.borrow().session.doc.nodes.iter().find(|n| n.name.starts_with(name) && !n.name.contains('·')).unwrap().id
+    }
+
+    /// Moves the stack of `id` outside the undo history and retraces.
+    fn place(app: &Rc<RefCell<AppState>>, id: NodeId, lift: f64, turn: f64) {
+        let mut a = app.borrow_mut();
+        let root = lab_app::set_root(&a.session.doc, id);
+        let n = a.session.doc.node(root).unwrap().clone();
+        let position = n.position + lab_core::glam::DVec3::Z * lift;
+        let rotation = lab_core::glam::DQuat::from_rotation_z(turn) * n.rotation;
+        lab_core::History::default().execute(&mut a.session.doc, Command::SetPlacement { id: root, position, rotation }).unwrap();
+        crate::beams::retrace(&mut a);
+    }
+
+    /// Regression: a successful aim kept `app.borrow()` alive in the match head while the
+    /// Ok arm called `borrow_mut`, so every aim closed the app ("RefCell already borrowed").
+    #[test]
+    fn aim_mirror_by_picking_a_target_turns_the_mirror() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m1, 0.0, 0.05);
+        app.borrow_mut().aim_mirror = Some(m1);
+        on_aim_target(&ui, &app, &models, Some(m2), None);
+        assert!(app.borrow().session.history.can_undo(), "the aim is one undo step");
+        assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+    }
+
+    #[test]
+    fn aim_mirror_from_the_ribbon_with_two_picks_turns_the_mirror() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m1, 0.0, 0.05);
+        {
+            let mut a = app.borrow_mut();
+            a.session.selection = Some(SelectionTarget::Node(m1));
+            a.session.extra = vec![m2];
+        }
+        run_action(&ui, &app, &models, "edit.aim_mirror");
+        assert!(app.borrow().session.history.can_undo());
+        assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+    }
+
+    #[test]
+    fn aim_mirror_without_a_beam_says_so_and_changes_nothing() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m2, 1000.0, 0.0); // far above the beam
+        app.borrow_mut().aim_mirror = Some(m2);
+        on_aim_target(&ui, &app, &models, Some(m1), None);
+        assert!(!app.borrow().session.history.can_undo());
+        assert_eq!(ui.get_toast(), "No beam reaches M2.");
+    }
 }
