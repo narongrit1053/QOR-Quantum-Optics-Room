@@ -1,5 +1,6 @@
-//! The 2D export panel: a preview of the top-view SVG where parts and labels can be selected,
-//! moved, turned, scaled and hidden before saving. The adjustments live in a draft; they reach the
+//! The 2D export panel and the 2D Diagram editor share this draft editor: parts and labels can be
+//! selected and dragged in the export preview; turning, hiding and labels are edited in the 2D
+//! Diagram. The adjustments live in a draft; they reach the
 //! project (as `svg_export`, one undo step) only when the drawing is saved, and never the 3D scene.
 
 use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene};
@@ -389,25 +390,14 @@ impl SvgEditor {
             _ => {
                 let Some(id) = self.selected else { return false };
                 match name {
-                    "move" => {
-                        let (a, b) = arg.split_once(',').unzip();
-                        let (dx, dy) = (a.and_then(number).unwrap_or(0.0), b.and_then(number).unwrap_or(0.0));
-                        let p = self.draft.part_mut(id);
-                        (p.dx, p.dy) = (p.dx + dx, p.dy + dy);
-                    }
                     "rotate" => {
                         let p = self.draft.part_mut(id);
                         p.rotation = (p.rotation + number(arg).unwrap_or(0.0)).rem_euclid(360.0);
-                    }
-                    "scale" => {
-                        let p = self.draft.part_mut(id);
-                        p.scale = (p.scale * number(arg).unwrap_or(1.0)).clamp(0.1, 10.0);
                     }
                     "hide" => {
                         let p = self.draft.part_mut(id);
                         p.hidden = !p.hidden;
                     }
-                    "reset" => self.draft.parts.retain(|p| p.id != id),
                     "flip" => {
                         let p = self.draft.part_mut(id);
                         p.flip = !p.flip;
@@ -598,9 +588,10 @@ mod tests {
         assert!(!e.action("flip"));
         assert!(e.action(&format!("select-id:{}", id.0)));
         assert_eq!(e.selected(), Some(id));
-        for a in ["flip", "rot:90", "label:Main laser", "labelpos:below", "move:5,0"] {
+        for a in ["flip", "rot:90", "label:Main laser", "labelpos:below"] {
             assert!(e.action(a), "{a}");
         }
+        e.draft.part_mut(id).dx = 5.0;
         let p = e.draft.part(id).unwrap().clone();
         assert!(p.flip && p.rotation == 90.0 && p.label == "Main laser" && p.label_pos == LabelPos::Below && p.dx == 5.0);
         assert!(e.action("back3d"));
@@ -660,6 +651,18 @@ mod tests {
         let issue = e.checks().into_iter().find(|i| i.level == 2).expect("hidden part with beams");
         assert!(e.action(&issue.fix));
         assert!(!e.draft.part(id).unwrap().hidden);
+    }
+
+    /// The export panel no longer edits single parts (POLA batch 1): those actions are gone.
+    #[test]
+    fn export_panel_part_edit_actions_are_gone() {
+        let mut e = demo_editor();
+        let id = e.scene.optical_parts().next().unwrap().0;
+        e.action(&format!("select-id:{}", id.0));
+        for a in ["move:1,0", "scale:1.1", "reset"] {
+            assert!(!e.action(a), "{a}");
+        }
+        assert!(e.draft.part(id).is_none_or(|p| p.is_neutral()));
     }
 
     #[test]
