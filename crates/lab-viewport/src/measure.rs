@@ -29,6 +29,19 @@ struct Measure {
     hover: Option<DVec3>,
 }
 
+impl Measure {
+    /// One click: the first point, then the second; a click on a finished measurement clears
+    /// it, and the click after that starts a new one. `p` is the snapped point (unused when
+    /// clearing).
+    fn click(&mut self, p: Option<DVec3>) {
+        match (self.a, self.b) {
+            (Some(_), Some(_)) => (self.a, self.b) = (None, None),
+            (Some(_), None) => self.b = p,
+            (None, _) => self.a = p,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct AimTool(bool);
 
@@ -180,11 +193,12 @@ fn measure_input(
 
     // Clicks pick points instead of selecting.
     for click in std::mem::take(&mut clicks.0) {
-        let Some(p) = snapped(click, &mut ray_cast) else { continue };
-        match (measure.a, measure.b) {
-            (Some(_), None) => measure.b = Some(p),
-            _ => (measure.a, measure.b) = (Some(p), None),
+        if measure.b.is_some() {
+            measure.click(None);
+            continue;
         }
+        let Some(p) = snapped(click, &mut ray_cast) else { continue };
+        measure.click(Some(p));
     }
     if moved {
         measure.hover = match pointer.position {
@@ -270,6 +284,20 @@ mod tests {
     use bevy::math::DVec2;
 
     use super::*;
+
+    /// A click on a finished measurement clears it; the next click starts a new one.
+    #[test]
+    fn click_after_two_points_clears() {
+        let (p, q, r) = (DVec3::X, DVec3::Y, DVec3::Z);
+        let mut m = Measure::default();
+        m.click(Some(p));
+        m.click(Some(q));
+        assert_eq!((m.a, m.b), (Some(p), Some(q)));
+        m.click(None);
+        assert_eq!((m.a, m.b), (None, None));
+        m.click(Some(r));
+        assert_eq!((m.a, m.b), (Some(r), None));
+    }
 
     /// Two holes 4 pitches apart on the sample M6 table are 100 mm apart.
     #[test]

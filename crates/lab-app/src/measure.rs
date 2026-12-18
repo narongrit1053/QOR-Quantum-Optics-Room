@@ -21,6 +21,9 @@ pub fn on_measured(ui: &AppWindow, app: &Rc<RefCell<AppState>>, m: Option<Measur
     LAST.with(|l| l.set(m));
     if m.is_some() {
         crate::controller::set_hint(ui, "");
+    } else if ui.get_tool() == 3 {
+        // Cleared by a click while measuring: ready for the next measurement.
+        crate::controller::set_hint(ui, "Click the first point");
     }
     refresh(ui, app.borrow().units());
 }
