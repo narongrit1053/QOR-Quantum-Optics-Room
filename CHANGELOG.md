@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New projects start without a room.** Add one with *Room* on the Room tab; adding a door or window adds the room too. Projects that already have a room open unchanged.
 - **Removed: the Blueprint view.** The 2D Diagram replaces it. The View ribbon button, the Top-view toolbar button and the "Toggle Blueprint" command are gone.
 
 ## v0.0.19

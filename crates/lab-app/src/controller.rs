@@ -227,6 +227,7 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     ui.set_display_unit(unit_index(app.units()));
     ui.set_wall_display(wall_index(app.settings.wall_display));
     ui.set_show_beams(app.settings.show_beams);
+    ui.set_has_room(session.doc.room.walls);
     ui.set_show_builtin_parts(app.settings.show_builtin_parts);
     ui_models::fill_presets(models, preset_rows(app.units()));
     ui_models::fill_scene(models, scene_rows(&session.doc, session.selection, &session.extra, &app.scene_collapsed));

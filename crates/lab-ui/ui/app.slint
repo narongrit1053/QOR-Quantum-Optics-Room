@@ -292,6 +292,8 @@ export component AppWindow inherits Window {
     in property <string> status;
     in property <string> gpu;
 
+    // The document has a room (walls); the Room tab toggles it.
+    in property <bool> has-room: true;
     // 0 3D, 1 Top. in-out: the T/P keys assign it (M0).
     in-out property <int> view-mode: 0;
     // Top-view labels and dimensions (POLA-54): the toggle and the items, in logical px.
@@ -1581,6 +1583,7 @@ export component AppWindow inherits Window {
             redo-label: root.redo-label;
             show-beams: root.show-beams;
             beams-stale: root.beams-stale;
+            has-room: root.has-room;
             view-mode: root.view-mode;
             workspace: root.workspace;
             diagram-outline: Diagram.outline;

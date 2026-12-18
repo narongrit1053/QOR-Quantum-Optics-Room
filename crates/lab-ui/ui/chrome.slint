@@ -298,6 +298,7 @@ export component MenuBar inherits Rectangle {
             { id: "import.url", title: "Import from URL…", group: "", shortcut: "" },
             { id: "library.import_folder", title: "Import Folder into Library…", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
+            { id: "room.walls", title: "Add or Remove Room", group: "", shortcut: "" },
             { id: "room.door.add", title: "Add Door", group: "", shortcut: "" },
             { id: "room.window.add", title: "Add Window", group: "", shortcut: "" },
             { id: "platform.zone.add_rect", title: "Add Rectangular Zone", group: "", shortcut: "" },
@@ -470,6 +471,8 @@ export component Ribbon inherits Rectangle {
     in property <string> redo-label;
     in property <bool> show-beams;
     in property <bool> beams-stale;
+    // The document has a room (walls); the Room tab toggles it.
+    in property <bool> has-room;
     in property <int> view-mode;
     // 0 = 3D Layout, 1 = 2D Diagram (its own tabs: Draw, Insert, Page, Output).
     in property <int> workspace;
@@ -573,6 +576,7 @@ export component Ribbon inherits Rectangle {
             }
             RibbonGroup {
                 title: "Room";
+                RibbonButton { icon: "room"; label: "Room"; tip: root.has-room ? "Remove the room (walls, floor, doors, windows)" : "Add a room (walls and floor)"; active: root.has-room; clicked => { root.action("room.walls"); } }
                 RibbonButton { icon: "door"; label: "Door"; clicked => { root.action("room.door.add"); } }
                 RibbonButton { icon: "window"; label: "Window"; clicked => { root.action("room.window.add"); } }
             }
