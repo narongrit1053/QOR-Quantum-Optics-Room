@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Removed: the Blueprint view.** The 2D Diagram replaces it. The View ribbon button, the Top-view toolbar button and the "Toggle Blueprint" command are gone.
+
 ## v0.0.19
 
 - **2D Diagram workspace.** Switch between *3D Layout* and *2D Diagram* in the ribbon row (Ctrl+1 / Ctrl+2). The diagram editor lets you flip parts, edit label text and choose the label side, add notes and use several pages. Holders move with their optic when you drag it.

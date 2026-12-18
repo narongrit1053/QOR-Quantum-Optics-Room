@@ -476,11 +476,6 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             a.send(ViewportRequest::Frame(target));
         }
         "view.focus" => ui.set_focus_mode(!ui.get_focus_mode()),
-        "view.blueprint" => {
-            let on = !ui.get_blueprint();
-            ui.set_blueprint(on);
-            app.borrow().send(ViewportRequest::SetBlueprint(on));
-        }
         "view.beams" => {
             let settings = {
                 let mut a = app.borrow_mut();

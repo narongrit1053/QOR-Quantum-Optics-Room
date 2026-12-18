@@ -294,8 +294,6 @@ export component AppWindow inherits Window {
 
     // 0 3D, 1 Top. in-out: the T/P keys assign it (M0).
     in-out property <int> view-mode: 0;
-    // Top-view blueprint look (session setting, POLA-49).
-    in-out property <bool> blueprint;
     // Top-view labels and dimensions (POLA-54): the toggle and the items, in logical px.
     in-out property <bool> show-labels: true;
     in property <[OverlayItem]> overlay-labels;
@@ -1302,8 +1300,8 @@ export component AppWindow inherits Window {
         }
 
         // ── View switcher and units (top centre) ─────────────────────────────
-        // Centred on the 3D/Top/Split control alone, so Blueprint and Labels appearing in Top do
-        // not shift it.
+        // Centred on the 3D/Top/Split control alone, so Labels appearing in Top does not
+        // shift it.
         Rectangle {
             x: viewport.x;
             y: root.top-h;
@@ -1360,16 +1358,6 @@ export component AppWindow inherits Window {
                     label: "Demo parts";
                     active: root.show-builtin-parts;
                     clicked => { root.action("library.show_builtin"); }
-                }
-            }
-            // Hidden rather than removed, so the bar keeps its width and does not shift.
-            VerticalLayout {
-                alignment: center;
-                visible: root.view-mode == 1;
-                ToolButton {
-                    label: "Blueprint";
-                    active: root.blueprint;
-                    clicked => { root.action("view.blueprint"); }
                 }
             }
             VerticalLayout {
@@ -1593,7 +1581,6 @@ export component AppWindow inherits Window {
             redo-label: root.redo-label;
             show-beams: root.show-beams;
             beams-stale: root.beams-stale;
-            blueprint: root.blueprint;
             view-mode: root.view-mode;
             workspace: root.workspace;
             diagram-outline: Diagram.outline;

@@ -15,7 +15,6 @@
 //! picked; edits go through `lab_core::Command` on the UI side.
 
 mod beams;
-mod blueprint;
 mod collide;
 mod export;
 mod camera;
@@ -152,8 +151,6 @@ pub enum ViewportRequest {
     DragPart(PartDrag),
     /// The pointer tool: selecting, or the move/rotate gizmo on the selected node.
     SetTool(Tool),
-    /// POLA-49. Flat "blueprint" look; applies only while a camera is in Top mode.
-    SetBlueprint(bool),
     /// POLA-52. Show only this platform, the platforms stacked on it and their nodes; hide room,
     /// walls, fixtures and everything else. `None` releases. Unknown ids release.
     Isolate(Option<PlatformId>),
@@ -412,7 +409,6 @@ pub(crate) enum FrameRequest {
     SetWallDisplay(WallDisplay),
     DragPart(PartDrag),
     SetTool(Tool),
-    SetBlueprint(bool),
     Isolate(Option<PlatformId>),
     SetReduceMotion(bool),
     /// Only wakes a frame; the host already updated `Shadows`.

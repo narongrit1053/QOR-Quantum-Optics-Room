@@ -51,7 +51,6 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("view.frame_selection", "Frame Selection", "View", "zoom fit focus", "F"),
     a("view.isolate", "Isolate Plate", "View", "platform hide others", ""),
     a("view.show_all", "Show All", "View", "unisolate exit isolation", "Esc"),
-    a("view.blueprint", "Toggle Blueprint", "View", "drawing lines style", ""),
     a("library.show_builtin", "Show Built-in Demo Parts", "View", "library demo example parts catalog", ""),
     a("library.open", "Open Library", "View", "library parts components catalog browse", "A"),
     a("library.save_bundle", "Save Selection as Bundle…", "Edit", "bundle set group assembly library reuse save", ""),

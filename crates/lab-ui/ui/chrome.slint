@@ -278,7 +278,6 @@ export component MenuBar inherits Rectangle {
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.beams", title: "Show Beams", group: "", shortcut: "" },
             { id: "view.beams_recalc", title: "Recalculate Beam Blocking", group: "", shortcut: "" },
-            { id: "view.blueprint", title: "Toggle Blueprint", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.theme.dark", title: "Dark Theme", group: "", shortcut: "" },
             { id: "view.theme.light", title: "Light Theme", group: "", shortcut: "" },
@@ -471,7 +470,6 @@ export component Ribbon inherits Rectangle {
     in property <string> redo-label;
     in property <bool> show-beams;
     in property <bool> beams-stale;
-    in property <bool> blueprint;
     in property <int> view-mode;
     // 0 = 3D Layout, 1 = 2D Diagram (its own tabs: Draw, Insert, Page, Output).
     in property <int> workspace;
@@ -543,7 +541,6 @@ export component Ribbon inherits Rectangle {
                 title: "View";
                 last: true;
                 RibbonButton { icon: "frame"; label: "Frame all"; tip: "Frame all (Shift+F)"; clicked => { root.action("view.frame_all"); } }
-                RibbonButton { icon: "blueprint"; label: "Blueprint"; active: root.blueprint; clicked => { root.action("view.blueprint"); } }
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show selection (H)"; clicked => { root.action("view.hide"); } }
             }
         }
@@ -690,7 +687,7 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Output";
                 last: true;
-                RibbonButton { icon: "blueprint"; label: "Export SVG"; tip: "Save the diagram as SVG"; clicked => { root.action("diagram.export"); } }
+                RibbonButton { icon: "export-svg"; label: "Export SVG"; tip: "Save the diagram as SVG"; clicked => { root.action("diagram.export"); } }
                 RibbonButton { icon: "check-circle"; label: "Check"; tip: "Diagram check"; clicked => { root.action("diagram.check"); } }
             }
         }
@@ -700,7 +697,7 @@ export component Ribbon inherits Rectangle {
             alignment: start;
             RibbonGroup {
                 title: "Drawing";
-                RibbonButton { icon: "blueprint"; label: "SVG"; tip: "Export SVG (top view)"; clicked => { root.action("file.export_svg"); } }
+                RibbonButton { icon: "export-svg"; label: "SVG"; tip: "Export SVG (top view)"; clicked => { root.action("file.export_svg"); } }
                 RibbonButton { icon: "image"; label: "PNG"; tip: "Export PNG"; clicked => { root.action("file.export_png"); } }
             }
             RibbonGroup {
