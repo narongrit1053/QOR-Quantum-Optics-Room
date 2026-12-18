@@ -14,11 +14,14 @@ use crate::hole_material::HoleTopMaterial;
 use crate::host::{EventSender, PendingRequests, ViewportSize};
 use crate::room::WallState;
 use crate::scene::SceneIndex;
+use crate::zone::ZoneDim;
 use crate::{FrameRequest, Modifiers, ViewportEvent, ViewportInput};
 
 pub(crate) const ACCENT: Color = Color::srgb(10.0 / 255.0, 132.0 / 255.0, 1.0);
 /// Collision tint.
 const COLLIDE: Color = Color::srgb(0.95, 0.2, 0.2);
+/// Part opacity while a zone is edited, so the table and its holes read clearly.
+pub(crate) const DIM_ALPHA: f32 = 0.22;
 
 /// What a click on this entity selects.
 #[derive(Component, Clone, Copy)]
@@ -92,6 +95,7 @@ pub(crate) fn pick(
     mut selection: ResMut<Selection>,
     (index, events, full): (Res<SceneIndex>, Res<EventSender>, Res<ViewportSize>),
     mut mods: Local<Modifiers>,
+    dim: Res<ZoneDim>,
 ) {
     for request in &pending.0 {
         if let FrameRequest::Input(
@@ -115,9 +119,12 @@ pub(crate) fn pick(
         let ((), camera, camera_transform, p) = camera_at(cameras.iter().map(|(c, t)| ((), c, t)), &full, pos)?;
         let ray = camera.viewport_to_world(camera_transform, p).ok()?;
         // Faded walls let clicks through; hidden entities are skipped by the default visibility.
+        // Parts faded for zone edit are not picked either.
         let filter = |entity: Entity| {
             targets.get(entity).is_ok_and(|(id, wall)| {
-                wall.is_none_or(|w| w.alpha >= 0.5) && !(through_locked && select_locked(id.0))
+                wall.is_none_or(|w| w.alpha >= 0.5)
+                    && !(through_locked && select_locked(id.0))
+                    && !(dim.0.is_some() && matches!(id.0, SelectionTarget::Node(_)))
             })
         };
         let settings = MeshRayCastSettings::default().with_filter(&filter);
@@ -217,10 +224,14 @@ pub(crate) fn apply_highlight(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut hole_materials: ResMut<Assets<HoleTopMaterial>>,
     mut variants: Local<Variants>,
+    dim: Res<ZoneDim>,
+    // Own (unshared) part materials faded for zone edit: their alpha mode before.
+    mut faded: Local<HashMap<AssetId<StandardMaterial>, AlphaMode>>,
 ) {
-    if !selection.is_changed() && !capturing.is_changed() && !collisions.is_changed() && added.is_empty() {
+    if !selection.is_changed() && !capturing.is_changed() && !collisions.is_changed() && !dim.is_changed() && added.is_empty() {
         return;
     }
+    let dimmed = |owner: &SelectionTarget| dim.0.is_some() && !capturing.0 && matches!(owner, SelectionTarget::Node(_));
     let none = Selection::default();
     let selection = if capturing.0 { &none } else { &*selection };
     let colliding: HashSet<NodeId> = if capturing.0 {
@@ -247,8 +258,15 @@ pub(crate) fn apply_highlight(
                 let hovered = selection.hovered == Some(*owner) && !is_selected;
                 let lift = LinearRgba::rgb(0.12, 0.12, 0.12);
                 let Some(current) = materials.get(material) else { continue };
+                let fade = dimmed(owner);
                 // The alpha belongs to the material (walls fade it); highlights only change colour.
-                let color = color.with_alpha(current.base_color.alpha());
+                // Zone edit fades parts: their own alpha comes back from the look afterwards.
+                let alpha = match (fade, owner) {
+                    (true, _) => DIM_ALPHA,
+                    (false, SelectionTarget::Node(_)) if !shared && faded.contains_key(&material.id()) => base_color.alpha(),
+                    _ => current.base_color.alpha(),
+                };
+                let color = color.with_alpha(alpha);
                 if shared {
                     let want = if current.base_color == color && !hovered {
                         material.clone()
@@ -261,6 +279,9 @@ pub(crate) fn apply_highlight(
                                 let mut m = current.clone();
                                 m.base_color = color;
                                 m.emissive = emissive;
+                                if fade {
+                                    m.alpha_mode = AlphaMode::Blend;
+                                }
                                 let handle = materials.add(m);
                                 variants.insert(key, handle.clone());
                                 handle
@@ -273,22 +294,33 @@ pub(crate) fn apply_highlight(
                     continue;
                 }
                 let emissive = if hovered { lift } else { LinearRgba::BLACK };
-                if (current.base_color != color || current.emissive != emissive)
+                let mode = if fade {
+                    if !faded.contains_key(&material.id()) {
+                        faded.insert(material.id(), current.alpha_mode);
+                    }
+                    AlphaMode::Blend
+                } else {
+                    faded.remove(&material.id()).unwrap_or(current.alpha_mode)
+                };
+                if (current.base_color != color || current.emissive != emissive || current.alpha_mode != mode)
                     && let Some(mut m) = materials.get_mut(material)
                 {
                     m.base_color = color;
                     m.emissive = emissive;
+                    m.alpha_mode = mode;
                 }
             }
             HighlightLook::HoleTop { material, owner } => {
                 let on = if selection.is_selected(*owner) { 1.0 } else { 0.0 };
+                // The zoned table always shows its zones.
+                let zones = if on > 0.0 || matches!(owner, SelectionTarget::Platform(p) if dim.0 == Some(*p)) { 1.0 } else { 0.0 };
                 let Some(current) = hole_materials.get(material) else { continue };
                 let params = &current.extension.params;
-                if (params.highlight != on || params.show_zones != on)
+                if (params.highlight != on || params.show_zones != zones)
                     && let Some(mut m) = hole_materials.get_mut(material)
                 {
                     m.extension.params.highlight = on;
-                    m.extension.params.show_zones = on;
+                    m.extension.params.show_zones = zones;
                 }
             }
         }
@@ -398,6 +430,7 @@ mod tests {
             .insert_resource(crate::collide::Collisions(vec![(NodeId(1), NodeId(2))]))
             .insert_resource(materials)
             .insert_resource(Assets::<HoleTopMaterial>::default())
+            .init_resource::<ZoneDim>()
             .add_systems(Update, apply_highlight);
         app.world_mut().spawn(HighlightLook::Standard {
             material: mat.clone(),

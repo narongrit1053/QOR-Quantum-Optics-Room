@@ -48,14 +48,33 @@ pub(crate) struct BeamsPlugin;
 
 impl Plugin for BeamsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Beams>().add_systems(
-            PostUpdate,
-            update_beams
-                .after(apply_isolation)
-                .after(VisibilitySystems::CalculateBounds)
-                .after(TransformSystems::Propagate)
-                .before(VisibilitySystems::VisibilityPropagate),
-        );
+        app.init_resource::<Beams>()
+            .add_systems(
+                PostUpdate,
+                update_beams
+                    .after(apply_isolation)
+                    .after(VisibilitySystems::CalculateBounds)
+                    .after(TransformSystems::Propagate)
+                    .before(VisibilitySystems::VisibilityPropagate),
+            )
+            .add_systems(PostUpdate, fade_beams.after(update_beams));
+    }
+}
+
+/// Zone edit fades the beams like the parts (their materials are one per wavelength).
+fn fade_beams(beams: Res<Beams>, dim: Res<crate::zone::ZoneDim>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    if !beams.is_changed() && !dim.is_changed() {
+        return;
+    }
+    let (alpha, mode) = if dim.0.is_some() { (crate::picking::DIM_ALPHA, AlphaMode::Blend) } else { (1.0, AlphaMode::Opaque) };
+    for handle in beams.materials.values() {
+        if let Some(m) = materials.get(handle)
+            && (m.base_color.alpha() != alpha || m.alpha_mode != mode)
+            && let Some(mut m) = materials.get_mut(handle)
+        {
+            m.base_color.set_alpha(alpha);
+            m.alpha_mode = mode;
+        }
     }
 }
 

@@ -38,6 +38,7 @@ mod room;
 mod scene;
 mod sync;
 mod thumbnail;
+mod zone;
 
 use std::sync::Arc;
 
@@ -247,6 +248,16 @@ pub enum Tool {
     Probe,
     /// Aim Mirror: one click on a part or table hole aims the chosen mirror at it.
     AimMirror,
+    /// Zone edit on `platform`: a drag on its top draws a `kind` zone; a drag on a zone or its
+    /// handles moves or resizes it. Everything but the table is faded and not picked.
+    Zone { platform: PlatformId, kind: ZoneKind },
+}
+
+/// The shape a zone-tool drag draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneKind {
+    Rect,
+    Round,
 }
 
 /// What a library drag carries.
@@ -316,6 +327,13 @@ pub enum ViewportEvent {
     BeamHover(Option<(bevy::math::DVec3, Vec2)>),
     /// Aim Mirror picked a target part or world point (snapped to a hole when on a platform).
     AimTarget { node: Option<lab_core::NodeId>, point: Option<bevy::math::DVec3> },
+    /// Zone tool: zone `index` of `platform` takes `shape` (platform frame, mm); an index past
+    /// the last zone adds one. `done` ends the drag: the app closes the undo step.
+    ZoneChanged { platform: PlatformId, index: usize, shape: lab_core::ZoneShape, done: bool },
+    /// Zone tool: the zone with handles (`None`: none, the next drag draws a new one).
+    ZoneSelected(Option<usize>),
+    /// Zone tool: where the size readout goes (below the selected zone), physical px.
+    ZoneAnchor(Option<Vec2>),
     /// An item could not be built and was skipped. The text is a complete sentence.
     SceneError(String),
     /// A library drag was dropped where the item can go.

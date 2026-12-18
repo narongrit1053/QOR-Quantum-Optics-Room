@@ -42,6 +42,8 @@ pub fn refresh(ui: &AppWindow, app: &AppState) {
     LAST.with(|l| {
         for item in l.borrow().iter() {
             match item {
+                // Zone edit fades everything but the table: no part names over it.
+                OverlayItem::Label { .. } if crate::zone::active().is_some() => {}
                 OverlayItem::Label { target, pos } => {
                     let name = match target {
                         SelectionTarget::Platform(id) => doc.platform(*id).map(|p| p.name.clone()),

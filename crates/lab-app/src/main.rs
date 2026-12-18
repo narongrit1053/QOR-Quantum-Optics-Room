@@ -46,6 +46,7 @@ mod svg_panel;
 mod ui_models;
 mod view_cube;
 mod wizard;
+mod zone;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

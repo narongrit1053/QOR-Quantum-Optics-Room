@@ -187,6 +187,7 @@ pub fn refresh_all(ui: &AppWindow, app: &AppState, models: &UiModels) {
     refresh_inspector(ui, app, models);
     crate::overlay::refresh(ui, app);
     crate::probe::refresh(ui, app);
+    crate::zone::refresh(ui, app);
     ui.set_busy(app.busy);
 }
 
@@ -324,6 +325,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
     ui.set_paste_target("".into());
     ui.set_beam_tip(Default::default());
     crate::compare_panel::clear(ui, app);
+    crate::zone::stop(ui);
     set_hint(ui, "");
     app.borrow().send(ViewportRequest::SetTool(Tool::Select));
     refresh(ui, app, models);
@@ -342,6 +344,7 @@ fn tool_escape(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             true
         }
         4 => crate::constrain::escape(ui, app),
+        crate::zone::TOOL => crate::zone::escape(ui, app),
         6 if crate::probe::any() => {
             app.borrow().send(ViewportRequest::ClearProbes(None));
             true
@@ -713,6 +716,8 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             let mode = if top { ViewMode::Top } else { ViewMode::Perspective };
             app.borrow().send(ViewportRequest::SetViewMode(mode));
         }
+        "platform.zone.add_rect" => crate::zone::start(ui, app, models, lab_viewport::ZoneKind::Rect),
+        "platform.zone.add_circle" => crate::zone::start(ui, app, models, lab_viewport::ZoneKind::Round),
         "view.split" => {
             ui.set_view_mode(2);
             app.borrow().send(ViewportRequest::SetViewMode(ViewMode::Split));
@@ -810,6 +815,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
+            crate::zone::stop(ui);
             match tool {
                 Tool::Measure => set_hint(ui, FIRST_POINT_HINT),
                 // Cards follow committed edits; during a gizmo drag they update on release.
@@ -1342,6 +1348,14 @@ pub(crate) fn store_sel(a: &mut AppState, sel: Sel) -> bool {
 
 /// Selection set from the UI (scene row click, clear, folder actions): stored locally, sent, refreshed.
 pub(crate) fn select_sel(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, sel: Sel) {
+    // Selecting anything but the zoned table ends zone edit (and its fading).
+    if crate::zone::active().is_some_and(|pid| sel.primary != Some(SelectionTarget::Platform(pid))) {
+        let tool = Tool::Select;
+        ui.set_tool(0);
+        crate::zone::stop(ui);
+        set_hint(ui, "");
+        app.borrow().send(ViewportRequest::SetTool(tool));
+    }
     let changed = store_sel(&mut app.borrow_mut(), sel);
     if changed {
         ui.set_inspector_error("".into());

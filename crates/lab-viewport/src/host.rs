@@ -230,7 +230,7 @@ pub fn start(
 fn add_scene_plugins(app: &mut App, document: Document) {
     app.add_plugins((crate::hole_material::HoleGridPlugin, crate::room::RoomPlugin, crate::glb::GlbPlugin, crate::thumbnail::ThumbnailPlugin, crate::export::ExportPlugin));
     app.add_plugins((crate::scene::ScenePlugin { document }, crate::camera::CameraPlugin, crate::picking::PickingPlugin));
-    app.add_plugins((crate::place::PlacePlugin, crate::gizmo::GizmoPlugin, crate::isolate::IsolatePlugin, crate::measure::MeasurePlugin, crate::probe::ProbePlugin, crate::overlay::OverlayPlugin, crate::inspect::InspectPlugin, crate::feature_pick::FeaturePickPlugin, crate::feature_pick::DofGlyphPlugin));
+    app.add_plugins((crate::place::PlacePlugin, crate::gizmo::GizmoPlugin, crate::isolate::IsolatePlugin, crate::measure::MeasurePlugin, crate::zone::ZonePlugin, crate::probe::ProbePlugin, crate::overlay::OverlayPlugin, crate::inspect::InspectPlugin, crate::feature_pick::FeaturePickPlugin, crate::feature_pick::DofGlyphPlugin));
     app.add_plugins((crate::beams::BeamsPlugin, crate::collide::CollidePlugin));
     app.add_plugins(crate::part_box::PartBoxPlugin);
 }

@@ -100,6 +100,11 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 ViewportEvent::HoverChanged(_) => {}
                 ViewportEvent::BeamHover(hit) => controller::on_beam_hover(&ui, &app, hit),
                 ViewportEvent::AimTarget { node, point } => controller::on_aim_target(&ui, &app, &models, node, point),
+                ViewportEvent::ZoneChanged { platform, index, shape, done } => {
+                    crate::zone::on_changed(&ui, &app, &models, platform, index, shape, done);
+                }
+                ViewportEvent::ZoneSelected(index) => crate::zone::on_selected(&ui, &app, index),
+                ViewportEvent::ZoneAnchor(pos) => crate::zone::on_anchor(&ui, pos),
                 ViewportEvent::ContextMenu { target, pos } => {
                     controller::on_viewport_context_menu(&ui, &app, &models, target, pos);
                 }
