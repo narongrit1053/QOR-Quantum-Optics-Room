@@ -31,7 +31,7 @@ mod outline;
 mod overlay;
 mod part_box;
 mod picking;
-mod probe;
+mod beam_camera;
 mod place;
 mod platform;
 mod room;
@@ -177,8 +177,6 @@ pub enum ViewportRequest {
     SetBeams(bool),
     /// Re-run the full beam trace with mesh blocking for non-optical parts.
     RecalculateBeams,
-    /// Beam Profiler: remove probe `i` (as `OverlayItem::Probe` numbers them), or all with `None`.
-    ClearProbes(Option<usize>),
     /// M8 view cube. Ease the 3D camera to this direction (as `CameraOrient` reports it) around
     /// the orbit pivot, keeping the distance. Ignored outside the 3D view.
     ViewDirection { yaw: f32, pitch: f32 },
@@ -244,8 +242,9 @@ pub enum Tool {
     Constrain,
     /// M9. Joint tool (docs/M9-PLAN.md E gives it behaviour).
     Joint,
-    /// Beam Profiler: in Top view a click near a beam pins a probe there (up to 4).
-    Probe,
+    /// Beam Camera: the pointer probes the nearest beam ([`ViewportEvent::BeamProbe`]) in 3D and
+    /// Top view; a click on a beam pins the point ([`ViewportEvent::BeamPinned`]).
+    BeamCamera,
     /// Aim Mirror: one click on a part or table hole aims the chosen mirror at it.
     AimMirror,
     /// Zone edit on `platform`: a drag on its top draws a `kind` zone; a drag on a zone or its
@@ -328,6 +327,14 @@ pub enum ViewportEvent {
     /// The pointer is over a drawn beam: the world point on it (mm) and the pointer position in
     /// physical px of the viewport. `None` when it leaves the beam.
     BeamHover(Option<(bevy::math::DVec3, Vec2)>),
+    /// Beam Camera: the probe point snapped onto a beam (room frame, mm); `None` off the beams.
+    /// Sent at most once per frame, only when it moved.
+    BeamProbe(Option<bevy::math::DVec3>),
+    /// Beam Camera: a click on a beam at this point asks to pin it.
+    BeamPinned(bevy::math::DVec3),
+    /// Beam Camera: where pin `i` (`Document::beam_pins` order) shows, physical px; a pin can
+    /// show in both panes of Split. Empty when the tool is off.
+    BeamPinMarks(Vec<(usize, Vec2)>),
     /// Aim Mirror picked a target part or world point (snapped to a hole when on a platform).
     AimTarget { node: Option<lab_core::NodeId>, point: Option<bevy::math::DVec3> },
     /// Zone tool: zone `index` of `platform` takes `shape` (platform frame, mm); an index past
@@ -398,8 +405,6 @@ pub enum OverlayItem {
     Label { target: SelectionTarget, pos: Vec2 },
     /// Dimension line between two projected points; the app formats `length_mm` in the display unit.
     Dimension { a: Vec2, b: Vec2, length_mm: f64 },
-    /// Beam Profiler probe `index` at world point `at` (room frame, mm), projected to `pos`.
-    Probe { index: usize, at: bevy::math::DVec3, pos: Vec2 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -440,7 +445,6 @@ pub(crate) enum FrameRequest {
     ExportImage(std::path::PathBuf, u32, u32),
     SetBeams(bool),
     RecalculateBeams,
-    ClearProbes(Option<usize>),
     ViewDirection(f32, f32),
     HighlightFeature(Option<(SelectionTarget, lab_core::part::Feature)>),
     SetHidden(Vec<lab_core::NodeId>),

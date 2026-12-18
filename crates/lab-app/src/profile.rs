@@ -75,7 +75,7 @@ pub fn profile(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, trace: &T
     (!points.is_empty()).then_some(Profile { source, points, markers })
 }
 
-fn wavelength_nm(doc: &Document, trace: &Trace, i: usize) -> f64 {
+pub(crate) fn wavelength_nm(doc: &Document, trace: &Trace, i: usize) -> f64 {
     doc.node(trace.segments[i].source)
         .and_then(|n| n.params.get("beam_wavelength_nm"))
         .and_then(lab_core::part::ParamValue::as_f64)

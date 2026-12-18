@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **New projects start without a room.** Add one with *Room* on the Room tab; adding a door or window adds the room too. Projects that already have a room open unchanged.
+- **Beam Camera replaces the Beam Profiler.** On the Beam tab, *Beam camera* opens a small camera frame of the beam: hover a beam in 3D or Top view and the probe follows it, showing the false-colour spot, its 1/e² diameter, distance from the source, peak, wavelength and power. Click (or *Pin*) to keep a point; pins are saved in the project, can be renamed and deleted, and two ticked pins are compared side by side. The old click-to-probe cards are gone; older projects still open.
 - **Removed: the Blueprint view.** The 2D Diagram replaces it. The View ribbon button, the Top-view toolbar button and the "Toggle Blueprint" command are gone.
 
 ## v0.0.19

@@ -114,7 +114,8 @@ fn update_beams(
                 beams.inspecting = part.is_some();
                 state.cheap_dirty = true;
             }
-            FrameRequest::ApplyChanges(..) => state.cheap_dirty = true,
+            // Pins are not part of the scene: the drawn beams stay.
+            FrameRequest::ApplyChanges(_, changes) if !changes.only_pins() => state.cheap_dirty = true,
             FrameRequest::LoadDocument(_) | FrameRequest::RecalculateBeams => state.full_dirty = true,
             _ => {}
         }

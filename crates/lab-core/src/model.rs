@@ -207,7 +207,17 @@ pub struct Document {
     /// Optional so projects saved before the 2D export panel still load.
     #[serde(default, skip_serializing_if = "SvgExport::is_default")]
     pub svg_export: SvgExport,
+    /// Beam Camera pins. Optional so older projects (and their unknown fields) still load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beam_pins: Vec<BeamPin>,
     next_id: u64,
+}
+
+/// A Beam Camera pin: a named point on a beam (room frame, mm).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BeamPin {
+    pub name: String,
+    pub at: DVec3,
 }
 
 impl Document {
@@ -221,6 +231,7 @@ impl Document {
             nodes: Vec::new(),
             groups: Vec::new(),
             svg_export: SvgExport::default(),
+            beam_pins: Vec::new(),
             next_id: 1,
         }
     }
@@ -417,6 +428,7 @@ impl Document {
             && self.nodes == other.nodes
             && self.groups == other.groups
             && self.svg_export == other.svg_export
+            && self.beam_pins == other.beam_pins
     }
 
     /// Pretty JSON.

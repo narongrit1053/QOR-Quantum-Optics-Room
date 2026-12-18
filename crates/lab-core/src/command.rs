@@ -7,7 +7,7 @@
 use glam::{DQuat, DVec3};
 
 use crate::limits::MAX_ID;
-use crate::model::{Attach, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support, SvgExport};
+use crate::model::{Attach, BeamPin, Document, Group, GroupId, Node, NodeId, Parent, Platform, PlatformId, Support, SvgExport};
 use crate::part::Params;
 use crate::room::Room;
 use crate::selection::SelectionTarget;
@@ -89,6 +89,8 @@ pub enum Command {
     SetRoom(Box<Room>),
     /// Replaces the 2D SVG export settings (export only, never the 3D scene).
     SetSvgExport(Box<SvgExport>),
+    /// Replaces the Beam Camera pins (readouts only, never the 3D scene).
+    SetBeamPins(Vec<BeamPin>),
     AddGroup {
         group: Group,
         index: Option<usize>,
@@ -182,6 +184,7 @@ pub struct ChangeSet {
     pub room_changed: bool,
     pub groups_changed: bool,
     pub export_changed: bool,
+    pub pins_changed: bool,
 }
 
 fn union<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
@@ -203,6 +206,12 @@ impl ChangeSet {
             && !self.room_changed
             && !self.groups_changed
             && !self.export_changed
+            && !self.pins_changed
+    }
+
+    /// Only the Beam Camera pins changed: the scene and the beams are as before.
+    pub fn only_pins(&self) -> bool {
+        self.pins_changed && ChangeSet { pins_changed: false, ..self.clone() }.is_empty()
     }
 
     /// Union of both change sets, deduplicated by id; aspects of the same platform are OR-ed.
@@ -221,6 +230,7 @@ impl ChangeSet {
         self.room_changed |= other.room_changed;
         self.groups_changed |= other.groups_changed;
         self.export_changed |= other.export_changed;
+        self.pins_changed |= other.pins_changed;
     }
 
     pub fn touches(&self, t: SelectionTarget) -> bool {
@@ -667,6 +677,11 @@ impl Command {
                 let export_changed = old != doc.svg_export;
                 Ok((Command::SetSvgExport(Box::new(old)), ChangeSet { export_changed, ..Default::default() }))
             }
+            Command::SetBeamPins(pins) => {
+                let old = std::mem::replace(&mut doc.beam_pins, pins);
+                let pins_changed = old != doc.beam_pins;
+                Ok((Command::SetBeamPins(old), ChangeSet { pins_changed, ..Default::default() }))
+            }
             Command::AddGroup { group, index } => {
                 let id = group.id;
                 check_new_id(doc, id.0)?;
@@ -800,6 +815,7 @@ impl Command {
             }
             Command::SetRoom(_) => "Edit Room".into(),
             Command::SetSvgExport(_) => "Edit SVG export".into(),
+            Command::SetBeamPins(_) => "Edit beam pins".into(),
             Command::AddGroup { group, .. } => {
                 if group.name == "Group" || group.name.starts_with("Group ") {
                     group.name.clone()
@@ -1139,6 +1155,13 @@ mod tests {
         export.part_mut(NodeId(1)).dx = 12.0;
         let changes = round_trip(&doc, Command::SetSvgExport(Box::new(export)));
         assert!(changes.export_changed && changes.nodes_updated.is_empty());
+
+        // SetBeamPins touches only the pins.
+        let pins = vec![crate::model::BeamPin { name: "Pin 1".into(), at: DVec3::new(10.0, 20.0, 75.0) }];
+        let changes = round_trip(&doc, Command::SetBeamPins(pins));
+        assert!(changes.pins_changed && !changes.export_changed && changes.nodes_updated.is_empty());
+        assert!(changes.only_pins());
+        assert!(!ChangeSet { pins_changed: true, room_changed: true, ..Default::default() }.only_pins());
 
         // RestorePlatform (the inverse of RemovePlatform) as a command of its own.
         let mut removed = doc.clone();

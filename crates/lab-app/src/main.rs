@@ -32,7 +32,7 @@ mod parts_panel;
 mod place;
 mod preflight_panel;
 mod profile_panel;
-mod probe;
+mod beam_camera_ui;
 mod relations;
 mod transform;
 mod update;

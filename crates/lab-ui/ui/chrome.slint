@@ -605,7 +605,7 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Probe";
                 last: true;
-                RibbonButton { icon: "target"; label: "Profiler"; tip: "Beam profiler"; active: root.tool == 6; clicked => { root.action("tool.probe"); } }
+                RibbonButton { icon: "target"; label: "Beam camera"; tip: "Beam Camera: hover a beam to see its spot, click to pin"; active: root.tool == 6; clicked => { root.action("tool.beam_camera"); } }
                 RibbonButton { icon: "rotate"; label: "Aim mirror"; tip: "Aim mirror at target"; clicked => { root.action("edit.aim_mirror"); } }
                 RibbonButton { icon: "chart"; label: "Beam profile"; clicked => { root.action("view.beam_profile"); } }
             }

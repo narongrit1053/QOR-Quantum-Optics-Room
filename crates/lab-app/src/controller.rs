@@ -186,7 +186,7 @@ pub fn refresh_all(ui: &AppWindow, app: &AppState, models: &UiModels) {
     refresh_document(ui, app, models);
     refresh_inspector(ui, app, models);
     crate::overlay::refresh(ui, app);
-    crate::probe::refresh(ui, app);
+    crate::beam_camera_ui::refresh(ui, app);
     crate::zone::refresh(ui, app);
     // Select and Move: what dragging the selected stacked part moves.
     let tool = ui.get_tool();
@@ -351,10 +351,7 @@ fn tool_escape(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         }
         4 => crate::constrain::escape(ui, app),
         crate::zone::TOOL => crate::zone::escape(ui, app),
-        6 if crate::probe::any() => {
-            app.borrow().send(ViewportRequest::ClearProbes(None));
-            true
-        }
+        6 => crate::beam_camera_ui::escape(ui, &app.borrow()),
         _ => false,
     };
     if !cancelled {
@@ -434,6 +431,9 @@ pub fn close_sheet(ui: &AppWindow, app: &mut AppState) {
 fn on_field_committed(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, id: &str, text: &str) -> bool {
     if id.starts_with("cpanel.") {
         return crate::constrain::panel_field(ui, app, models, id, text);
+    }
+    if let Some(i) = id.strip_prefix("beamcam.rename.").and_then(|i| i.parse().ok()) {
+        return crate::beam_camera_ui::rename(ui, app, models, i, text);
     }
     let outcome = {
         let a = app.borrow();
@@ -800,20 +800,25 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "library.import_folder" => crate::import::choose_folder(ui),
         "import.step_insert" => crate::import::insert_dialog(ui, app, models),
         "paste.cancel" => ui.set_paste_target("".into()),
-        "probe.clear" => app.borrow().send(ViewportRequest::ClearProbes(None)),
         "tool.escape" => tool_escape(ui, app, models),
-        id if id.starts_with("probe.close.") => {
-            if let Ok(i) = id["probe.close.".len()..].parse() {
-                app.borrow().send(ViewportRequest::ClearProbes(Some(i)));
+        "beamcam.pin" => crate::beam_camera_ui::pin(ui, app, models, None),
+        id if id.starts_with("beamcam.delete.") => {
+            if let Ok(i) = id["beamcam.delete.".len()..].parse() {
+                crate::beam_camera_ui::delete(ui, app, models, i);
             }
         }
-        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.probe" => {
+        id if id.starts_with("beamcam.check.") => {
+            if let Ok(i) = id["beamcam.check.".len()..].parse() {
+                crate::beam_camera_ui::toggle_check(ui, &app.borrow(), i);
+            }
+        }
+        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.beam_camera" => {
             let (index, tool) = match id {
                 "tool.move" => (1, Tool::Move),
                 "tool.rotate" => (2, Tool::Rotate),
                 "tool.measure" => (3, Tool::Measure),
                 "tool.constrain" => (4, Tool::Constrain),
-                "tool.probe" => (6, Tool::Probe),
+                "tool.beam_camera" => (6, Tool::BeamCamera),
                 _ => (0, Tool::Select),
             };
             ui.set_tool(index);
@@ -822,10 +827,10 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
             crate::zone::stop(ui);
+            crate::beam_camera_ui::reset(ui, &app.borrow());
             match tool {
                 Tool::Measure => set_hint(ui, FIRST_POINT_HINT),
-                // Cards follow committed edits; during a gizmo drag they update on release.
-                Tool::Probe => set_hint(ui, "Click a beam to pin a probe (Esc clears pins, Esc again: back to Select)"),
+                Tool::BeamCamera => set_hint(ui, "Hover a beam to see its spot; click to pin (Esc: back to Select)"),
                 Tool::Move | Tool::Rotate => set_hint(ui, "Esc: back to Select"),
                 _ => {}
             }
@@ -1091,8 +1096,10 @@ fn execute_sel_raw(
         });
         let before = current_sel(&a.session);
         let select_requested = select.is_some();
+        let key = (a.doc_token, a.session.history.state_id());
         match a.session.execute(command, Some(label)) {
             Ok(changes) => {
+                crate::beams::keep_full_trace(&mut a, key, &changes);
                 if let Some(sel) = select {
                     let norm = normalize_sel(&a.session.doc, sel);
                     if norm.primary.is_some() {
@@ -1156,10 +1163,12 @@ pub(crate) fn undo_redo(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         let history = &a.session.history;
         let label = if redo { history.redo_label() } else { history.undo_label() }.map(str::to_owned);
         let before = current_sel(&a.session);
+        let key = (a.doc_token, a.session.history.state_id());
         let result = if redo { a.session.redo() } else { a.session.undo() };
         match result {
             None => return,
             Some(Ok(changes)) => {
+                crate::beams::keep_full_trace(&mut a, key, &changes);
                 if let Some(target) = changes.single_target()
                     && Some(target) != a.session.selection
                     && target.exists_in(&a.session.doc)
@@ -1419,7 +1428,8 @@ pub fn on_viewport_stack(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &U
 /// `ViewportEvent::BeamHover`: the beam's height above the table beside the pointer.
 pub fn on_beam_hover(ui: &AppWindow, app: &Rc<RefCell<AppState>>, hit: Option<(lab_core::glam::DVec3, lab_viewport::Vec2)>) {
     let app = app.borrow();
-    let tip = hit.and_then(|(at, pos)| {
+    // The Beam Camera panel shows the beam instead.
+    let tip = hit.filter(|_| ui.get_tool() != 6).and_then(|(at, pos)| {
         let (height, table) = lab_app::profile::beam_height(&app.session.doc, &app.beams, at)?;
         let pos = pos / ui.window().scale_factor();
         let text = format!("Beam {} above {table}", lab_core::units::format_length_with_unit(height, app.units()));

@@ -165,26 +165,20 @@ export struct OverlayItem {
     commands: string,
 }
 
-// One pass of a beam through a Beam Profiler probe: `spot` is the drawn spot diameter (the real 2w
-// is in `text`), `ellipse` the polarization path in a 28 px box (empty: no beam, no graphics),
-// `power` the fraction of the source.
-export struct ProbePass {
-    text: string,
-    spot: length,
-    ellipse: string,
-    power: float,
+// A Beam Camera pin row: its number (1-based), name, readout and frame; checked marks the two
+// pins being compared.
+export struct BeamPinRow {
+    number: int,
+    name: string,
+    detail: string,
+    checked: bool,
 }
 
-// A Beam Profiler card at probe point (x, y), a row per pass.
-export struct ProbeCard {
-    index: int,
+// Where a Beam Camera pin's number shows in the viewport (logical px).
+export struct BeamPinMark {
+    number: int,
     x: length,
     y: length,
-    // Top-left of the card, placed by lab-app so cards do not overlap.
-    card-x: length,
-    card-y: length,
-    title: string,
-    passes: [ProbePass],
 }
 
 // A command palette row (POLA-65).

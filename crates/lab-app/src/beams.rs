@@ -81,6 +81,18 @@ pub fn retrace(app: &mut AppState) {
     app.beams = lab_optics::trace_document(&app.session.doc, &|id| catalog.get(id).cloned());
 }
 
+/// A pins-only change leaves the beams as drawn: the mesh-blocked trace made for state `before`
+/// stays valid for the new state.
+pub fn keep_full_trace(app: &mut AppState, before: (u64, u64), changes: &lab_core::ChangeSet) {
+    let now = (app.doc_token, app.session.history.state_id());
+    if let Some((k, _)) = &mut app.beams_full
+        && changes.only_pins()
+        && *k == before
+    {
+        *k = now;
+    }
+}
+
 /// The Beam section for node `id`: hidden for parts without optical ports.
 pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
     let doc = &app.session.doc;
