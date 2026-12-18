@@ -3,259 +3,411 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>LabSetup — Plan the optical table before you build it</title>
-<meta name="description" content="Free, MIT-licensed Windows app for planning quantum-optics setups on a real hole grid in 3D and top view. Runs offline with physics preflight checks and SVG, CSV, and QuTiP exports.">
-<link rel="canonical" href="https://narongrit1053.github.io/QOR-Quantum-Optics-Room/">
-<meta name="theme-color" content="#0B0C0E">
-<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="LabSetup">
-<meta property="og:title" content="LabSetup — Plan the optical table before you build it">
-<meta property="og:description" content="Free, MIT-licensed Windows app for planning quantum-optics setups on a real hole grid in 3D and top view. Runs offline with physics preflight checks and SVG, CSV, and QuTiP exports.">
-<meta property="og:url" content="https://narongrit1053.github.io/QOR-Quantum-Optics-Room/">
-<meta property="og:image" content="https://narongrit1053.github.io/QOR-Quantum-Optics-Room/img/og.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="LabSetup — Plan the optical table before you build it">
-<meta name="twitter:description" content="Free, MIT-licensed Windows app for planning quantum-optics setups on a real hole grid in 3D and top view.">
-<meta name="twitter:image" content="https://narongrit1053.github.io/QOR-Quantum-Optics-Room/img/og.jpg">
-<script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"LabSetup","description":"Free, MIT-licensed Windows desktop app for planning optical tables in 3D and top view, tracing laser beams, running physics preflight checks, and exporting SVG, BOM CSV, and QuTiP quantum modes.","applicationCategory":"DesignApplication","operatingSystem":"Windows 10, Windows 11 (64-bit)","softwareVersion":"0.0.18","datePublished":"2026-12-15","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","url":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/","downloadUrl":"https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-0.0.18.msi","releaseNotes":"https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.18","sameAs":"https://github.com/narongrit1053/QOR-Quantum-Optics-Room","image":"https://narongrit1053.github.io/QOR-Quantum-Optics-Room/img/og.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
-</script>
-<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<title>LabSetup: design laser-lab setups on a virtual optical table</title>
+<meta name="description" content="LabSetup is a free, offline Windows app for planning quantum-optics and laser setups: place mounts and optics on an M6 hole grid, trace the beams, run a Setup Preflight check, and export SVG drawings and parts lists.">
+<meta name="theme-color" content="#f1f4f7">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<script type="module" src="js/main.js"></script>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip" href="#main">Skip to content</a>
 
-<svg class="svg-defs" width="0" height="0" aria-hidden="true">
-  <symbol id="i-download" viewBox="0 0 20 20"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-check" viewBox="0 0 20 20"><path d="m5 10.5 3.2 3L15 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-file" viewBox="0 0 20 20"><path d="M6 2.8h5.5L15 6.3V17a.2.2 0 0 1-.2.2H6a.2.2 0 0 1-.2-.2V3a.2.2 0 0 1 .2-.2Zm5.2 0V6.6H15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
-  <symbol id="i-menu" viewBox="0 0 20 20"><path d="M3 5.5h14M3 10h14M3 14.5h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>
-
-<header class="bar">
-  <div class="wrap bar-row">
-    <a class="mark" href="#top" aria-label="LabSetup home">
-      <img src="img/favicon.svg" width="28" height="28" alt="">
-      <span>LabSetup</span>
-    </a>
-    <nav class="desk-nav" aria-label="Sections">
-      <a href="#new">What's new</a>
-      <a href="#features">Features</a>
-      <a href="#samples">Samples</a>
-      <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" target="_blank" rel="noopener noreferrer">GitHub</a>
-    </nav>
-    <div class="bar-actions">
-      <a class="btn btn-small" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-0.0.18.msi" target="_blank" rel="noopener noreferrer">Download</a>
-      <details class="mob-nav">
-        <summary class="mob-toggle" aria-label="Open navigation menu">
-          <svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg>
-        </summary>
-        <nav class="mob-drawer" aria-label="Mobile sections">
-          <a href="#new">What's new</a>
-          <a href="#features">Features</a>
-          <a href="#samples">Samples</a>
-          <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-v0.0.18-windows-x64.zip" target="_blank" rel="noopener noreferrer">Portable ZIP (68.2 MiB)</a>
-        </nav>
-      </details>
-    </div>
-  </div>
+<header class="top">
+  <a class="wordmark" href="#main" aria-label="LabSetup home">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="21" class="frame"/><path class="beam" d="M4 17 L13 8"/><path class="ink" d="M10.2 5.2 L15.8 10.8"/><path class="beam" d="M13 8 L20 8"/></svg>
+    LabSetup
+  </a>
+  <nav aria-label="Main">
+    <a href="#workflow">Workflow</a>
+    <a href="#features">Features</a>
+    <a href="#shortcuts">Shortcuts</a>
+    <a href="#install">Install</a>
+    <a href="#faq">FAQ</a>
+    <a class="nav-cta" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.19" rel="noopener noreferrer">Download</a>
+  </nav>
 </header>
 
 <main id="main">
-  <section id="top" class="hero">
-    <div class="wrap hero-copy">
-      <h1>Plan the optical table before you build&nbsp;it.</h1>
-      <p class="pitch">Lay out a quantum-optics experiment on a real hole grid, in 3D and top view. LabSetup traces the beam through every optic and checks the setup before you order parts.</p>
-      <div class="cta">
-        <div class="cta-actions">
-          <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-0.0.18.msi" target="_blank" rel="noopener noreferrer">
-            <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows
-          </a>
-          <a class="zip-link" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-v0.0.18-windows-x64.zip" target="_blank" rel="noopener noreferrer">Portable ZIP · 68.2 MiB</a>
-        </div>
-        <p class="meta">MSI installer · 57.0 MiB · Free and open source (MIT) · Windows 10/11 x64 · runs offline</p>
-      </div>
-      <p class="preview-note"><span class="dot" aria-hidden="true"></span><span>Early preview, v0.0.18<span class="wide-only">: expect rough edges and changes between versions</span></span></p>
-    </div>
 
-    <div class="hero-stage">
-      <figure class="window hero-shot">
-        <picture>
-          <source media="(max-width: 640px)" srcset="img/hero-narrow.webp" width="1132" height="1062">
-          <img src="img/hero.webp" width="1920" height="1027" alt="LabSetup v0.0.18 split view showing an optical table in 3D on the left and dimensioned top view on the right, with a traced laser path through generic mirrors, half-wave plate, polarizing beamsplitter, lens, and fiber coupler.">
-        </picture>
-      </figure>
-      <p class="wrap caption">The sample <a href="samples/hero-polarization-fiber.labsetup" download>hero-polarization-fiber.labsetup</a>: laser head, steering mirrors, half-wave plate, polarizing beamsplitter, and fiber coupler at 75 mm beam height.</p>
+<section class="hero grid-bg" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <p class="tag">LabSetup 0.0.19 · Windows x64 · works offline</p>
+    <h1 id="hero-title">Design <span class="nb">laser-lab</span> setups on a virtual optical table</h1>
+    <p class="pitch">LabSetup is a desktop app for planning quantum-optics experiments. Put mounts, posts, optics and lasers on the hole grid, trace the beams, check the setup for problems, then export a drawing and a parts list.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.19" rel="noopener noreferrer">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 15.5h12"/></svg>
+        Download for Windows
+      </a>
+      <a class="btn btn-ghost" href="#workflow">See the workflow</a>
     </div>
-  </section>
+    <p class="fine">Free · MIT licence · MSI installer or portable zip</p>
+    <figure class="shot">
+      <img src="img/app-3d-1200.webp" srcset="img/app-3d-640.webp 640w, img/app-3d-1200.webp 1200w" sizes="(max-width: 960px) 92vw, 42vw" width="1200" height="644" fetchpriority="high" decoding="async" alt="LabSetup's 3D Layout view of the built-in demo project, Rb-87 beam path: a laser, mirrors and lenses on an optical table, with the scene list on the left.">
+      <figcaption><b>Fig. 1</b> 3D Layout with the built-in demo project (Rb-87 beam path).</figcaption>
+    </figure>
+  </div>
 
-  <section id="new" class="new">
-    <div class="wrap new-grid">
+  <figure class="bench">
+    <svg id="bench" viewBox="0 0 800 600" role="img" aria-labelledby="bench-title">
+      <title id="bench-title">Top view of a laser head, a kinematic mirror mount and a photodiode on an optical breadboard</title>
+      <defs>
+        <pattern id="holes" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="20" cy="20" r="4" class="hole"/></pattern>
+        <marker id="arr" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 Z" class="arrowhead"/></marker>
+      </defs>
+      <rect class="plate" x="1" y="1" width="798" height="598"/>
+      <rect x="1" y="1" width="798" height="598" fill="url(#holes)"/>
+      <rect class="frame" x="9" y="9" width="782" height="582"/>
+
+      <g class="dim">
+        <line x1="100" y1="546" x2="100" y2="568"/><line x1="140" y1="546" x2="140" y2="568"/>
+        <line x1="100" y1="562" x2="140" y2="562" marker-start="url(#arr)" marker-end="url(#arr)"/>
+        <text x="150" y="567">25 mm</text>
+      </g>
+
+      <g class="part" aria-hidden="true">
+        <rect class="base" x="82" y="410" width="36" height="100" rx="3"/>
+        <circle class="screw" cx="100" cy="420" r="6"/><circle class="screw" cx="100" cy="500" r="6"/>
+        <rect class="base" x="486" y="412" width="28" height="96" rx="3"/>
+        <circle class="screw" cx="500" cy="420" r="6"/><circle class="screw" cx="500" cy="500" r="6"/>
+        <rect class="base" x="648" y="96" width="24" height="88" rx="3"/>
+        <circle class="screw" cx="660" cy="100" r="6"/><circle class="screw" cx="660" cy="180" r="6"/>
+      </g>
+
+      <g class="part laser">
+        <rect class="body" x="40" y="440" width="140" height="40" rx="4"/>
+        <path class="thin" d="M64 440v40M72 440v40M80 440v40"/>
+        <rect class="body" x="180" y="448" width="14" height="24" rx="2"/>
+        <circle class="hidden-line" cx="100" cy="460" r="10"/>
+      </g>
+      <line class="beam" x1="194" y1="460" x2="500" y2="460"/>
+
+      <g transform="translate(500 460)"><g id="beam-out">
+        <line class="beam beam-halo" id="beam-halo" x1="0" y1="0" x2="300" y2="0"/>
+        <line class="beam" id="beam-core" x1="0" y1="0" x2="300" y2="0"/>
+      </g></g>
+
+      <g class="part detector" id="detector">
+        <circle class="pd-glow" cx="660" cy="140" r="34"/>
+        <circle class="body" cx="660" cy="140" r="22"/>
+        <circle class="pd" cx="660" cy="140" r="13"/>
+        <path class="thin" d="M660 114v12M660 154v12M634 140h12M674 140h12"/>
+      </g>
+
+      <g transform="translate(500 460)"><g id="mirror" class="part">
+        <path class="centre" d="M-84 0H-6"/>
+        <rect class="glass" x="-5" y="-30" width="5" height="60"/>
+        <path class="coat" d="M-5 -30V30"/>
+        <rect class="body" x="0" y="-36" width="9" height="72" rx="1.5"/>
+        <rect class="body" x="9" y="-38" width="15" height="76" rx="2"/>
+        <rect class="body" x="24" y="-29" width="22" height="7"/><rect class="body" x="46" y="-32" width="11" height="13" rx="2"/>
+        <rect class="body" x="24" y="22" width="22" height="7"/><rect class="body" x="46" y="19" width="11" height="13" rx="2"/>
+      </g>
+      <circle class="hidden-line" cx="0" cy="0" r="10"/></g>
+
+      <g class="balloon" aria-hidden="true">
+        <line x1="100" y1="385" x2="100" y2="410"/><circle cx="100" cy="372" r="13"/><text x="100" y="372">1</text>
+        <line x1="500" y1="543" x2="500" y2="508"/><circle cx="500" cy="556" r="13"/><text x="500" y="556">2</text>
+        <line x1="721" y1="89" x2="676" y2="125"/><circle cx="730" cy="80" r="13"/><text x="730" y="80">3</text>
+      </g>
+    </svg>
+    <p class="readout" id="readout"><span>Incidence <b id="r-aoi">30.3°</b></span><span>Deviation <b id="r-out">62.4°</b></span><span>Photodiode <b id="r-pd">dark</b></span></p>
+    <ol class="key" aria-label="Parts in the drawing">
+      <li><b>1</b> Laser head on a post</li>
+      <li><b>2</b> Kinematic mirror mount, two adjusters</li>
+      <li><b>3</b> Photodiode on a post</li>
+    </ol>
+    <figcaption id="hint"><b>Fig. 2</b> M6 holes, 25 mm pitch. Move your pointer to steer the beam onto the photodiode.</figcaption>
+  </figure>
+</section>
+
+<section class="sec" id="who" aria-labelledby="who-title">
+  <div class="wrap two">
+    <header class="sec-head">
+      <h2 id="who-title">For people who lay out laser experiments on optical tables</h2>
+    </header>
+    <div class="prose">
+      <p>LabSetup is for designing quantum-optics and laser lab setups on optical tables and custom platforms, before anything is bolted down. It is a native Windows app that runs offline: no web view, no networking code linked in, and no rendering while nothing changes.</p>
+      <p>You work in 3D and in a top view, with real mounting hardware on a real hole grid, and every beam is traced through the optics as you move a part.</p>
+    </div>
+    <table class="spec" aria-label="At a glance">
+      <tbody>
+        <tr><th scope="row">Platforms</th><td>Table and breadboard presets, or custom platforms from a polygon outline or a DXF file</td></tr>
+        <tr><th scope="row">Hole grids</th><td>Metric M6 on 25 mm, imperial ¼-20 on 1 in, or a custom pitch</td></tr>
+        <tr><th scope="row">Views</th><td>3D Layout, Top, and a 2D Diagram workspace</td></tr>
+        <tr><th scope="row">Built with</th><td>Rust, a Slint interface and a Bevy 3D viewport</td></tr>
+        <tr><th scope="row">Licence</th><td>MIT, source on GitHub</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="story grid-bg" id="story" aria-labelledby="story-title">
+  <div class="story-sticky">
+    <div class="story-head">
       <div>
-        <h2>New in v0.0.18</h2>
-        <p class="lede">Released 15 December 2026. Check a setup for physics issues before ordering hardware, build a parts order list from local stock, and export clean figures or QuTiP modes.</p>
-        <ul class="changes">
-          <li><strong>Setup Preflight.</strong> Six physics and clearance checks in one list, paired with <code>labsetup-cli validate --physics</code>.</li>
-          <li><strong>Beam tools and Aim Mirror.</strong> Aim a mirror until the beam hits your target to 0.01 mm, inspect the beam profile chart and fiber coupling, and edit lens focal length or beamsplitter ratio.</li>
-          <li><strong>Parts List drawer.</strong> Track quantities on hand in <code>stock.json</code> and export only the remaining items as CSV.</li>
-          <li><strong>Compare project versions.</strong> <em>File &gt; Compare with</em> highlights added, moved, or edited parts, platforms, beam sources, and constraints in 3D and top view.</li>
-          <li><strong>Connect AI agents.</strong> One click configures <code>labsetup-cli</code> across 13 local coding agents so you can describe setups and undo any step.</li>
-          <li><strong>SVG, DXF, and Quantum modes.</strong> Export vector top-view SVGs, import DXF platform outlines with exclusion zones, and write quantum-mode JSON with a QuTiP example.</li>
-        </ul>
-        <p class="more"><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.18" target="_blank" rel="noopener noreferrer">v0.0.18 release notes on GitHub</a> · <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases" target="_blank" rel="noopener noreferrer">All releases</a></p>
+        <h2 id="story-title">From 3D layout to 2D diagram</h2>
       </div>
-
-      <aside class="release-facts" aria-label="Release details">
-        <h3>Release summary</h3>
-        <dl class="facts-list">
-          <div><dt>Version</dt><dd>v0.0.18 (Early preview)</dd></div>
-          <div><dt>Released</dt><dd>15 December 2026</dd></div>
-          <div><dt>License</dt><dd>MIT Open Source</dd></div>
-          <div><dt>Platform</dt><dd>Windows 10/11 64-bit · DirectX 12</dd></div>
-          <div><dt>Packages</dt><dd>MSI 57.0 MiB · ZIP 68.2 MiB</dd></div>
-          <div><dt>CLI</dt><dd><code>labsetup-cli</code> included</dd></div>
-          <div><dt>Source</dt><dd><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" target="_blank" rel="noopener noreferrer">QOR-Quantum-Optics-Room</a></dd></div>
-        </dl>
-      </aside>
+      <div class="switch" aria-hidden="true"><span>3D Layout</span><span>2D Diagram</span><i></i></div>
     </div>
-  </section>
+    <figure class="story-stage">
+      <canvas class="story-canvas" role="img" aria-label="A grey 3D outline of a laser table with a laser, two mirrors, a lens, a half-wave plate, a beam splitter and two detectors. It tilts to a top view, and a flat 2D diagram of the same setup, drawn with the app's own symbols, settles over it."></canvas>
+      <figcaption>Diagram: LabSetup's own symbols, tags, legend and scale bar.</figcaption>
+    </figure>
+    <ol class="captions">
+      <li>Place real mounts, posts and optics on the hole grid in 3D Layout.</li>
+      <li>Move a mirror and the beam follows. Every reflection is traced as you work.</li>
+      <li>Switch to 2D Diagram: the same bench seen from above, drawn with the app's own symbols and ready to export.</li>
+    </ol>
+  </div>
+</section>
 
-  <section id="features" class="features">
-    <div class="wrap section-head">
-      <h2>What is inside v0.0.18</h2>
-      <p class="lede">Every screenshot below comes directly from the Windows v0.0.18 desktop build with its real controls and built-in optics.</p>
-    </div>
-
-    <article class="row wrap">
-      <div class="row-text">
-        <h3>Setup Preflight</h3>
-        <p>Six checks in one list: blocked beams, beams filling over 70% of an optic's aperture, overlapping parts, beams leaving the table, back-reflections into a laser, and beam-height changes over 1 mm. <code>labsetup-cli validate --physics</code> prints the same list.</p>
-      </div>
-      <figure class="window"><img src="img/preflight.webp" width="1200" height="750" loading="lazy" alt="LabSetup Setup Preflight dialog listing 10 note-level attachment items across generic optics on the polarization setup."></figure>
-    </article>
-
-    <article class="row row-flip wrap">
-      <div class="row-text">
-        <h3>Beam tools and Aim Mirror</h3>
-        <p>Aim Mirror turns a mirror until the beam hits your point, to 0.01 mm. Read the beam profile, fiber coupling and beam height on hover; set a lens focal length or a beam splitter ratio.</p>
-      </div>
-      <figure class="window"><img src="img/beam-tools.webp" width="1200" height="750" loading="lazy" alt="LabSetup Beam Profile panel plotting beam diameter against clear aperture at every optic from mirror to fiber coupler along a 1285 mm optical path."></figure>
-    </article>
-
-    <article class="row wrap">
-      <div class="row-text">
-        <h3>Parts List and stock tracking</h3>
-        <p>Build the order list in the app. Mark what you already own in <code>stock.json</code> and export only what's left to order as CSV.</p>
-      </div>
-      <figure class="window"><img src="img/parts-list.webp" width="1600" height="1369" loading="lazy" alt="LabSetup Parts List drawer displaying generic optics, need and stock columns, and Export To-Order CSV action. Vendor SKU column softly blurred for generic preview."></figure>
-    </article>
-
-    <article class="row row-flip wrap">
-      <div class="row-text">
-        <h3>Compare two versions</h3>
-        <p><em>File &gt; Compare with</em> shows which parts, platforms, beam sources and constraints changed between two versions of a project.</p>
-      </div>
-      <figure class="window"><img src="img/compare.webp" width="1650" height="1000" loading="lazy" alt="LabSetup Compare with hero-v1 drawer showing added mirror, moved laser head highlighted in both 3D and top views, and edited lens."></figure>
-    </article>
-
-    <article class="row wrap">
-      <div class="row-text">
-        <h3>Connect AI agents</h3>
-        <p>One click adds LabSetup as a tool to 13 coding agents on your PC, including Claude Code, Codex, Cursor and VS Code. Describe the experiment, then undo any step you don't like.</p>
-      </div>
-      <figure class="window shot-stage">
-        <img class="shot-native" src="img/connect-agents.webp" width="480" height="418" loading="lazy" alt="LabSetup Settings AI agents panel with Allow AI agents toggle, Connect AI agents button, and configured agent list.">
-      </figure>
-    </article>
-
-    <div class="wrap minor">
-      <figure class="minor-item">
-        <div class="minor-frame">
-          <img src="img/top-view-render.webp" width="1440" height="1091" loading="lazy" alt="Vector top-view SVG export of the polarization and fiber coupling table with hole grid, 780 nm beam path, and 1000 mm scale bar.">
+<section class="sec" id="workflow" aria-labelledby="workflow-title">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2 id="workflow-title">Four steps from an empty table to a finished drawing</h2>
+    </header>
+    <ol class="steps">
+      <li class="step">
+        <div class="step-text">
+          <p class="step-n">Step 1</p>
+          <h3>Place the platform and the parts</h3>
+          <p>Add a platform from a preset with the + next to Scene, or import a DXF outline for a custom one, with exclusion zones. Then drop mounts, posts, optics and lasers from the Library onto the hole grid and tie each part down with constraints.</p>
+          <ul>
+            <li>Ctrl+click to select several parts, Ctrl+G to group them</li>
+            <li>Save a whole stack, such as base, post holder, post, mount and mirror, as a bundle</li>
+            <li>Lengths accept mm, cm, m, in and ft</li>
+          </ul>
         </div>
-        <figcaption><strong>SVG export.</strong> Export the top view as a vector SVG, sized to the setup, for a paper or a proposal. <a href="img/top-view.svg" target="_blank" rel="noopener noreferrer">Open exported SVG</a>.</figcaption>
-      </figure>
-
-      <figure class="minor-item">
-        <div class="minor-frame">
-          <img src="img/library.webp" width="1600" height="855" loading="lazy" alt="LabSetup part library showing 28 generic posts, optics, fiber collimators, modulators, detectors, and crystals with search hint.">
+        <figure>
+          <img src="img/step-place.webp" width="530" height="280" loading="lazy" decoding="async" alt="Close-up of the 3D Layout: a demo optical table with a laser, mirrors, lenses and a beam splitter on mounts.">
+          <figcaption><b>Fig. 3</b> The demo table in 3D Layout.</figcaption>
+        </figure>
+      </li>
+      <li class="step">
+        <div class="step-text">
+          <p class="step-n">Step 2</p>
+          <h3>Trace the beams</h3>
+          <p>Beams follow your edits as you drag. Mirrors, beam splitters and wave plates act on polarization, and a part that is not an optic blocks the beam at its real shape. Click Recalculate to refresh what blocks what.</p>
+          <ul>
+            <li>Beam Profiler: click a beam in the top view for spot size, polarization and power</li>
+            <li>Aim Mirror turns a mirror until the beam hits a point you choose, to 0.01 mm</li>
+            <li>Beam height shows when you hover a beam</li>
+          </ul>
         </div>
-        <figcaption><strong>Part library.</strong> One searchable grid of parts. A comma means OR, a plus means AND. Bring your own JSON catalog via <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/blob/main/docs/CATALOG-FORMAT.md" target="_blank" rel="noopener noreferrer">CATALOG-FORMAT.md</a>.</figcaption>
-      </figure>
+        <figure>
+          <img src="img/step-trace.webp" width="815" height="375" loading="lazy" decoding="async" alt="The demo beam path in 2D Diagram: laser, mirrors M1 and M2, lens L1, half-wave plate HWP, polarizing beam splitter PBS and detectors D1 and D2, joined by a red 780 nm beam.">
+          <figcaption><b>Fig. 4</b> The traced beam path of the demo setup, 780 nm.</figcaption>
+        </figure>
+      </li>
+      <li class="step">
+        <div class="step-text">
+          <p class="step-n">Step 3</p>
+          <h3>Check it with Setup Preflight</h3>
+          <p>Preflight puts every beam and placement problem in one list. Click an entry to select and frame the part. The same list prints from the command line with <code>labsetup-cli validate --physics</code>, which exits with code 1 when it finds problems.</p>
+        </div>
+        <figure class="report">
+          <div class="report-box" role="group" aria-label="What Setup Preflight looks for">
+            <p class="report-title">Preflight checks</p>
+            <ul>
+              <li>Blocked beams</li>
+              <li>Beam fills more than 70% of an optic’s clear aperture</li>
+              <li>Overlapping parts</li>
+              <li>Beams leaving the table</li>
+              <li>Back-reflections into a laser</li>
+              <li>Beam-height change over 1 mm</li>
+            </ul>
+          </div>
+          <figcaption><b>Fig. 5</b> The problems Preflight lists. Unattached parts appear as a note, not as a problem.</figcaption>
+        </figure>
+      </li>
+      <li class="step">
+        <div class="step-text">
+          <p class="step-n">Step 4</p>
+          <h3>Export a drawing, a parts list or modes</h3>
+          <p>Choose the output you need. The 2D Diagram has an export editor with Symbols, Real outline, Colour and B&amp;W modes, and your adjustments are saved in the project.</p>
+          <table class="spec out" aria-label="Exports">
+            <thead><tr><th scope="col">Output</th><th scope="col">From</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">SVG top view, with beams, scale bar and legend</th><td>The app and <code>export-svg</code></td></tr>
+              <tr><th scope="row">Symbols diagram (real-size schematic symbols)</th><td>Symbols mode, <code>--symbols</code></td></tr>
+              <tr><th scope="row">Parts list and to-order CSV</th><td>Parts List, <code>bom</code></td></tr>
+              <tr><th scope="row">Quantum modes JSON</th><td>File menu and <code>export-modes</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figure>
+          <img src="img/app-2d-1200.webp" srcset="img/app-2d-640.webp 640w, img/app-2d-1200.webp 1200w" sizes="(max-width: 960px) 92vw, 48vw" width="1200" height="644" loading="lazy" decoding="async" alt="LabSetup's 2D Diagram of the demo setup: the toolbar shows the Symbols, Real outline, Colour and B&amp;W modes and the Export button, with the page title and a scale bar on the drawing.">
+          <figcaption><b>Fig. 6</b> 2D Diagram of the demo setup, with the export modes in the toolbar.</figcaption>
+        </figure>
+      </li>
+    </ol>
+  </div>
+</section>
 
-      <div class="spec-block">
-        <h3>DXF import</h3>
-        <p>Bring in a platform outline from DXF, with exclusion zones where nothing can be mounted.</p>
-        <p class="spec-meta">Supports custom breadboard plates, corner fillets, mounting hole grids, and keep-out regions inside a lab layout.</p>
-      </div>
-
-      <div class="spec-block">
-        <h3>Quantum modes</h3>
-        <p>Export the beam paths as quantum-mode JSON, with a format spec and a QuTiP example.</p>
-        <pre class="code-sample"><code>labsetup-cli export-modes table.labsetup -o modes.json</code></pre>
-        <p class="spec-links"><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/blob/main/docs/MODES-FORMAT.md" target="_blank" rel="noopener noreferrer">MODES-FORMAT.md</a> · <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/blob/main/examples/modes_to_qutip.py" target="_blank" rel="noopener noreferrer">modes_to_qutip.py</a></p>
-      </div>
+<section class="sec" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2 id="features-title">What is in the app</h2>
+    </header>
+    <div class="cards">
+      <article class="card"><p class="tag">Diagram</p><h3>2D Diagram workspace</h3><p>Switch with Ctrl+1 and Ctrl+2. 29 schematic symbols with lens variants and a cavity symbol that stretches to fit. Flip parts, edit label text and the label side, add notes, use several pages. Holders move with their optic.</p></article>
+      <article class="card"><p class="tag">Check</p><h3>Setup Preflight</h3><p>Blocked beams, beams that fill more than 70% of an optic’s clear aperture, overlapping parts, beams leaving the table, back-reflections into a laser and beam-height changes over 1 mm.</p></article>
+      <article class="card"><p class="tag">Aim</p><h3>Aim Mirror</h3><p>Turns a mirror until the beam hits a chosen point, to 0.01 mm. If it cannot get there, it reports an error and leaves the mirror alone.</p></article>
+      <article class="card"><p class="tag">Beam</p><h3>Beam profile and fiber coupling</h3><p>A beam profile chart and a fiber coupling readout. Beam height shows on hover, and the Beam Profiler probe gives spot size, polarization and power at a point.</p></article>
+      <article class="card"><p class="tag">Optics</p><h3>Editable optics</h3><p>Set a lens focal length (negative allowed), a beam splitter reflect ratio or a wave plate fast-axis angle in the inspector. Dichroic mirror, linear polarizer, AOM (first order) and a fiber link are in the library.</p></article>
+      <article class="card"><p class="tag">Parts</p><h3>Parts List</h3><p>Build the order list inside the app, with platform presets, a <code>stock.json</code> of what you already own and a to-order CSV. Exports no longer let a cell start with a spreadsheet formula character.</p></article>
+      <article class="card"><p class="tag">Compare</p><h3>Compare two project versions</h3><p>File, Compare with, or <code>labsetup-cli diff</code>. Lists parts, platforms, beam sources and constraints that were added, removed, moved or changed.</p></article>
+      <article class="card"><p class="tag">Platform</p><h3>DXF outline import</h3><p>Turn a DXF drawing into a custom platform with exclusion zones. Open outlines are closed by joining endpoints, and mirrored drawings are handled.</p></article>
+      <article class="card"><p class="tag">Catalog</p><h3>Catalog and STEP import</h3><p>Search with a category filter, List or Grid view and a To import list, then press Download &amp; import to turn STEP files into parts. Bring your own catalog JSON, or press Update catalog.</p></article>
+      <article class="card"><p class="tag">CLI</p><h3>labsetup-cli</h3><p>Reads the same project files without a window or GPU: <code>info</code>, <code>list</code>, <code>bom</code>, <code>validate --physics</code>, <code>export-svg</code>, <code>export-modes</code>, <code>diff</code> and <code>catalog</code>. It is read-only.</p></article>
+      <article class="card"><p class="tag">Agents</p><h3>AI agents over MCP</h3><p>Optional and switched off until you turn on Allow AI agents to control LabSetup. An agent can see and edit the open project, each step is one undo entry, and agents can’t save. You do.</p></article>
+      <article class="card"><p class="tag">Library</p><h3>Groups and bundles</h3><p>Group parts so they move as one rigid block, and save a whole assembly as a bundle to place anywhere. A bundle saved from a group comes back as a group.</p></article>
     </div>
-  </section>
 
-  <section id="uses" class="uses">
-    <div class="wrap">
-      <h2>Built for optical-table work</h2>
-      <dl class="use-list">
-        <div><dt>Plan an experiment before buying parts</dt><dd>Lay out optics on a dimensioned table, verify the beam reaches every element, and inspect clearances before bolting hardware down.</dd></div>
-        <div><dt>Catch clipping and height drift early</dt><dd>Inspect clear-aperture fill ratios, beam heights on hover, and back-reflections into the laser source from one checklist.</dd></div>
-        <div><dt>Lay out a whole lab room</dt><dd>Model rectangle, L-shaped, or polygon rooms with doors, windows, desks, equipment racks, and stacked breadboards.</dd></div>
-        <div><dt>Keep projects as plain files</dt><dd>Every scene saves locally as a readable <code>.labsetup</code> file with nothing sent to a server.</dd></div>
-      </dl>
+    <div class="cli">
+      <p class="tag">Command line · examples with file names of your own</p>
+      <pre><code>labsetup-cli info       demo.labsetup
+labsetup-cli validate   demo.labsetup --physics
+labsetup-cli bom        demo.labsetup -o parts.csv
+labsetup-cli export-svg demo.labsetup -o top.svg --symbols --theme light
+labsetup-cli diff       old.labsetup new.labsetup</code></pre>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="samples" class="samples">
-    <div class="wrap samples-grid">
-      <div>
-        <h2>Sample projects</h2>
-        <p class="lede">Open any scene directly in LabSetup from <em>File &gt; Open…</em> or run <code>labsetup.exe &lt;file&gt;</code>.</p>
-      </div>
-      <ul class="files">
-        <li><a href="samples/hero-polarization-fiber.labsetup" download><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg><span>hero-polarization-fiber.labsetup</span></a><span>Polarization and fiber-coupling table</span></li>
-        <li><a href="samples/stack-builder.labsetup" download><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg><span>stack-builder.labsetup</span></a><span>The same table plus a post stack at 100 mm</span></li>
-        <li><a href="samples/custom-platforms.labsetup" download><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg><span>custom-platforms.labsetup</span></a><span>L-shaped room, table and custom breadboard</span></li>
-        <li><a href="samples/vendor-parts.labsetup" download><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg><span>vendor-parts.labsetup</span></a><span>A table with an imported STEP bracket</span></li>
+<section class="sec" id="shortcuts" aria-labelledby="shortcuts-title">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2 id="shortcuts-title">Keyboard and mouse shortcuts</h2>
+    </header>
+    <div class="two-tables">
+      <table class="spec keys">
+        <caption>Mouse</caption>
+        <tbody>
+          <tr><th scope="row">Left-drag</th><td>Orbit (pans in the top view)</td></tr>
+          <tr><th scope="row">Right-drag, middle-drag</th><td>Pan</td></tr>
+          <tr><th scope="row">Wheel</th><td>Zoom toward the cursor</td></tr>
+          <tr><th scope="row">Click</th><td>Select a part, platform or wall</td></tr>
+          <tr><th scope="row">Ctrl+click</th><td>Add or remove a part from the selection</td></tr>
+        </tbody>
+      </table>
+      <table class="spec keys">
+        <caption>Keyboard</caption>
+        <tbody>
+          <tr><th scope="row"><kbd>T</kbd> <kbd>P</kbd></th><td>Top view, 3D view</td></tr>
+          <tr><th scope="row"><kbd>F</kbd> <kbd>Shift+F</kbd></th><td>Frame everything, frame the selection</td></tr>
+          <tr><th scope="row"><kbd>Ctrl+1</kbd> <kbd>Ctrl+2</kbd></th><td>3D Layout, 2D Diagram</td></tr>
+          <tr><th scope="row"><kbd>Ctrl+G</kbd></th><td>Group the selection</td></tr>
+          <tr><th scope="row"><kbd>Delete</kbd></th><td>Delete the selection</td></tr>
+          <tr><th scope="row"><kbd>Ctrl+Z</kbd> <kbd>Ctrl+Y</kbd></th><td>Undo, redo</td></tr>
+          <tr><th scope="row"><kbd>Ctrl+S</kbd> <kbd>Ctrl+O</kbd></th><td>Save, open</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="install" aria-labelledby="install-title">
+  <div class="wrap two">
+    <header class="sec-head">
+      <h2 id="install-title">Windows 10 or 11, as an installer or a zip</h2>
+    </header>
+    <div class="prose">
+      <p>Download <b>LabSetup-0.0.19.msi</b> for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.19-windows-x64.zip</b>, unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
+      <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.19" rel="noopener noreferrer">Get v0.0.19 on GitHub</a></p>
+    </div>
+    <table class="spec" aria-label="Requirements">
+      <tbody>
+        <tr><th scope="row">System</th><td>Windows 10 or 11, 64-bit</td></tr>
+        <tr><th scope="row">Graphics</th><td>DirectX 12 (Vulkan as a fallback)</td></tr>
+        <tr><th scope="row">Network</th><td>Not needed. LabSetup goes online through Windows’ <code>curl.exe</code> only to download STEP files or thumbnails, to run Update catalog and, unless you turn it off, to check GitHub once a day for a newer release.</td></tr>
+        <tr><th scope="row">Install</th><td>MSI (per machine) or portable zip</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sec" id="news" aria-labelledby="news-title">
+  <div class="wrap two cols">
+    <div>
+      <header class="sec-head">
+        <h2 id="news-title">What is new in 0.0.19</h2>
+      </header>
+      <ul class="plain">
+        <li><b>2D Diagram workspace</b> with 29 approved schematic symbols and a Symbols export mode.</li>
+        <li><b>New studio layout:</b> menu bar, ribbon, status bar and Focus mode in a frameless window.</li>
+        <li><b>Redesigned Catalog window:</b> search, category filter, List or Grid view and a To import list.</li>
+        <li><b>Catalog opens in about 0.2 s,</b> down from a 6 s freeze, and a full Update catalog takes about 20 minutes instead of one to two hours.</li>
+        <li><b>More reliable Download &amp; import:</b> Cancel really stops the work and no half-downloaded files are left.</li>
+        <li><b>Faster dragging</b> of symbols in the 2D Diagram.</li>
+        <li><b>Removed:</b> the Joint tool. Use Constrain instead.</li>
       </ul>
     </div>
-  </section>
-
-  <section id="download" class="get">
-    <div class="wrap get-inner">
-      <h2>Download LabSetup v0.0.18</h2>
-      <ul class="reqs">
-        <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Free and open source under the MIT License</span></li>
-        <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Windows 10 or 11, 64-bit, GPU with DirectX 12</span></li>
-        <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Runs 100% offline with plain <code>.labsetup</code> files on disk</span></li>
-        <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Includes <code>labsetup-cli</code> for validation and AI agent control</span></li>
+    <div>
+      <header class="sec-head">
+        <h2>Not yet, and what it will not do</h2>
+      </header>
+      <ul class="plain">
+        <li>Vendor catalog import (milestone M4) is still in progress.</li>
+        <li>LabSetup ships no vendor catalog. Bring your own JSON file or press Update catalog.</li>
+        <li>Windows only. There is no Mac or Linux build.</li>
+        <li><code>labsetup-cli</code> cannot edit a project or export a PNG.</li>
+        <li>The quantum modes JSON does not include the AOM frequency shift.</li>
+        <li>AI agents can edit the open project, but they can’t save it.</li>
       </ul>
-      <div class="cta-actions">
-        <a class="btn" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-0.0.18.msi" target="_blank" rel="noopener noreferrer">
-          <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows
-        </a>
-        <a class="zip-link" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/download/v0.0.18/LabSetup-v0.0.18-windows-x64.zip" target="_blank" rel="noopener noreferrer">Portable ZIP · 68.2 MiB</a>
-      </div>
-      <p class="meta">MSI installer · 57.0 MiB · Early preview build · <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" target="_blank" rel="noopener noreferrer">GitHub repository</a></p>
     </div>
-  </section>
+  </div>
+</section>
+
+<section class="sec" id="faq" aria-labelledby="faq-title">
+  <div class="wrap two">
+    <header class="sec-head">
+      <h2 id="faq-title">Frequently asked questions</h2>
+    </header>
+    <div class="faq">
+      <details>
+        <summary>Is it free?</summary>
+        <p>Yes. LabSetup is open source under the MIT licence, and the source is on GitHub.</p>
+      </details>
+      <details>
+        <summary>Does it need the internet?</summary>
+        <p>No. It runs offline. It goes online only through Windows’ <code>curl.exe</code> when you download STEP files or thumbnails, press Update catalog, or let it check GitHub for a new release once a day (you can turn that check off).</p>
+      </details>
+      <details>
+        <summary>Does it ship Thorlabs data?</summary>
+        <p>No. No Thorlabs catalog, pictures or 3D models come with LabSetup. Bring your own catalog as a JSON file, or press Update catalog to fetch the Thorlabs part list into a local database at one request every 30 seconds.</p>
+      </details>
+      <details>
+        <summary>Does it run on Mac or Linux?</summary>
+        <p>Not today. LabSetup is built for Windows 10 and 11 only.</p>
+      </details>
+      <details>
+        <summary>Can an AI agent change my project?</summary>
+        <p>Only if you turn on Allow AI agents to control LabSetup in Settings. Each step an agent takes is one undo entry, and agents can’t save: you do.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer class="foot">
-  <div class="wrap foot-row">
-    <p>LabSetup v0.0.18 · MIT License · <a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" target="_blank" rel="noopener noreferrer">GitHub</a> · Built with Rust, Slint &amp; Bevy · Set in Geist (<a href="fonts/OFL.txt">SIL Open Font License</a>)</p>
-    <p>Thorlabs is a trademark of Thorlabs, Inc.; LabSetup is not affiliated with Thorlabs.</p>
+  <div class="wrap">
+    <table class="titleblock" aria-label="About this release">
+      <tbody>
+        <tr><th scope="row">Project</th><td>LabSetup</td><th scope="row">Version</th><td>0.0.19</td></tr>
+        <tr><th scope="row">Platform</th><td>Windows 10/11, x64</td><th scope="row">Licence</th><td>MIT</td></tr>
+        <tr><th scope="row">Source</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" rel="noopener noreferrer">GitHub</a></td><th scope="row">Download</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.19" rel="noopener noreferrer">v0.0.19</a></td></tr>
+      </tbody>
+    </table>
+    <p class="notice">Not affiliated with Thorlabs. Vendor names belong to their owners.</p>
+    <p class="notice">Fonts under the SIL Open Font License: <a href="fonts/OFL-AtkinsonHyperlegibleNext.txt">Atkinson Hyperlegible Next</a> and <a href="fonts/OFL-IBMPlexMono.txt">IBM Plex Mono</a>.</p>
   </div>
 </footer>
 </body>
