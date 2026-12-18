@@ -340,6 +340,9 @@ pub enum ViewportEvent {
     /// POLA-53. Current measurement in the room frame (mm, +Z up); `b` is None while the second
     /// point is not picked yet. `None` = cleared.
     Measured(Option<Measurement>),
+    /// Where the measure readout goes: the middle of the measured line (or the first point while
+    /// the second is not picked), physical px in the viewport. `None` = off screen or no measure.
+    MeasureAnchor(Option<Vec2>),
     /// POLA-54. Overlay items for the Top camera, sent after each frame in which the Top camera or
     /// the document changed. Empty when no camera is in Top mode.
     Overlay(Vec<OverlayItem>),

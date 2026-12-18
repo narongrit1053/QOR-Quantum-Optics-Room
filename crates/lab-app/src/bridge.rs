@@ -109,6 +109,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                     controller::refresh_isolated(&ui, &app.borrow());
                 }
                 ViewportEvent::Measured(m) => crate::measure::on_measured(&ui, &app, m),
+                ViewportEvent::MeasureAnchor(pos) => crate::measure::on_anchor(&ui, pos),
                 ViewportEvent::Overlay(items) => crate::overlay::on_overlay(&ui, &app, items),
                 ViewportEvent::PlaceRequested(request) => {
                     crate::place::on_place_requested(&ui, &app, &models, request);

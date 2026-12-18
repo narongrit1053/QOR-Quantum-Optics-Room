@@ -7,6 +7,7 @@ use std::rc::Rc;
 use lab_core::LengthUnit;
 use lab_core::units::{format_length, format_length_with_unit};
 use lab_ui::AppWindow;
+use slint::ComponentHandle;
 use lab_viewport::Measurement;
 
 use crate::app_state::AppState;
@@ -22,6 +23,17 @@ pub fn on_measured(ui: &AppWindow, app: &Rc<RefCell<AppState>>, m: Option<Measur
         crate::controller::set_hint(ui, "");
     }
     refresh(ui, app.borrow().units());
+}
+
+/// Puts the readout chip next to the measured line (`pos`: physical px in the viewport); `None`
+/// puts it back at the bottom centre.
+pub fn on_anchor(ui: &AppWindow, pos: Option<lab_viewport::Vec2>) {
+    let scale = ui.window().scale_factor();
+    ui.set_measure_anchored(pos.is_some());
+    if let Some(p) = pos {
+        ui.set_measure_x(p.x / scale);
+        ui.set_measure_y(p.y / scale);
+    }
 }
 
 /// Re-formats the readout, e.g. after the display unit changed.

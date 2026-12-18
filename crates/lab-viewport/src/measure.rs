@@ -6,6 +6,7 @@ use bevy::{
     math::{DQuat, DVec3},
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
     prelude::*,
+    transform::TransformSystems,
 };
 use lab_core::{Document, NodeId, PlatformId, SelectionTarget, compute_holes};
 
@@ -31,13 +32,19 @@ struct Measure {
 #[derive(Resource, Default)]
 struct AimTool(bool);
 
+/// The last readout anchor sent (physical px in the viewport), so an idle view sends nothing.
+#[derive(Resource, Default)]
+struct LastAnchor(Option<Vec2>);
+
 pub(crate) struct MeasurePlugin;
 
 impl Plugin for MeasurePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Measure>()
             .init_resource::<AimTool>()
-            .add_systems(Update, (measure_input.after(handle_input).before(pick), aim_input.after(handle_input).before(pick), draw_measure.after(measure_input)));
+            .init_resource::<LastAnchor>()
+            .add_systems(Update, (measure_input.after(handle_input).before(pick), aim_input.after(handle_input).before(pick), draw_measure.after(measure_input)))
+            .add_systems(PostUpdate, send_anchor.after(TransformSystems::Propagate));
     }
 }
 
@@ -190,9 +197,43 @@ fn measure_input(
     }
 }
 
+/// Projects the middle of the measured line (or the first point) for the readout chip, with the
+/// active camera whose pane holds it (Split has two).
+fn send_anchor(
+    measure: Res<Measure>,
+    cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
+    full: Res<ViewportSize>,
+    events: Res<EventSender>,
+    mut last: ResMut<LastAnchor>,
+) {
+    let point = match (measure.active, measure.a, measure.b) {
+        (true, Some(a), Some(b)) => Some((a + b) / 2.0),
+        (true, Some(a), None) => Some(a),
+        _ => None,
+    };
+    let anchor = point.and_then(|p| {
+        cameras.iter().filter(|(c, _)| c.is_active).find_map(|(camera, transform)| {
+            let size = camera.logical_target_size()?;
+            let scale = if full.0.x > 0.0 && full.0.y > 0.0 { full.0 / size } else { Vec2::ONE };
+            let v = camera.world_to_viewport(transform, to_render(p)).ok()? * scale;
+            let pane = camera.logical_viewport_rect().map(|r| Rect::from_corners(r.min * scale, r.max * scale));
+            pane.is_none_or(|r| r.contains(v)).then_some(v)
+        })
+    });
+    let moved = match (anchor, last.0) {
+        (Some(a), Some(b)) => a.distance(b) > 0.5,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    if moved {
+        last.0 = anchor;
+        events.send(ViewportEvent::MeasureAnchor(anchor));
+    }
+}
+
 fn draw_measure(
     measure: Res<Measure>,
-    mut gizmos: Gizmos,
+    // On top: a line lying on the table top would be hidden by it (z-fighting).
+    mut gizmos: Gizmos<crate::gizmo::OnTop>,
     capturing: Res<crate::export::Capturing>,
     camera: Query<(&GlobalTransform, &Projection), (With<OrbitCamera>, Without<crate::camera::TopPane>)>,
 ) {
@@ -203,7 +244,7 @@ fn draw_measure(
         return;
     }
     let view = camera.single().ok();
-    let dot = |gizmos: &mut Gizmos, p: DVec3| {
+    let dot = |gizmos: &mut Gizmos<crate::gizmo::OnTop>, p: DVec3| {
         let p = to_render(p);
         // About 0.6 % of the view height, whatever the zoom.
         let r = match view {

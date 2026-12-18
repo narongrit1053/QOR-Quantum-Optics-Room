@@ -148,6 +148,10 @@ export component AppWindow inherits Window {
     in-out property <int> tool;
     // Measure readout; empty hides the chip.
     in property <string> measure-text;
+    // Where the measured line's middle is, in the viewport (logical px); the chip sits there.
+    in property <bool> measure-anchored;
+    in property <length> measure-x;
+    in property <length> measure-y;
     // M9 D. Tool step hint (bottom centre), shown in the measure chip's place while non-empty.
     in property <string> tool-hint;
     // M9 E2. Numeric entry during a drag: open while the pointer is down, typed text, unit label.
@@ -1505,8 +1509,15 @@ export component AppWindow inherits Window {
         // ── Measure readout (bottom centre, above the toolbar) ───────────────
         // The Profiler pins probes only in Top or Split view, and not while the wizard inspects a part.
         if !(root.tool == 6 && (root.view-mode == 0 || root.wizard-open)) && ((root.tool == 3 && root.measure-text != "") || root.tool-hint != ""): Rectangle {
-            x: toolbar.x + (toolbar.width - self.width) / 2;
-            y: toolbar.y - self.height - 12px;
+            // Next to the measured line (just below its middle, kept inside the viewport); tool
+            // hints stay at the bottom centre.
+            property <bool> at-line: root.tool-hint == "" && root.measure-anchored;
+            x: self.at-line
+                ? clamp(viewport.x + root.measure-x - self.width / 2, viewport.x + 8px, viewport.x + viewport.width - self.width - 8px)
+                : toolbar.x + (toolbar.width - self.width) / 2;
+            y: self.at-line
+                ? clamp(viewport.y + root.measure-y + 14px, viewport.y + 8px, viewport.y + viewport.height - self.height - 8px)
+                : toolbar.y - self.height - 12px;
             height: 26px;
             width: measure-row.preferred-width;
             border-radius: 13px;
@@ -1603,6 +1614,7 @@ export component AppWindow inherits Window {
             diagram-holes: Diagram.holes;
             diagram-arrows: Diagram.arrows;
             diagram-crop: Diagram.crop;
+            presets: root.presets;
             action(id) => { root.action(id); }
         }
         StatusBar {
