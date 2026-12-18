@@ -412,15 +412,21 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
     out
 }
 
-/// Black-and-white print: every body fill of a symbol becomes white.
-fn whiten_fills(inner: &str) -> String {
+/// Black-and-white print: every body fill of a symbol becomes white and
+/// every coloured line (the coupler's fibre) takes the ink colour.
+fn black_and_white(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut rest = inner;
-    while let Some(i) = rest.find("fill=\"#") {
-        let (head, tail) = rest.split_at(i + 7);
-        out.push_str(head);
-        out.push_str("ffffff");
-        rest = tail.get(6..).unwrap_or("");
+    while let Some(i) = rest.find("=\"#") {
+        let (head, tail) = rest.split_at(i);
+        if head.ends_with("stroke") {
+            out.push_str(head);
+            out.push_str("=\"currentColor");
+        } else {
+            out.push_str(&rest[..i + 3]);
+            out.push_str(if head.ends_with("fill") { "ffffff" } else { tail.get(3..9).unwrap_or("") });
+        }
+        rest = tail.get(9..).unwrap_or("");
     }
     out + rest
 }
@@ -859,7 +865,7 @@ impl SvgScene {
                     Some(l) => sym.stretched(l),
                     None => sym.inner.to_string(),
                 };
-                let inner = if options.theme == SvgTheme::BlackWhite { whiten_fills(&drawing) } else { drawing };
+                let inner = if options.theme == SvgTheme::BlackWhite { black_and_white(&drawing) } else { drawing };
                 let _ = writeln!(svg, "<g id=\"sym-{id}\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inner}</g>");
             }
             let _ = writeln!(svg, "</defs>");
@@ -1531,6 +1537,7 @@ mod tests {
         assert!(beams.contains("stroke=\"#000000\"") && !beams.contains("#a30000"));
         assert!(bw.contains("color=\"#000000\"") && !bw.contains("#1e1f22"));
         assert!(light.contains("fill=\"#AAB4C3\"") && !bw.contains("#AAB4C3"), "light symbols carry their tints");
+        assert!(light.contains("fill=\"#7394BB\"") && light.contains("fill=\"#1490F2\""), "mirrors and glass use the vivid palette");
     }
 
     #[test]
@@ -1539,7 +1546,10 @@ mod tests {
         let (look_b, dash_b) = beam_look(532.0, 1, SvgTheme::BlackWhite);
         assert_eq!(look_a, look_b);
         assert!(dash_a.is_empty() && !dash_b.is_empty());
-        assert_eq!(whiten_fills("<rect fill=\"#4FA3E8\" fill-opacity=\"0.6\"/><g fill=\"none\"/>"), "<rect fill=\"#ffffff\" fill-opacity=\"0.6\"/><g fill=\"none\"/>");
+        assert_eq!(
+            black_and_white("<rect fill=\"#1490F2\" fill-opacity=\"0.6\"/><g fill=\"none\"/><path stroke=\"#2764F4\" d=\"M0 0\"/>"),
+            "<rect fill=\"#ffffff\" fill-opacity=\"0.6\"/><g fill=\"none\"/><path stroke=\"currentColor\" d=\"M0 0\"/>"
+        );
     }
 
     #[test]
