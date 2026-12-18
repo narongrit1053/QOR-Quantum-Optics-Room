@@ -530,7 +530,12 @@ export component AppWindow inherits Window {
     // EditState.focus-viewport is bumped by fields (Enter, Escape) to hand focus back.
     property <int> focus-tick: EditState.focus-viewport;
     changed focus-tick => {
-        keys.focus();
+        // The start page keeps the keys while it is showing (Esc closes it).
+        if (root.start-page-visible) {
+            start-page.take-focus();
+        } else {
+            keys.focus();
+        }
     }
     // Shortcuts work from launch, and after the start page or the connector wizard opens/closes.
     init => { keys.focus(); }
@@ -1692,6 +1697,32 @@ export component AppWindow inherits Window {
             clicked => { root.action("view.focus"); }
         }
 
+        // Below the library, catalog and sheets: they open over the start page, not the editor.
+        start-page := StartPage {
+            width: root.width;
+            height: root.height;
+            open: root.start-page-visible;
+            // Gets the keys back when the last window on top of it closes.
+            covered: root.modal;
+            closable: root.start-page-closable;
+            recent: root.start-recent;
+            error: root.start-error;
+            action(id) => {
+                if (id == "library.browse") {
+                    root.library-browse = true;
+                    root.library-open = true;
+                } else {
+                    root.action(id);
+                }
+            }
+            close => { root.start-page-visible = false; }
+            maximized: root.window-maximized;
+            window-minimize => { root.window-minimize(); }
+            window-toggle-maximize => { root.window-toggle-maximize(); }
+            window-close => { root.window-close(); }
+            window-drag => { root.window-drag(); }
+        }
+
         // POLA-165: library menu (A), over the viewport and sidebar.
         library-menu := LibraryMenu {
             width: root.width;
@@ -1840,31 +1871,6 @@ export component AppWindow inherits Window {
             about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
-        }
-
-        StartPage {
-            width: root.width;
-            height: root.height;
-            // Hidden under the library while browsing, so the menu is on top and gets the keys.
-            // Also hidden while Settings is open: Settings is drawn below the page.
-            open: root.start-page-visible && !root.library-browse && !root.catalog-open && !root.settings-open;
-            closable: root.start-page-closable;
-            recent: root.start-recent;
-            error: root.start-error;
-            action(id) => {
-                if (id == "library.browse") {
-                    root.library-browse = true;
-                    root.library-open = true;
-                } else {
-                    root.action(id);
-                }
-            }
-            close => { root.start-page-visible = false; }
-            maximized: root.window-maximized;
-            window-minimize => { root.window-minimize(); }
-            window-toggle-maximize => { root.window-toggle-maximize(); }
-            window-close => { root.window-close(); }
-            window-drag => { root.window-drag(); }
         }
 
         PasteSheet {

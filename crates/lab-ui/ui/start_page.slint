@@ -54,10 +54,21 @@ export component StartPage inherits Rectangle {
 
     visible: root.open;
     background: Theme.window-bg;
+    // A window (library, catalog, settings…) is open on top of the page.
+    in property <bool> covered;
+
     changed open => {
         if (root.open) {
             focus-scope.focus();
         }
+    }
+    changed covered => {
+        if (root.open && !root.covered) {
+            focus-scope.focus();
+        }
+    }
+    public function take-focus() {
+        focus-scope.focus();
     }
 
     TouchArea {
