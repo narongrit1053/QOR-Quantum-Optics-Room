@@ -1846,7 +1846,8 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             // Hidden under the library while browsing, so the menu is on top and gets the keys.
-            open: root.start-page-visible && !root.library-browse && !root.catalog-open;
+            // Also hidden while Settings is open: Settings is drawn below the page.
+            open: root.start-page-visible && !root.library-browse && !root.catalog-open && !root.settings-open;
             closable: root.start-page-closable;
             recent: root.start-recent;
             error: root.start-error;
