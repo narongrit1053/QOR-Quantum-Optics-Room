@@ -26,6 +26,7 @@ enum TransformOutcome {
 #[allow(clippy::too_many_arguments)]
 fn apply_transform(
     session: &mut lab_app::Session,
+    catalog: &lab_catalog::Catalog,
     dragging: &mut bool,
     drag_refusal_shown: &mut bool,
     id: NodeId,
@@ -57,6 +58,15 @@ fn apply_transform(
         }
         _ => (parent, attach, position, rotation),
     };
+    // A slide (a post in its holder) moves every selected part's own slide by the same amount,
+    // each within its travel; parts without a slide stay put.
+    let slid = match (&attach, &node.attach) {
+        (Attach::Mate { slide: to, .. }, Attach::Mate { slide: from, .. }) if to != from => {
+            let selected = session.selected_nodes();
+            Some(lab_app::multi_select::slide_others(&session.doc, catalog, id, to - from, &selected))
+        }
+        _ => None,
+    };
     // SetAttach even when only the placement changes: its inverse restores the attach too,
     // and a drag may snap on and off holes before it ends.
     let command = Command::SetAttach { id, parent, attach, position, rotation };
@@ -67,7 +77,14 @@ fn apply_transform(
         .into_iter()
         .filter(|&root| root != primary_root)
         .collect();
-    let command = if others.is_empty() {
+    let command = if let Some(mut more) = slid {
+        if more.is_empty() {
+            Ok(command)
+        } else {
+            more.insert(0, command);
+            Ok(Command::Batch(more))
+        }
+    } else if others.is_empty() {
         Ok(command)
     } else {
         block_move(&session.doc, id, command, &others)
@@ -111,9 +128,9 @@ pub fn on_transform_requested(
 ) {
     let outcome = {
         let mut a = app.borrow_mut();
-        let AppState { session, dragging, drag_refusal_shown, .. } = &mut *a;
+        let AppState { session, catalog, dragging, drag_refusal_shown, .. } = &mut *a;
         let Some(outcome) =
-            apply_transform(session, dragging, drag_refusal_shown, id, parent, attach, position, rotation, done)
+            apply_transform(session, catalog, dragging, drag_refusal_shown, id, parent, attach, position, rotation, done)
         else {
             return;
         };
@@ -218,23 +235,23 @@ mod tests {
 
         // First refusal in the drag shows the toast.
         let (att, pos) = step_x(1);
-        let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
+        let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
         assert!(matches!(out, Some(TransformOutcome::BlockRefused { err: BlockMoveError::OffPlate, show_toast: true, .. })));
 
         // Subsequent refusal in the same drag suppresses the toast.
         let (att, pos) = step_x(2);
-        let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
+        let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
         assert!(matches!(out, Some(TransformOutcome::BlockRefused { err: BlockMoveError::OffPlate, show_toast: false, .. })));
 
         // Releasing while still refused suppresses the toast and resets for the next drag.
         let (att, pos) = step_x(2);
-        let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, true);
+        let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, true);
         assert!(matches!(out, Some(TransformOutcome::BlockRefused { err: BlockMoveError::OffPlate, show_toast: false, .. })));
         assert!(!shown);
 
         // Next drag shows the toast again on its first refusal.
         let (att, pos) = step_x(1);
-        let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
+        let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
         assert!(matches!(out, Some(TransformOutcome::BlockRefused { err: BlockMoveError::OffPlate, show_toast: true, .. })));
     }
 
@@ -250,14 +267,14 @@ mod tests {
 
         // Event 1: refused (off plate).
         let (att, pos) = step_x(1);
-        let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
+        let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, false);
         assert!(matches!(out, Some(TransformOutcome::BlockRefused { err: BlockMoveError::OffPlate, .. })));
         assert!(session.doc.content_eq(&start));
 
         // Events 2..4: accepted steps left, ending on done = true.
         for (dx, done) in [(-1, false), (-2, false), (-3, true)] {
             let (att, pos) = step_x(dx);
-            let out = apply_transform(&mut session, &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, done);
+            let out = apply_transform(&mut session, &lab_catalog::Catalog::default(), &mut dragging, &mut shown, NodeId(1), Parent::Platform(PLAT), att, pos, DQuat::IDENTITY, done);
             assert!(matches!(out, Some(TransformOutcome::Changed(..))));
         }
         assert_eq!(session.doc.node(NodeId(1)).unwrap().attach, Attach::Hole { hole: LatticeIndex { i: h_a.i - 3, j: h_a.j } });

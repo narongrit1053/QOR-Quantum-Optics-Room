@@ -15,6 +15,7 @@ use bevy::{
 use lab_catalog::Catalog;
 use lab_core::part::Frame;
 use lab_core::{Attach, Document, Joint, Node, NodeId, Parent, SelectionTarget, Shape, compute_holes};
+use lab_mates::StackMove;
 use lab_mates::constraints::FreeMotion;
 use lab_mates::joints::{Dof, dofs};
 
@@ -595,7 +596,21 @@ fn gizmo_input(
                             }
                             None => None,
                         };
-                        let Some((handle, grab)) = grabbed else { continue };
+                        let Some((mut handle, grab)) = grabbed else { continue };
+                        // Dragging a part in a stack by its body follows the stack's joints: the
+                        // nearest sliding mate below it slides, else the whole stack moves by its
+                        // base. The Move tool's flat ring still lifts the part off.
+                        let mut node = node;
+                        if via_body && handle != GizmoHandle::Joint && matches!(node.parent, Parent::Node(_)) {
+                            let target = match lab_mates::stack_move(doc, |n| catalog.0.get(&n.part), node.id) {
+                                Some(StackMove::Slide(t)) => doc.node(t).map(|n| (n, GizmoHandle::Slide)),
+                                Some(StackMove::Base(t)) => doc.node(t).map(|n| (n, GizmoHandle::Plane)),
+                                None => None,
+                            };
+                            if let Some((n, h)) = target {
+                                (node, handle) = (n, h);
+                            }
+                        }
                         if let Some(drag) = Drag::new(doc, &catalog.0, node, handle, grab) {
                             // A body press may be a plain click (deselect): it reports the drag,
                             // and so shows the typed-value box, only once it moves. A multi-DOF

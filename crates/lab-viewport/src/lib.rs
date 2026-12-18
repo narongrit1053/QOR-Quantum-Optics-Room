@@ -320,6 +320,9 @@ pub enum ViewportEvent {
     SelectionChanged(Option<SelectionTarget>),
     /// Ctrl+click on a target; local selection is unchanged until the app updates it.
     SelectionToggled(SelectionTarget),
+    /// Alt+click on a stacked part, or a click on the selected stacked part: select its whole
+    /// stack. Local selection is unchanged until the app updates it.
+    StackSelected(lab_core::NodeId),
     /// Nodes only in M1.
     HoverChanged(Option<SelectionTarget>),
     /// The pointer is over a drawn beam: the world point on it (mm) and the pointer position in

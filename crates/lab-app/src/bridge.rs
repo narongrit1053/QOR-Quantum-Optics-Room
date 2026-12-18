@@ -97,6 +97,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 ViewportEvent::SelectionToggled(target) => {
                     controller::on_viewport_toggle(&ui, &app, &models, target);
                 }
+                ViewportEvent::StackSelected(id) => controller::on_viewport_stack(&ui, &app, &models, id),
                 ViewportEvent::HoverChanged(_) => {}
                 ViewportEvent::BeamHover(hit) => controller::on_beam_hover(&ui, &app, hit),
                 ViewportEvent::AimTarget { node, point } => controller::on_aim_target(&ui, &app, &models, node, point),

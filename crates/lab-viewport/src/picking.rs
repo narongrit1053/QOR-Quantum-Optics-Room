@@ -7,7 +7,7 @@ use bevy::{
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
     prelude::*,
 };
-use lab_core::{NodeId, SelectionTarget};
+use lab_core::{Document, NodeId, Parent, SelectionTarget};
 
 use crate::camera::{Clicks, OrbitCamera, RightClicks, PointerState, camera_at, handle_input};
 use crate::hole_material::HoleTopMaterial;
@@ -70,6 +70,20 @@ fn resolve_left_click(
     let next = if hit.is_some() && hit == selected { None } else { hit };
     let event = (next != selected).then_some(ViewportEvent::SelectionChanged(next));
     (next, event)
+}
+
+/// The stacked part whose whole stack a click selects: Alt+click on it, or a plain click on it
+/// while it alone is selected. A part is stacked when it sits on a part or carries one.
+fn stack_click(
+    doc: &Document,
+    selected: Option<SelectionTarget>,
+    extra: &[NodeId],
+    hit: Option<SelectionTarget>,
+    alt: bool,
+) -> Option<NodeId> {
+    let Some(SelectionTarget::Node(id)) = hit else { return None };
+    let stacked = doc.chain_root(id) != id || doc.children(Parent::Node(id)).next().is_some();
+    (stacked && (alt || (extra.is_empty() && selected == hit))).then_some(id)
 }
 
 pub(crate) struct PickingPlugin;
@@ -155,8 +169,15 @@ pub(crate) fn pick(
     }
     let mut force_select_event = false;
     let mut toggles = Vec::new();
+    let mut stacks = Vec::new();
     for &click in &clicks.0 {
         let hit = target_at(click, !mods.shift);
+        if !mods.ctrl
+            && let Some(id) = index.snapshot.as_ref().and_then(|doc| stack_click(doc, selected, &selection.extra, hit, mods.alt))
+        {
+            stacks.push(id);
+            continue;
+        }
         let (next, event) = resolve_left_click(selected, &selection.extra, hit, mods.ctrl);
         selected = next;
         match event {
@@ -195,6 +216,9 @@ pub(crate) fn pick(
     }
     for target in toggles {
         events.send(ViewportEvent::SelectionToggled(target));
+    }
+    for id in stacks {
+        events.send(ViewportEvent::StackSelected(id));
     }
     if let Some((target, pos)) = menu {
         events.send(ViewportEvent::ContextMenu { target, pos });
@@ -417,6 +441,24 @@ mod tests {
             resolve_left_click(primary, &extra, None, false),
             (None, Some(ViewportEvent::SelectionChanged(None)))
         );
+    }
+
+    #[test]
+    fn second_click_or_alt_click_selects_the_stack() {
+        let mut doc = lab_core::sample::demo_document();
+        let base = doc.nodes[0].clone();
+        let mut top = base.clone();
+        top.id = NodeId(doc.next_free_id());
+        top.parent = lab_core::Parent::Node(base.id);
+        doc.nodes.push(top.clone());
+        let lone = doc.nodes[1].id;
+        let t = |id| Some(SelectionTarget::Node(id));
+        assert_eq!(stack_click(&doc, None, &[], t(top.id), false), None, "first click: the exact part");
+        assert_eq!(stack_click(&doc, t(top.id), &[], t(top.id), false), Some(top.id), "second click");
+        assert_eq!(stack_click(&doc, t(base.id), &[], t(base.id), false), Some(base.id), "the base too");
+        assert_eq!(stack_click(&doc, None, &[], t(top.id), true), Some(top.id), "Alt+click");
+        assert_eq!(stack_click(&doc, t(base.id), &[top.id], t(top.id), false), None, "stack selected: narrows");
+        assert_eq!(stack_click(&doc, t(lone), &[], t(lone), true), None, "a lone part is no stack");
     }
 
     #[test]

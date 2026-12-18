@@ -188,6 +188,12 @@ pub fn refresh_all(ui: &AppWindow, app: &AppState, models: &UiModels) {
     crate::overlay::refresh(ui, app);
     crate::probe::refresh(ui, app);
     crate::zone::refresh(ui, app);
+    // Select and Move: what dragging the selected stacked part moves.
+    let tool = ui.get_tool();
+    if matches!(tool, 0 | 1) && app.aim_mirror.is_none() {
+        let hint = multi_select::stack_hint(&app.session.doc, &app.catalog, &current_sel(&app.session));
+        set_hint(ui, hint.as_deref().unwrap_or(if tool == 1 { "Esc: back to Select" } else { "" }));
+    }
     ui.set_busy(app.busy);
 }
 
@@ -1392,6 +1398,22 @@ pub fn on_viewport_selection(
     }
     ui.set_inspector_error("".into());
     refresh(ui, app, models);
+}
+
+/// `ViewportEvent::StackSelected`: Alt+click, or a second click, on a stacked part.
+pub fn on_viewport_stack(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, node: NodeId) {
+    let changed = {
+        let mut a = app.borrow_mut();
+        if a.session.doc.node(node).is_none() {
+            return;
+        }
+        let next = multi_select::stack(&a.session.doc, node);
+        store_sel(&mut a, next)
+    };
+    if changed {
+        ui.set_inspector_error("".into());
+        refresh(ui, app, models);
+    }
 }
 
 /// `ViewportEvent::BeamHover`: the beam's height above the table beside the pointer.
