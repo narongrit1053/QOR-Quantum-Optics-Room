@@ -329,6 +329,29 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
 }
 
 /// M9 D. The tool step hint at the bottom centre of the viewport; empty hides it.
+pub const FIRST_POINT_HINT: &str = "Click the first point (Esc: back to Select)";
+
+/// Esc in the viewport with a tool active (two-stage): the first Esc cancels what the tool is
+/// in the middle of and keeps the tool; with nothing in progress it returns to Select.
+fn tool_escape(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    let cancelled = match ui.get_tool() {
+        3 if crate::measure::active() => {
+            // Re-selecting the tool clears the measurement.
+            run_action(ui, app, models, "tool.measure");
+            true
+        }
+        4 => crate::constrain::escape(ui, app),
+        6 if crate::probe::any() => {
+            app.borrow().send(ViewportRequest::ClearProbes(None));
+            true
+        }
+        _ => false,
+    };
+    if !cancelled {
+        run_action(ui, app, models, "tool.select");
+    }
+}
+
 pub fn set_hint(ui: &AppWindow, text: &str) {
     ui.set_tool_hint(text.into());
 }
@@ -769,6 +792,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "import.step_insert" => crate::import::insert_dialog(ui, app, models),
         "paste.cancel" => ui.set_paste_target("".into()),
         "probe.clear" => app.borrow().send(ViewportRequest::ClearProbes(None)),
+        "tool.escape" => tool_escape(ui, app, models),
         id if id.starts_with("probe.close.") => {
             if let Ok(i) = id["probe.close.".len()..].parse() {
                 app.borrow().send(ViewportRequest::ClearProbes(Some(i)));
@@ -789,9 +813,10 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
             match tool {
-                Tool::Measure => set_hint(ui, "Click the first point"),
+                Tool::Measure => set_hint(ui, FIRST_POINT_HINT),
                 // Cards follow committed edits; during a gizmo drag they update on release.
-                Tool::Probe => set_hint(ui, "Click a beam to pin a probe"),
+                Tool::Probe => set_hint(ui, "Click a beam to pin a probe (Esc clears pins, Esc again: back to Select)"),
+                Tool::Move | Tool::Rotate => set_hint(ui, "Esc: back to Select"),
                 _ => {}
             }
             app.borrow().send(ViewportRequest::SetTool(tool));

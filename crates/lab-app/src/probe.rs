@@ -32,6 +32,11 @@ thread_local! {
     static LAST: RefCell<Vec<(usize, DVec3, Vec2)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Pinned probes are showing.
+pub fn any() -> bool {
+    LAST.with(|l| !l.borrow().is_empty())
+}
+
 pub fn on_items(ui: &AppWindow, app: &AppState, items: Vec<(usize, DVec3, Vec2)>) {
     LAST.with(|l| *l.borrow_mut() = items);
     refresh(ui, app);

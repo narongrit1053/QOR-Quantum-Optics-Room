@@ -814,25 +814,13 @@ export component AppWindow inherits Window {
                         root.wizard-cancel();
                         return accept;
                     }
-                    if (event.text == Key.Escape && root.constrain-open) {
-                        root.action("cpanel.cancel");
-                        return accept;
-                    }
                     if (event.text == Key.Return && root.constrain-open) {
                         root.action("cpanel.ok");
                         return accept;
                     }
-                    if (event.text == Key.Escape && root.tool == 4) {
-                        root.action("tool.select");
-                        return accept;
-                    }
-                    // Esc in the measure tool re-selects it, which clears the measurement.
-                    if (event.text == Key.Escape && root.tool == 3) {
-                        root.action("tool.measure");
-                        return accept;
-                    }
-                    if (event.text == Key.Escape && root.tool == 6) {
-                        root.action("probe.clear");
+                    // Two-stage Esc with a tool active: cancel what it is doing, then back to Select.
+                    if (event.text == Key.Escape && root.tool != 0) {
+                        root.action("tool.escape");
                         return accept;
                     }
                     if ((event.text == Key.F10 && event.modifiers.shift) || event.text == Key.Menu) {

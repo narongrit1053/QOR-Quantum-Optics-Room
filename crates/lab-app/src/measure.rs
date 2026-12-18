@@ -17,13 +17,18 @@ thread_local! {
     static LAST: Cell<Option<Measurement>> = const { Cell::new(None) };
 }
 
+/// A measurement (one or two points) is showing.
+pub fn active() -> bool {
+    LAST.with(|l| l.get().is_some())
+}
+
 pub fn on_measured(ui: &AppWindow, app: &Rc<RefCell<AppState>>, m: Option<Measurement>) {
     LAST.with(|l| l.set(m));
     if m.is_some() {
         crate::controller::set_hint(ui, "");
     } else if ui.get_tool() == 3 {
         // Cleared by a click while measuring: ready for the next measurement.
-        crate::controller::set_hint(ui, "Click the first point");
+        crate::controller::set_hint(ui, crate::controller::FIRST_POINT_HINT);
     }
     refresh(ui, app.borrow().units());
 }
