@@ -43,6 +43,18 @@ pub enum ReadRequest {
     /// The beam at a world `point`, or at optical distance `z` along `path`.
     BeamAt { point: Option<[f64; 3]>, path: Option<String>, z: Option<f64> },
     BeamPins,
+    /// Straight-line distance between two parts' origins (where the Measure tool snaps) or points.
+    Measure { a: MeasureEnd, b: MeasureEnd },
+    /// Platform presets for `platform_add`.
+    Presets,
+}
+
+/// A node id, or a room point `[x,y,z]`.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum MeasureEnd {
+    Node(u64),
+    Point([f64; 3]),
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -64,6 +76,25 @@ pub enum WriteRequest {
     /// `pin` is the number shown in the Beam Camera panel (1 = first).
     PinRemove { pin: usize },
     PinRename { pin: usize, name: String },
+    /// A hole-free zone on a platform: `shape` "rect" or "circle", platform-local mm.
+    ZoneAdd {
+        platform: u64,
+        shape: String,
+        center: Option<[f64; 2]>,
+        size: Option<[f64; 2]>,
+        radius: Option<f64>,
+        name: Option<String>,
+    },
+    /// `zone` is the zone number (1 = first).
+    ZoneEdit { platform: u64, zone: usize, center: Option<[f64; 2]>, size: Option<[f64; 2]>, radius: Option<f64>, name: Option<String> },
+    ZoneRemove { platform: u64, zone: usize },
+    /// Room size (a centred rectangle) and walls, mm.
+    RoomSet { width: Option<f64>, depth: Option<f64>, height: Option<f64>, thickness: Option<f64> },
+    /// Shows (true) or removes (false) the room's floor and walls.
+    RoomWalls { on: bool },
+    /// A table or breadboard from a preset (see `presets`), optionally at room `position` [x,y],
+    /// turned `rotation` degrees, or on platform `on`.
+    PlatformAdd { preset: String, position: Option<[f64; 2]>, rotation: Option<f64>, on: Option<u64> },
     Undo,
     Redo,
 }
@@ -115,6 +146,8 @@ impl Request {
                 ReadRequest::BeamProfile { .. } => "beam_profile",
                 ReadRequest::BeamAt { .. } => "beam_at",
                 ReadRequest::BeamPins => "beam_pins",
+                ReadRequest::Measure { .. } => "measure",
+                ReadRequest::Presets => "presets",
             },
             Self::Write(w) => match w {
                 WriteRequest::Place(_) => "place",
@@ -130,6 +163,12 @@ impl Request {
                 WriteRequest::PinAdd { .. } => "pin_add",
                 WriteRequest::PinRemove { .. } => "pin_remove",
                 WriteRequest::PinRename { .. } => "pin_rename",
+                WriteRequest::ZoneAdd { .. } => "zone_add",
+                WriteRequest::ZoneEdit { .. } => "zone_edit",
+                WriteRequest::ZoneRemove { .. } => "zone_remove",
+                WriteRequest::RoomSet { .. } => "room_set",
+                WriteRequest::RoomWalls { .. } => "room_walls",
+                WriteRequest::PlatformAdd { .. } => "platform_add",
                 WriteRequest::Undo => "undo",
                 WriteRequest::Redo => "redo",
             },
@@ -321,6 +360,8 @@ const ARGS: &[(&str, &[&str])] = &[
     ("beam_profile", &["path", "node", "samples"]),
     ("beam_at", &["point", "path", "z"]),
     ("beam_pins", &[]),
+    ("measure", &["a", "b"]),
+    ("presets", &[]),
     (
         "place",
         &[
@@ -339,6 +380,12 @@ const ARGS: &[(&str, &[&str])] = &[
     ("pin_add", &["point", "path", "z", "name"]),
     ("pin_remove", &["pin"]),
     ("pin_rename", &["pin", "name"]),
+    ("zone_add", &["platform", "shape", "center", "size", "radius", "name"]),
+    ("zone_edit", &["platform", "zone", "center", "size", "radius", "name"]),
+    ("zone_remove", &["platform", "zone"]),
+    ("room_set", &["width", "depth", "height", "thickness"]),
+    ("room_walls", &["on"]),
+    ("platform_add", &["preset", "position", "rotation", "on"]),
     ("undo", &[]),
     ("redo", &[]),
     ("book", &["search", "limit"]),
@@ -592,6 +639,29 @@ mod tests {
         assert_eq!(
             p(r#"{"v":1,"cmd":"pin_rename","args":{"pin":1,"name":"W"}}"#),
             w(WriteRequest::PinRename { pin: 1, name: "W".into() })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"measure","args":{"a":5,"b":[1,2,3]}}"#),
+            r(ReadRequest::Measure { a: MeasureEnd::Node(5), b: MeasureEnd::Point([1.0, 2.0, 3.0]) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"presets"}"#), r(ReadRequest::Presets));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"zone_add","args":{"platform":1,"shape":"circle","center":[0,0],"radius":40}}"#),
+            w(WriteRequest::ZoneAdd { platform: 1, shape: "circle".into(), center: Some([0.0, 0.0]), size: None, radius: Some(40.0), name: None })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"zone_edit","args":{"platform":1,"zone":2,"name":"Pump"}}"#),
+            w(WriteRequest::ZoneEdit { platform: 1, zone: 2, center: None, size: None, radius: None, name: Some("Pump".into()) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"zone_remove","args":{"platform":1,"zone":1}}"#), w(WriteRequest::ZoneRemove { platform: 1, zone: 1 }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"room_set","args":{"width":7000}}"#),
+            w(WriteRequest::RoomSet { width: Some(7000.0), depth: None, height: None, thickness: None })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"room_walls","args":{"on":true}}"#), w(WriteRequest::RoomWalls { on: true }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"platform_add","args":{"preset":"x","position":[1,2]}}"#),
+            w(WriteRequest::PlatformAdd { preset: "x".into(), position: Some([1.0, 2.0]), rotation: None, on: None })
         );
         assert_eq!(p(r#"{"v":1,"cmd":"undo"}"#), w(WriteRequest::Undo));
         assert_eq!(p(r#"{"v":1,"cmd":"redo"}"#), w(WriteRequest::Redo));

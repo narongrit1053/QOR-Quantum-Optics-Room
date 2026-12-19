@@ -5,9 +5,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lab_core::holes::ExclusionZone;
+use lab_app::edit::set_zone;
 use lab_core::units::format_length_with_unit;
-use lab_core::{Command, PlatformId, SelectionTarget, ZoneShape};
+use lab_core::{PlatformId, SelectionTarget, ZoneShape};
 use lab_ui::AppWindow;
 use lab_viewport::{Tool, ViewportRequest, ZoneKind};
 
@@ -105,8 +105,10 @@ pub fn on_changed(
 ) {
     let changed = {
         let mut a = app.borrow_mut();
+        // Agent writes wait until the drag ends, so they don't merge into its undo step.
+        a.dragging = !done;
         let session = &mut a.session;
-        let command = set_zone(&session.doc, platform, index, shape);
+        let command = set_zone(&session.doc, platform, index, Some(shape), None);
         let result = command.map(|c| session.history.execute_coalescing(&mut session.doc, c, format!("Edit Zone {}", index + 1), GESTURE));
         if done {
             session.history.end_gesture();
@@ -123,18 +125,6 @@ pub fn on_changed(
     }
 }
 
-/// The platform update that gives zone `index` of `platform` the shape `shape` (adds it past the
-/// end); `None` when that is not a valid table.
-fn set_zone(doc: &lab_core::Document, platform: PlatformId, index: usize, shape: ZoneShape) -> Option<Command> {
-    let mut p = doc.platform(platform)?.clone();
-    let zones = &mut p.hole_grid.as_mut()?.exclusions;
-    match zones.get_mut(index) {
-        Some(zone) => zone.shape = shape,
-        None => zones.push(ExclusionZone { name: format!("Zone {}", zones.len() + 1), shape }),
-    }
-    p.validate().ok()?;
-    Some(Command::UpdatePlatform { platform: Box::new(p) })
-}
 
 /// The step hint, or the selected zone's size next to it.
 pub fn refresh(ui: &AppWindow, app: &AppState) {
@@ -174,17 +164,17 @@ mod tests {
         let pid = doc.platforms[0].id;
         let rect = ZoneShape::Rect { center: DVec2::new(50.0, 25.0), size: DVec2::new(100.0, 50.0) };
         let n = doc.platform(pid).unwrap().hole_grid.as_ref().unwrap().exclusions.len();
-        let c = set_zone(&doc, pid, n, rect).unwrap();
+        let c = set_zone(&doc, pid, n, Some(rect), None).unwrap();
         lab_core::History::default().execute(&mut doc, c).unwrap();
         let zones = |doc: &lab_core::Document| doc.platform(pid).unwrap().hole_grid.as_ref().unwrap().exclusions.clone();
         assert_eq!(zones(&doc).len(), n + 1);
         assert_eq!(zones(&doc)[n].shape, rect);
         assert_eq!(zones(&doc)[n].name, format!("Zone {}", n + 1));
         let round = ZoneShape::Circle { center: DVec2::ZERO, radius: 30.0 };
-        let c = set_zone(&doc, pid, n, round).unwrap();
+        let c = set_zone(&doc, pid, n, Some(round), None).unwrap();
         lab_core::History::default().execute(&mut doc, c).unwrap();
         assert_eq!(zones(&doc).len(), n + 1);
         assert_eq!(zones(&doc)[n].shape, round);
-        assert!(set_zone(&doc, pid, n, ZoneShape::Circle { center: DVec2::ZERO, radius: 0.0 }).is_none());
+        assert!(set_zone(&doc, pid, n, Some(ZoneShape::Circle { center: DVec2::ZERO, radius: 0.0 }), None).is_none());
     }
 }

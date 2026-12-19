@@ -1699,6 +1699,26 @@ pub fn node_field_edit(cx: &EditContext, catalog: &Catalog, field: &str, text: &
     Ok(EditOutcome::Command { command, label: format!("Edit {}", node.name), select: None, fixes: Vec::new() })
 }
 
+/// The platform update that gives zone `index` of `platform` the shape `shape` and the name
+/// `name` (a new zone past the end needs a shape); `None` when that is not a valid table. The zone
+/// drag and the agent's zone tools both make their one undo step from this.
+pub fn set_zone(doc: &Document, platform: PlatformId, index: usize, shape: Option<ZoneShape>, name: Option<&str>) -> Option<Command> {
+    let mut p = doc.platform(platform)?.clone();
+    let zones = &mut p.hole_grid.as_mut()?.exclusions;
+    if index >= zones.len() {
+        let name = format!("Zone {}", zones.len() + 1);
+        zones.push(lab_core::holes::ExclusionZone { name, shape: shape? });
+    }
+    let zone = zones.get_mut(index)?;
+    if let Some(shape) = shape {
+        zone.shape = shape;
+    }
+    if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        zone.name = name.into();
+    }
+    p.validate().ok()?;
+    Some(Command::UpdatePlatform { platform: Box::new(p) })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

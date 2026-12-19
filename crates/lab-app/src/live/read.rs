@@ -103,6 +103,8 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                     json!({
                         "id": p.id.0, "name": p.name, "kind": p.kind, "top_height": p.top_height,
                         "bounds": [[lo.x, lo.y], [hi.x, hi.y]], "hole_grid": p.hole_grid.is_some(),
+                        "position": [p.position.x, p.position.y], "rotation": p.rotation_z.to_degrees(),
+                        "zones": p.hole_grid.iter().flat_map(|g| &g.exclusions).enumerate().map(|(i, z)| zone_json(i, z)).collect::<Vec<_>>(),
                     })
                 })
                 .collect(),
@@ -161,6 +163,18 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .collect(),
         ),
         ReadRequest::Snapshot { .. } => return Err(err(ErrorCode::BadRequest, "snapshot is handled by the app")),
+        ReadRequest::Measure { a, b } => {
+            let (a, b) = (end(ctx, a)?, end(ctx, b)?);
+            let d = b - a;
+            json!({"distance": d.length(), "dx": d.x, "dy": d.y, "dz": d.z, "a": [a.x, a.y, a.z], "b": [b.x, b.y, b.z]})
+        }
+        ReadRequest::Presets => Value::Array(
+            lab_core::presets::PRESETS
+                .iter()
+                .map(|p| json!({"preset": p.id, "label": p.label, "kind": p.kind, "size": [p.size.0, p.size.1]}))
+                .chain([json!({"preset": "raised-bb", "label": "Raised breadboard (needs on: a platform)"})])
+                .collect(),
+        ),
         ReadRequest::BeamPaths => beam_paths(ctx),
         ReadRequest::BeamProfile { path, node, samples } => beam_profile(ctx, path.as_deref(), *node, *samples)?,
         ReadRequest::BeamAt { point, path, z } => beam_at(ctx, *point, path.as_deref(), *z)?,
@@ -178,6 +192,28 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .collect(),
         ),
     })
+}
+
+/// Zone `i` as the agent numbers it (1 = first), platform-local mm.
+pub fn zone_json(i: usize, z: &lab_core::holes::ExclusionZone) -> Value {
+    match z.shape {
+        lab_core::ZoneShape::Rect { center, size } => {
+            json!({"zone": i + 1, "name": z.name, "shape": "rect", "center": [center.x, center.y], "size": [size.x, size.y]})
+        }
+        lab_core::ZoneShape::Circle { center, radius } => {
+            json!({"zone": i + 1, "name": z.name, "shape": "circle", "center": [center.x, center.y], "radius": radius})
+        }
+    }
+}
+
+/// A measure end in the room frame: a part's origin, as the Measure tool snaps, or a point.
+fn end(ctx: &Ctx, e: &super::protocol::MeasureEnd) -> Result<lab_core::glam::DVec3, LiveError> {
+    match e {
+        super::protocol::MeasureEnd::Point(p) => Ok((*p).into()),
+        super::protocol::MeasureEnd::Node(n) => {
+            ctx.doc.node_room_pos(NodeId(*n)).ok_or_else(|| err(ErrorCode::NotFound, format!("no node {n}")))
+        }
+    }
 }
 
 fn ports(ctx: &Ctx) -> Vec<lab_optics::Port> {
@@ -543,6 +579,27 @@ mod tests {
         w.doc.beam_pins = vec![lab_core::BeamPin { name: "P".into(), at: s.start.lerp(s.end, 0.5) }];
         let v = w.read(ReadRequest::BeamPins).unwrap();
         assert_eq!((v[0]["pin"].as_u64(), v[0]["name"].as_str(), v[0]["on_beam"].as_bool()), (Some(1), Some("P"), Some(true)));
+    }
+
+    #[test]
+    fn measure_parts_and_points() {
+        use super::super::protocol::MeasureEnd;
+        let w = World::new();
+        let (a, b) = (w.doc.nodes[0].id, w.doc.nodes[1].id);
+        let v = w.read(ReadRequest::Measure { a: MeasureEnd::Node(a.0), b: MeasureEnd::Node(b.0) }).unwrap();
+        let want = w.doc.node_room_pos(a).unwrap().distance(w.doc.node_room_pos(b).unwrap());
+        assert!((v["distance"].as_f64().unwrap() - want).abs() < 1e-9);
+        let p = w.read(ReadRequest::Measure { a: MeasureEnd::Point([0.0; 3]), b: MeasureEnd::Point([3.0, 4.0, 0.0]) }).unwrap();
+        assert_eq!((p["distance"].as_f64(), p["dx"].as_f64()), (Some(5.0), Some(3.0)));
+        assert_eq!(w.read(ReadRequest::Measure { a: MeasureEnd::Node(9999), b: MeasureEnd::Node(a.0) }).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn presets_and_zones_are_listed() {
+        let w = World::new();
+        let presets = w.read(ReadRequest::Presets).unwrap();
+        assert!(presets.as_array().unwrap().len() > 2 && presets[0]["preset"].is_string());
+        assert!(w.read(ReadRequest::Platforms).unwrap()[0]["zones"].is_array());
     }
 
     #[test]

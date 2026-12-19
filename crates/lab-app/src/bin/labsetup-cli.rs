@@ -67,7 +67,7 @@ enum Live {
 const STRING_KEYS: &[&str] =
     &["part", "id", "name", "text", "search", "hole", "holder", "post", "mount", "base", "optic", "conn", "parent_conn", "path"];
 
-/// String keys stay text (a `hole` may still be a `[col,row]` array), `flip`/`lock_rotation` take
+/// String keys stay text (a `hole` may still be a `[col,row]` array), `flip`, `lock_rotation`, `on`, `all`, `stack`, `clear` and `overlay` take
 /// true/false, anything else goes out as JSON if it is a number, array or object, else as a string
 /// (`--to room`, `--parent room`).
 fn live_value(key: &str, s: &str) -> serde_json::Value {
@@ -75,7 +75,7 @@ fn live_value(key: &str, s: &str) -> serde_json::Value {
     match json {
         Some(v) if key == "hole" && v.is_array() => v,
         _ if STRING_KEYS.contains(&key) => serde_json::Value::String(s.to_owned()),
-        Some(v @ serde_json::Value::Bool(_)) if matches!(key, "flip" | "lock_rotation") => v,
+        Some(v @ serde_json::Value::Bool(_)) if matches!(key, "flip" | "lock_rotation" | "on" | "all" | "stack" | "clear" | "overlay") => v,
         Some(v) if v.is_number() || v.is_array() || v.is_object() => v,
         _ => serde_json::Value::String(s.to_owned()),
     }
@@ -567,6 +567,8 @@ mod tests {
     fn bool_keys_parse() {
         assert_eq!(live_line("live constrain --flip true")["args"], json!({"flip":true}));
         assert_eq!(live_line("live constrain --flip yes")["args"], json!({"flip":"yes"}));
+        assert_eq!(live_line("live room-walls --on false")["args"], json!({"on":false}));
+        assert_eq!(live_line("live frame --all true")["args"], json!({"all":true}));
     }
 
     #[test]

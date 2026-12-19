@@ -9,7 +9,6 @@ use lab_core::SelectionTarget;
 use crate::camera::OrbitCamera;
 use crate::host::{EventSender, ViewportSize};
 use crate::isolate::{Isolated, kept_platforms};
-use crate::measure::node_room_pos;
 use crate::scene::{SceneIndex, to_render};
 use crate::{OverlayItem, ViewMode, ViewportEvent};
 
@@ -84,7 +83,7 @@ fn send_overlay(
                 if !doc.root_platform(n.id).is_some_and(shown) {
                     continue;
                 }
-                if let Some(s) = node_room_pos(doc, n.id).and_then(project) {
+                if let Some(s) = doc.node_room_pos(n.id).and_then(project) {
                     label(&mut items, SelectionTarget::Node(n.id), s);
                 }
             }

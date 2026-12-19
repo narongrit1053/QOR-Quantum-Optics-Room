@@ -195,6 +195,24 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    Tool {
+        cmd: "measure",
+        group: Group::Read,
+        usage: "--a NODE|\"[x,y,z]\" --b NODE|\"[x,y,z]\"",
+        summary: "distance between two parts' origins (as the Measure tool snaps) or room points: distance, dx, dy, dz",
+        example: "live measure --a 5 --b 7",
+        example_args: || json!({"a": 5, "b": 7}),
+        schema: || obj(json!({"a": json!({"description": "node id, or [x,y,z] mm"}), "b": json!({"description": "node id, or [x,y,z] mm"})}), &["a", "b"]),
+    },
+    Tool {
+        cmd: "presets",
+        group: Group::Read,
+        usage: "",
+        summary: "table and breadboard presets for platform-add",
+        example: "live presets",
+        example_args: empty,
+        schema: none,
+    },
     // Writes
     Tool {
         cmd: "place",
@@ -377,6 +395,94 @@ const TOOLS: &[Tool] = &[
         example: "live pin-rename --pin 1 --name Waist --doc TOKEN",
         example_args: || json!({"pin": 1, "name": "Waist"}),
         schema: || obj(json!({"pin": int("pin number, 1 = first"), "name": text("new name")}), &["pin", "name"]),
+    },
+    Tool {
+        cmd: "zone-add",
+        group: Group::Write,
+        usage: "--platform ID --shape rect|circle [--center \"[x,y]\"] [--size \"[w,h]\" | --radius MM] [--name TEXT]",
+        summary: "a zone without holes on a platform, platform-local mm (default: 100 x 100 or r 50 at the centre)",
+        example: "live zone-add --platform 1 --shape rect --center \"[200,0]\" --size \"[150,100]\" --name Pump --doc TOKEN",
+        example_args: || json!({"platform": 1, "shape": "rect", "center": [200, 0], "size": [150, 100], "name": "Pump"}),
+        schema: || {
+            obj(
+                json!({
+                    "platform": int("platform id"),
+                    "shape": text("rect or circle"),
+                    "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] platform-local mm"},
+                    "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[w,h] mm of a rect"},
+                    "radius": num("mm of a circle"),
+                    "name": text("zone name"),
+                }),
+                &["platform", "shape"],
+            )
+        },
+    },
+    Tool {
+        cmd: "zone-edit",
+        group: Group::Write,
+        usage: "--platform ID --zone N [--center \"[x,y]\"] [--size \"[w,h]\" | --radius MM] [--name TEXT]",
+        summary: "move, resize or rename a zone (numbers as in platforms)",
+        example: "live zone-edit --platform 1 --zone 1 --center \"[250,0]\" --doc TOKEN",
+        example_args: || json!({"platform": 1, "zone": 1, "center": [250, 0]}),
+        schema: || {
+            obj(
+                json!({
+                    "platform": int("platform id"),
+                    "zone": int("zone number, 1 = first"),
+                    "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] platform-local mm"},
+                    "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[w,h] mm of a rect"},
+                    "radius": num("mm of a circle"),
+                    "name": text("zone name"),
+                }),
+                &["platform", "zone"],
+            )
+        },
+    },
+    Tool {
+        cmd: "zone-remove",
+        group: Group::Write,
+        usage: "--platform ID --zone N",
+        summary: "delete a zone (later zones move up one number)",
+        example: "live zone-remove --platform 1 --zone 1 --doc TOKEN",
+        example_args: || json!({"platform": 1, "zone": 1}),
+        schema: || obj(json!({"platform": int("platform id"), "zone": int("zone number, 1 = first")}), &["platform", "zone"]),
+    },
+    Tool {
+        cmd: "room-set",
+        group: Group::Write,
+        usage: "[--width MM] [--depth MM] [--height MM] [--thickness MM]",
+        summary: "room size (a centred rectangle) and wall height and thickness, in one step",
+        example: "live room-set --width 7000 --depth 5000 --doc TOKEN",
+        example_args: || json!({"width": 7000, "depth": 5000}),
+        schema: || obj(json!({"width": num("mm along x"), "depth": num("mm along y"), "height": num("wall height mm"), "thickness": num("wall thickness mm")}), &[]),
+    },
+    Tool {
+        cmd: "room-walls",
+        group: Group::Write,
+        usage: "--on true|false",
+        summary: "add (true) or remove (false) the room's floor and walls",
+        example: "live room-walls --on true --doc TOKEN",
+        example_args: || json!({"on": true}),
+        schema: || obj(json!({"on": {"type": "boolean", "description": "true adds the room"}}), &["on"]),
+    },
+    Tool {
+        cmd: "platform-add",
+        group: Group::Write,
+        usage: "--preset ID [--position \"[x,y]\"] [--rotation DEG] [--on PLATFORM]",
+        summary: "add a table or breadboard from a preset (see presets), at a room position or on another platform",
+        example: "live platform-add --preset table-m-1500x1200 --position \"[0,2000]\" --doc TOKEN",
+        example_args: || json!({"preset": "table-m-1500x1200", "position": [0, 2000]}),
+        schema: || {
+            obj(
+                json!({
+                    "preset": text("preset id from presets"),
+                    "position": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] room mm"},
+                    "rotation": num("degrees about the vertical"),
+                    "on": int("platform to stand on"),
+                }),
+                &["preset"],
+            )
+        },
     },
     Tool {
         cmd: "undo",
@@ -563,9 +669,10 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "beam_paths", "beam_profile", "beam_at", "beam_pins",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets",
         "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
-        "pin_add", "pin_remove", "pin_rename", "undo", "redo",
+        "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
+        "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload",
         "set_view", "frame", "select", "show_path",
     ];
