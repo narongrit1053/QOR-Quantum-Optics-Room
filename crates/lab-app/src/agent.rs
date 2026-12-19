@@ -452,7 +452,7 @@ fn apply(
     if let Err(e) = admitted {
         return answer(&app.borrow(), Err(e));
     }
-    let before = app.borrow().session.doc.nodes.clone();
+    let before = app.borrow().session.doc.clone();
     let label = match request {
         WriteRequest::Undo | WriteRequest::Redo => {
             let redo = matches!(request, WriteRequest::Redo);
@@ -490,8 +490,9 @@ fn apply(
     }
     refresh_badge(ui, app, true);
     let a = app.borrow();
-    let changed: Vec<&Node> = a.session.doc.nodes.iter().filter(|n| !before.contains(n)).collect();
-    let result = json!({
+    let doc = &a.session.doc;
+    let changed: Vec<&Node> = doc.nodes.iter().filter(|n| !before.nodes.contains(n)).collect();
+    let mut result = json!({
         "changed": changed.iter().map(|n| n.id.0).collect::<Vec<_>>(),
         "poses": changed.iter().map(|n| json!({
             "id": n.id.0,
@@ -500,6 +501,17 @@ fn apply(
         })).collect::<Vec<_>>(),
         "undo": a.session.history.undo_label(),
     });
+    // Writes that are not about parts say what else they changed.
+    let platforms: Vec<u64> = doc.platforms.iter().filter(|p| !before.platforms.contains(p)).map(|p| p.id.0).collect();
+    if !platforms.is_empty() {
+        result["platforms"] = json!(platforms);
+    }
+    if doc.room != before.room {
+        result["room"] = json!(true);
+    }
+    if doc.beam_pins != before.beam_pins {
+        result["pins"] = json!(doc.beam_pins.iter().enumerate().map(|(i, p)| json!({"pin": i + 1, "name": p.name, "at": [p.at.x, p.at.y, p.at.z]})).collect::<Vec<_>>());
+    }
     answer(&a, Ok(result))
 }
 

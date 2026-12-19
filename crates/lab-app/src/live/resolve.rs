@@ -255,6 +255,36 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
             let aim = crate::aim::aim_mirror(ctx.doc, &part, n.id, target).map_err(|m| err(ErrorCode::Refused, m))?;
             (aim.command, format!("Agent: {}", aim.label), Some(SelectionTarget::Node(n.id)))
         }
+        WriteRequest::PinAdd { point, path, z, name } => {
+            let at = match (point, path, z) {
+                (Some(p), None, None) => DVec3::from(*p),
+                (None, Some(k), Some(z)) => {
+                    let v = super::read::view(ctx, &super::read::path_segs(ctx, Some(k), None)?)?;
+                    crate::beam_paths::reading(ctx.trace, &v, *z)
+                        .ok_or_else(|| err(ErrorCode::NotFound, format!("z {z} mm is off the path (0 to {:.1} mm)", v.length)))?
+                        .at
+                }
+                _ => return Err(err(ErrorCode::BadRequest, "pin_add needs point [x,y,z], or path and z")),
+            };
+            if crate::beam_camera::spot_at(ctx.doc, ctx.trace, at).is_none() {
+                return Err(err(ErrorCode::Refused, format!("no beam within {} mm of that point", lab_optics::PROBE_TOL_MM)));
+            }
+            let pins = crate::beam_camera::pin_added(&ctx.doc.beam_pins, at, name.as_deref())
+                .map_err(|m| err(ErrorCode::Refused, m))?
+                .ok_or_else(|| err(ErrorCode::Refused, "a pin is already at that point"))?;
+            (Command::SetBeamPins(pins), "Agent: pin beam point".into(), None)
+        }
+        WriteRequest::PinRemove { pin } => {
+            let pins = crate::beam_camera::pin_removed(&ctx.doc.beam_pins, pin.wrapping_sub(1))
+                .ok_or_else(|| err(ErrorCode::NotFound, format!("no pin {pin}")))?;
+            (Command::SetBeamPins(pins), format!("Agent: delete pin {pin}"), None)
+        }
+        WriteRequest::PinRename { pin, name } => {
+            let pins = crate::beam_camera::pin_renamed(&ctx.doc.beam_pins, pin.wrapping_sub(1), name)
+                .map_err(|m| err(ErrorCode::BadRequest, m))?
+                .ok_or_else(|| err(ErrorCode::Refused, format!("pin {pin} already has that name")))?;
+            (Command::SetBeamPins(pins), format!("Agent: rename pin {pin}"), None)
+        }
         WriteRequest::Undo | WriteRequest::Redo => {
             return Err(err(ErrorCode::BadRequest, "undo and redo are handled by the app"));
         }
@@ -680,6 +710,7 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         table: PlatformId,
         holes: Rc<HoleSet>,
         bundles: Vec<lab_file::Bundle>,
+        trace: lab_optics::Trace,
     }
 
     impl World {
@@ -687,15 +718,14 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
             let doc = lab_core::sample::demo_document();
             let table = doc.platforms[0].id;
             let holes = Rc::new(lab_core::compute_holes(&doc.platforms[0]).unwrap());
-            World { doc, catalog: catalog(), table, holes, bundles: Vec::new() }
+            World { doc, catalog: catalog(), table, holes, bundles: Vec::new(), trace: Default::default() }
         }
         fn run(&self, req: WriteRequest) -> Result<Resolved, LiveError> {
             self.run_with(req, &NoFeatures)
         }
         fn run_with(&self, req: WriteRequest, features: &dyn FeatureLookup) -> Result<Resolved, LiveError> {
             let holes = |_: PlatformId| Some(self.holes.clone());
-            let trace = lab_optics::Trace::default();
-            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &trace, bundles: &self.bundles })
+            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &self.trace, bundles: &self.bundles })
         }
         fn free_id(&self) -> u64 {
             self.doc.next_free_id()
@@ -731,6 +761,31 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         assert!((node.position.truncate() - want).length() < 1e-9, "{:?} vs {want:?}", node.position);
         assert!(r.label.starts_with("Agent: place "), "{}", r.label);
         assert_eq!(r.select, Some(SelectionTarget::Node(node.id)));
+    }
+
+    /// Pins go through the Beam Camera's own list edits as one SetBeamPins step labelled "Agent:";
+    /// a point off the beams, a second pin on the same point and a missing pin are refused.
+    #[test]
+    fn pins_add_rename_remove() {
+        let mut w = World::new();
+        w.trace = lab_optics::trace_document(&w.doc, &|p| w.catalog.get(p).cloned());
+        let key = crate::beam_paths::key(&w.trace, &crate::beam_paths::paths(&w.trace)[0]);
+        let add = |path: Option<String>, point: Option<[f64; 3]>| WriteRequest::PinAdd { point, z: path.as_ref().map(|_| 30.0), path, name: Some("After".into()) };
+        let r = w.run(add(Some(key.clone()), None)).unwrap();
+        assert_eq!(r.label, "Agent: pin beam point");
+        let Command::SetBeamPins(pins) = r.command.clone() else { panic!("{:?}", r.command) };
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].name, "After");
+        r.command.apply(&mut w.doc).unwrap();
+        let at = w.doc.beam_pins[0].at;
+        assert_eq!(w.run(add(None, Some(at.into()))).err().unwrap().code, ErrorCode::Refused, "already pinned");
+        assert_eq!(w.run(add(None, Some((at + DVec3::Z * 50.0).into()))).err().unwrap().code, ErrorCode::Refused, "off the beams");
+        let r = w.run(WriteRequest::PinRename { pin: 1, name: "Waist".into() }).unwrap();
+        assert!(matches!(&r.command, Command::SetBeamPins(p) if p[0].name == "Waist"));
+        let r = w.run(WriteRequest::PinRemove { pin: 1 }).unwrap();
+        assert!(matches!(&r.command, Command::SetBeamPins(p) if p.is_empty()));
+        assert_eq!(w.run(WriteRequest::PinRemove { pin: 2 }).err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(w.run(WriteRequest::PinRemove { pin: 0 }).err().unwrap().code, ErrorCode::NotFound);
     }
 
     #[test]

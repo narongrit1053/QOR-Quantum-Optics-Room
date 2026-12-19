@@ -35,6 +35,13 @@ pub enum ReadRequest {
     Beams,
     Bundles,
     Snapshot { path: Option<PathBuf>, width: Option<u32>, height: Option<u32> },
+    /// The path tree of every beam (the Beam profile dock's menu), each end with its path key.
+    BeamPaths,
+    /// One path's caustic: `path` key, or the strongest path through `node`, or the first path.
+    BeamProfile { path: Option<String>, node: Option<u64>, samples: Option<usize> },
+    /// The beam at a world `point`, or at optical distance `z` along `path`.
+    BeamAt { point: Option<[f64; 3]>, path: Option<String>, z: Option<f64> },
+    BeamPins,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -51,6 +58,11 @@ pub enum WriteRequest {
     Remove { nodes: Vec<u64> },
     /// Turns a mirror so its reflected beam hits `target` (a node), `hole` (with optional `platform`), or `point` (world mm).
     AimMirror { node: u64, target: Option<u64>, point: Option<[f64; 3]>, hole: Option<HoleArg>, platform: Option<u64> },
+    /// A Beam Camera pin at a world `point` on a beam, or at `z` along `path`.
+    PinAdd { point: Option<[f64; 3]>, path: Option<String>, z: Option<f64>, name: Option<String> },
+    /// `pin` is the number shown in the Beam Camera panel (1 = first).
+    PinRemove { pin: usize },
+    PinRename { pin: usize, name: String },
     Undo,
     Redo,
 }
@@ -84,6 +96,10 @@ impl Request {
                 ReadRequest::Beams => "beams",
                 ReadRequest::Bundles => "bundles",
                 ReadRequest::Snapshot { .. } => "snapshot",
+                ReadRequest::BeamPaths => "beam_paths",
+                ReadRequest::BeamProfile { .. } => "beam_profile",
+                ReadRequest::BeamAt { .. } => "beam_at",
+                ReadRequest::BeamPins => "beam_pins",
             },
             Self::Write(w) => match w {
                 WriteRequest::Place(_) => "place",
@@ -96,6 +112,9 @@ impl Request {
                 WriteRequest::Note { .. } => "note",
                 WriteRequest::Remove { .. } => "remove",
                 WriteRequest::AimMirror { .. } => "aim_mirror",
+                WriteRequest::PinAdd { .. } => "pin_add",
+                WriteRequest::PinRemove { .. } => "pin_remove",
+                WriteRequest::PinRename { .. } => "pin_rename",
                 WriteRequest::Undo => "undo",
                 WriteRequest::Redo => "redo",
             },
@@ -277,6 +296,10 @@ const ARGS: &[(&str, &[&str])] = &[
     ("features", &["node"]),
     ("beams", &[]),
     ("snapshot", &["path", "width", "height"]),
+    ("beam_paths", &[]),
+    ("beam_profile", &["path", "node", "samples"]),
+    ("beam_at", &["point", "path", "z"]),
+    ("beam_pins", &[]),
     (
         "place",
         &[
@@ -292,6 +315,9 @@ const ARGS: &[(&str, &[&str])] = &[
     ("note", &["node", "text"]),
     ("remove", &["nodes"]),
     ("aim_mirror", &["node", "target", "point", "hole", "platform"]),
+    ("pin_add", &["point", "path", "z", "name"]),
+    ("pin_remove", &["pin"]),
+    ("pin_rename", &["pin", "name"]),
     ("undo", &[]),
     ("redo", &[]),
     ("book", &["search", "limit"]),
@@ -516,6 +542,25 @@ mod tests {
                 hole: Some(HoleArg::Label("C14".into())),
                 platform: None,
             })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"beam_paths"}"#), r(ReadRequest::BeamPaths));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"beam_profile","args":{"path":"1:5a,x"}}"#),
+            r(ReadRequest::BeamProfile { path: Some("1:5a,x".into()), node: None, samples: None })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"beam_at","args":{"point":[1,2,3]}}"#),
+            r(ReadRequest::BeamAt { point: Some([1.0, 2.0, 3.0]), path: None, z: None })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"beam_pins"}"#), r(ReadRequest::BeamPins));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"pin_add","args":{"path":"k","z":5,"name":"n"}}"#),
+            w(WriteRequest::PinAdd { point: None, path: Some("k".into()), z: Some(5.0), name: Some("n".into()) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"pin_remove","args":{"pin":2}}"#), w(WriteRequest::PinRemove { pin: 2 }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"pin_rename","args":{"pin":1,"name":"W"}}"#),
+            w(WriteRequest::PinRename { pin: 1, name: "W".into() })
         );
         assert_eq!(p(r#"{"v":1,"cmd":"undo"}"#), w(WriteRequest::Undo));
         assert_eq!(p(r#"{"v":1,"cmd":"redo"}"#), w(WriteRequest::Redo));

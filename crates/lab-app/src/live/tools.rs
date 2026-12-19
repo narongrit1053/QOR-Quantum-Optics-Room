@@ -153,6 +153,47 @@ const TOOLS: &[Tool] = &[
             )
         },
     },
+    Tool {
+        cmd: "beam-paths",
+        group: Group::Read,
+        usage: "",
+        summary: "every beam path as a tree that branches at each splitter (T/R, p/s, power %, length); each end has a path key",
+        example: "live beam-paths",
+        example_args: empty,
+        schema: none,
+    },
+    Tool {
+        cmd: "beam-profile",
+        group: Group::Read,
+        usage: "[--path KEY | --node ID] [--samples N]",
+        summary: "one path's beam: radius samples [z,w] along it, waists (w0, zR), each optic's aperture fill, power and polarization steps, other splitter outputs",
+        example: "live beam-profile --path \"1:5out,x\" --samples 40",
+        example_args: || json!({"path": "1:5out,x", "samples": 40}),
+        schema: || {
+            obj(
+                json!({"path": text("path key from beam_paths"), "node": int("or: the strongest path through this part"), "samples": int("radius samples, default 50")}),
+                &[],
+            )
+        },
+    },
+    Tool {
+        cmd: "beam-at",
+        group: Group::Read,
+        usage: "(--point \"[x,y,z]\" | --path KEY --z MM)",
+        summary: "the beam at a point (within 2 mm) or z mm along a path: 1/e2 diameter, power share of the source, height, curvature, pass",
+        example: "live beam-at --path \"1:5out,x\" --z 250",
+        example_args: || json!({"path": "1:5out,x", "z": 250}),
+        schema: || obj(json!({"point": vec3("[x,y,z] mm on a beam"), "path": text("path key"), "z": num("mm along the path")}), &[]),
+    },
+    Tool {
+        cmd: "beam-pins",
+        group: Group::Read,
+        usage: "",
+        summary: "the Beam Camera pins with the beam at each",
+        example: "live beam-pins",
+        example_args: empty,
+        schema: none,
+    },
     // Writes
     Tool {
         cmd: "place",
@@ -308,6 +349,35 @@ const TOOLS: &[Tool] = &[
         }), &["node"]),
     },
     Tool {
+        cmd: "pin-add",
+        group: Group::Write,
+        usage: "(--point \"[x,y,z]\" | --path KEY --z MM) [--name TEXT]",
+        summary: "add a Beam Camera pin on a beam (up to 8)",
+        example: "live pin-add --path \"1:5out,x\" --z 250 --name \"After L1\" --doc TOKEN",
+        example_args: || json!({"path": "1:5out,x", "z": 250, "name": "After L1"}),
+        schema: || {
+            obj(json!({"point": vec3("[x,y,z] mm on a beam"), "path": text("path key"), "z": num("mm along the path"), "name": text("pin name")}), &[])
+        },
+    },
+    Tool {
+        cmd: "pin-remove",
+        group: Group::Write,
+        usage: "--pin N",
+        summary: "delete a Beam Camera pin",
+        example: "live pin-remove --pin 2 --doc TOKEN",
+        example_args: || json!({"pin": 2}),
+        schema: || obj(json!({"pin": int("pin number, 1 = first")}), &["pin"]),
+    },
+    Tool {
+        cmd: "pin-rename",
+        group: Group::Write,
+        usage: "--pin N --name TEXT",
+        summary: "rename a Beam Camera pin",
+        example: "live pin-rename --pin 1 --name Waist --doc TOKEN",
+        example_args: || json!({"pin": 1, "name": "Waist"}),
+        schema: || obj(json!({"pin": int("pin number, 1 = first"), "name": text("new name")}), &["pin", "name"]),
+    },
+    Tool {
         cmd: "undo",
         group: Group::Write,
         usage: "",
@@ -444,7 +514,9 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror", "undo", "redo",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
+        "pin_add", "pin_remove", "pin_rename", "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload",
     ];
 

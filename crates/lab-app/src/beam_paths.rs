@@ -13,7 +13,7 @@ const SAMPLES: usize = 32;
 /// Segments meet here, mm.
 const JOIN_TOL: f64 = 1e-6;
 /// No more paths than this are listed (a cavity can split without end).
-const MAX_PATHS: usize = 64;
+pub const MAX_PATHS: usize = 64;
 
 fn len(s: &Segment) -> f64 {
     s.start.distance(s.end)
