@@ -972,7 +972,7 @@ export component AppWindow inherits Window {
             }
 
             if root.agent-panel-open: AgentPanel {
-                x: parent.width - self.width - 12px;
+                x: parent.width - self.width - 150px; // left of the view cube, which draws on top
                 y: 120px;
                 area-width: parent.width;
                 area-height: parent.height;

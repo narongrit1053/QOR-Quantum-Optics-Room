@@ -663,6 +663,7 @@ export component AgentPanel inherits Rectangle {
             vertical-stretch: 1;
             content-height: list.preferred-height;
             list := VerticalLayout {
+                alignment: start;
                 spacing: 2px;
                 for r in root.rows: HorizontalLayout {
                     spacing: 6px;
