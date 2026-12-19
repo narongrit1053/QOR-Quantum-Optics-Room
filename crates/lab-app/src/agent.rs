@@ -41,6 +41,8 @@ pub struct Agent {
     pub last_label: Option<String>,
     /// Repeating 1 s check that hides the badge; runs only while the badge is shown.
     badge_timer: slint::Timer,
+    /// The user pressed Stop in the activity panel: every request is refused until Resume.
+    stopped: bool,
 }
 
 impl Agent {
@@ -55,7 +57,125 @@ impl Agent {
 struct Queued {
     doc: Option<String>,
     request: WriteRequest,
-    reply: Sender<String>,
+    reply: Reply,
+}
+
+/// The one way a reply leaves the app; it also records the outcome in the activity panel.
+struct Reply {
+    tx: Sender<String>,
+    entry: u64,
+}
+
+impl Reply {
+    /// Logs the request line as a new entry.
+    fn new(tx: Sender<String>, line: &str) -> Self {
+        let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+        let tool = v["cmd"].as_str().unwrap_or("?").to_string();
+        let mut args = v.get("args").map_or(String::new(), Value::to_string);
+        if args.chars().count() > 80 {
+            args = args.chars().take(79).collect::<String>() + "…";
+        }
+        let time = crate::files::clock_time(std::time::SystemTime::now());
+        let entry = LOG.with(|l| {
+            let mut l = l.borrow_mut();
+            let id = l.back().map_or(1, |e: &LogEntry| e.id + 1);
+            l.push_back(LogEntry { id, time, tool, args, result: None });
+            if l.len() > MAX_LOG {
+                l.pop_front();
+            }
+            id
+        });
+        show_log();
+        Self { tx, entry }
+    }
+
+    fn send(&self, line: String) {
+        let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let result = match v["ok"].as_bool() {
+            Some(true) => (true, "ok".to_string()),
+            _ => (false, v["error"]["code"].as_str().unwrap_or("error").to_string()),
+        };
+        LOG.with(|l| {
+            if let Some(e) = l.borrow_mut().iter_mut().find(|e| e.id == self.entry) {
+                e.result = Some(result);
+            }
+        });
+        show_log();
+        let _ = self.tx.send(line);
+    }
+}
+
+/// Requests kept in the activity panel.
+const MAX_LOG: usize = 200;
+
+struct LogEntry {
+    id: u64,
+    time: String,
+    tool: String,
+    args: String,
+    /// ok, and "ok" or the error code; `None` while it waits.
+    result: Option<(bool, String)>,
+}
+
+/// Fills the panel on the next turn: replies are sent while `AppState` may be borrowed.
+fn show_log() {
+    slint::Timer::single_shot(Duration::ZERO, || {
+        let Some((ui, app, _)) = context() else { return };
+        let rows: Vec<lab_ui::AgentLogRow> = LOG.with(|l| {
+            l.borrow()
+                .iter()
+                .rev()
+                .map(|e| lab_ui::AgentLogRow {
+                    time: e.time.as_str().into(),
+                    tool: e.tool.as_str().into(),
+                    args: e.args.as_str().into(),
+                    ok: e.result.as_ref().is_none_or(|r| r.0),
+                    result: e.result.as_ref().map_or("waiting", |r| r.1.as_str()).into(),
+                })
+                .collect()
+        });
+        ui.set_agent_log(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let a = app.borrow();
+        ui.set_agent_enabled(a.agent.is_some());
+        ui.set_agent_stopped(a.agent.as_ref().is_some_and(|g| g.stopped));
+    });
+}
+
+/// The panel's Stop and Resume, and opening or closing it (the badge).
+pub fn panel_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, id: &str) {
+    match id {
+        "agent.panel" => ui.set_agent_panel_open(!ui.get_agent_panel_open()),
+        "agent.stop" => stop_requests(ui, app),
+        "agent.resume" => {
+            if let Some(agent) = app.borrow_mut().agent.as_mut() {
+                agent.stopped = false;
+            }
+            refresh_badge(ui, app, false);
+        }
+        _ => {}
+    }
+    show_log();
+}
+
+fn stopped_error() -> LiveError {
+    LiveError::new(ErrorCode::Refused, "stopped by user: the user pressed Stop in LabSetup's AI agent panel; ask them to press Resume")
+}
+
+/// Stop: refuses queued writes and an open file question; the Settings toggle stays on.
+fn stop_requests(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
+    let queue = {
+        let mut a = app.borrow_mut();
+        let Some(agent) = a.agent.as_mut() else { return };
+        agent.stopped = true;
+        agent.timer.stop();
+        std::mem::take(&mut agent.queue)
+    };
+    let token = app.borrow().doc_token.to_string();
+    for q in queue {
+        q.reply.send(err_line(&token, &stopped_error()));
+    }
+    end_confirm(ui, app, "stopped");
+    refresh_badge(ui, app, false);
 }
 
 type Context = (slint::Weak<AppWindow>, Rc<RefCell<AppState>>, Rc<UiModels>);
@@ -65,6 +185,8 @@ thread_local! {
     static CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };
     /// Detected features by `(part id, node params as JSON)`.
     static FEATURES: RefCell<HashMap<(String, String), Vec<Feature>>> = RefCell::new(HashMap::new());
+    /// The activity panel's requests, oldest first (outside `AppState`: replies are sent while it is borrowed).
+    static LOG: RefCell<VecDeque<LogEntry>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn context() -> Option<(AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>)> {
@@ -81,8 +203,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         let app = app.clone();
         move || {
             if let Some(ui) = ui.upgrade() {
-                // Same path as the menu, so the sheet shows the current values.
-                crate::settings_ui::open(&ui, &app.borrow());
+                panel_action(&ui, &app, "agent.panel");
             }
         }
     });
@@ -110,6 +231,7 @@ pub fn set_enabled(ui: &AppWindow, app: &Rc<RefCell<AppState>>, _models: &Rc<UiM
                 timer: slint::Timer::default(),
                 last_label: None,
                 badge_timer: slint::Timer::default(),
+                stopped: false,
             });
         }
         Err(error) => {
@@ -130,11 +252,13 @@ fn stop(ui: &AppWindow, app: &Rc<RefCell<AppState>>, why: LiveError) {
     let Some(agent) = app.borrow_mut().agent.take() else { return };
     let token = app.borrow().doc_token.to_string();
     for q in agent.queue {
-        let _ = q.reply.send(err_line(&token, &why));
+        q.reply.send(err_line(&token, &why));
     }
     #[cfg(windows)]
     agent.server.stop();
     ui.set_agent_status("".into());
+    end_confirm(ui, app, "stopped");
+    show_log();
 }
 
 fn closing() -> LiveError {
@@ -225,16 +349,19 @@ impl Pacer {
 
 /// Runs on the UI thread for each request line; sends exactly one reply line.
 fn on_line(line: String, reply: Sender<String>) {
+    let reply = Reply::new(reply, &line);
     let Some((ui, app, models)) = context() else {
-        let _ = reply.send(err_line("", &disabled()));
+        reply.send(err_line("", &disabled()));
         return;
     };
     let token = app.borrow().doc_token;
-    let fail = |e: LiveError| {
-        let _ = reply.send(err_line(&token.to_string(), &e));
+    let fail = |e: LiveError| reply.send(err_line(&token.to_string(), &e));
+    let stopped = match app.borrow().agent.as_ref() {
+        None => return fail(disabled()), // raced a disable
+        Some(agent) => agent.stopped,
     };
-    if app.borrow().agent.is_none() {
-        return fail(disabled()); // raced a disable
+    if stopped {
+        return fail(stopped_error());
     }
     let env = match parse_line(&line) {
         Ok(env) => env,
@@ -263,15 +390,15 @@ fn on_line(line: String, reply: Sender<String>) {
                 view: view_name(&ui).into(),
                 selection: selection_json(&a),
             };
-            let _ = reply.send(answer(&a, with_ctx(&a, |ctx| read(&r, ctx, &status))));
+            reply.send(answer(&a, with_ctx(&a, |ctx| read(&r, ctx, &status))));
         }
         Request::App(r) => {
             let line = app_request(&ui, &app, &models, r);
-            let _ = reply.send(line);
+            reply.send(line);
         }
         Request::View(r) => {
             let result = view_request(&ui, &app, &models, r);
-            let _ = reply.send(answer(&app.borrow(), result));
+            reply.send(answer(&app.borrow(), result));
         }
         Request::Write(request) => {
             if let Some(agent) = app.borrow_mut().agent.as_mut() {
@@ -603,7 +730,7 @@ fn with_ctx<R>(a: &AppState, f: impl FnOnce(&Ctx) -> R) -> R {
     f(&Ctx { doc: &a.session.doc, catalog: &a.catalog, holes: &holes, features: &Features, trace: &a.beams, bundles: &a.settings.bundles })
 }
 
-fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u32>, height: Option<u32>, reply: Sender<String>) {
+fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u32>, height: Option<u32>, reply: Reply) {
     let path = path.unwrap_or_else(|| {
         let mut a = app.borrow_mut();
         a.agent_snapshots += 1;
@@ -618,7 +745,7 @@ fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u3
         } else {
             Err(LiveError::new(ErrorCode::Refused, "the view could not be rendered"))
         };
-        let _ = reply.send(answer(&app.borrow(), result));
+        reply.send(answer(&app.borrow(), result));
     };
     crate::export_png::render_to(app, path, width.unwrap_or(1280), height.unwrap_or(800), Box::new(done));
 }
@@ -640,7 +767,11 @@ fn badge_visible(last_seen: Option<Instant>, now: Instant) -> bool {
 fn refresh_badge(ui: &AppWindow, app: &Rc<RefCell<AppState>>, seen: bool) {
     let mut a = app.borrow_mut();
     let Some(agent) = a.agent.as_mut() else { return };
-    if seen || badge_visible(agent.last_seen(), Instant::now()) {
+    if agent.stopped {
+        // Stays up, so the user can find Resume.
+        ui.set_agent_status("Agent stopped".into());
+        agent.badge_timer.stop();
+    } else if seen || badge_visible(agent.last_seen(), Instant::now()) {
         ui.set_agent_status(badge_text(agent.last_label.as_deref()).into());
         if !agent.badge_timer.running() {
             agent.badge_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
@@ -664,7 +795,7 @@ fn drain(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     };
     if let Some(job) = job {
         let line = apply(ui, app, models, job.doc, job.request);
-        let _ = job.reply.send(line);
+        job.reply.send(line);
     }
     let mut a = app.borrow_mut();
     let Some(agent) = a.agent.as_mut() else { return };
@@ -858,6 +989,54 @@ mod tests {
 
         assert_eq!(file_request(&ui, &app, "export_pdf").unwrap_err().code, ErrorCode::Refused);
         assert_eq!(file_request(&ui, &app, "delete").unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    /// Stop refuses every request with "stopped by user" (not "disabled") and closes an open
+    /// file question; Resume lets them through again. Each request is logged with its outcome.
+    #[cfg(windows)]
+    #[test]
+    fn stop_and_resume_and_the_log() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        connect(&ui, &app, &models);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let server = lab_app::live::pipe::Server::start(&format!(r"\\.\pipe\labsetup-agent-test-{nanos}"), |_| mpsc::channel().1).unwrap();
+        app.borrow_mut().agent = Some(Agent {
+            server,
+            queue: VecDeque::new(),
+            pacer: Pacer::default(),
+            timer: slint::Timer::default(),
+            last_label: None,
+            badge_timer: slint::Timer::default(),
+            stopped: false,
+        });
+        let ask = |line: &str| {
+            let (tx, rx) = mpsc::channel();
+            on_line(line.into(), tx);
+            serde_json::from_str::<Value>(&rx.recv().unwrap()).unwrap()
+        };
+        let status = r#"{"v":1,"cmd":"status"}"#;
+        assert_eq!(ask(status)["ok"], true);
+        file_request(&ui, &app, "save").unwrap();
+
+        panel_action(&ui, &app, "agent.stop");
+        let r = ask(status);
+        assert_eq!(r["error"]["code"], "refused");
+        assert!(r["error"]["message"].as_str().unwrap().starts_with("stopped by user"));
+        assert!(!ui.get_sheet_open(), "Stop closes the file question");
+        assert!(file_status(&app.borrow()).unwrap_err().message.contains("stopped"));
+        assert_eq!(ui.get_agent_status(), "Agent stopped");
+        assert!(app.borrow().settings.allow_agents == lab_file::Settings::default().allow_agents, "the Settings toggle is untouched");
+
+        panel_action(&ui, &app, "agent.resume");
+        assert_eq!(ask(status)["ok"], true);
+        let log: Vec<(String, Option<(bool, String)>)> = LOG.with(|l| l.borrow().iter().map(|e| (e.tool.clone(), e.result.clone())).collect());
+        let tail = &log[log.len() - 3..];
+        assert_eq!(tail[0], ("status".into(), Some((true, "ok".into()))));
+        assert_eq!(tail[1], ("status".into(), Some((false, "refused".into()))));
+        assert_eq!(tail[2], ("status".into(), Some((true, "ok".into()))));
+        panel_action(&ui, &app, "agent.panel");
+        assert!(ui.get_agent_panel_open());
+        shut_down(&ui, &app);
     }
 
     #[test]

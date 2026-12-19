@@ -734,6 +734,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "workspace.diagram" => crate::diagram::set_workspace(ui, app, true),
         id if id.starts_with("diagram.") => crate::diagram::ribbon(ui, app, models, &id["diagram.".len()..]),
         "app.settings" => crate::settings_ui::open(ui, &app.borrow()),
+        "agent.panel" | "agent.stop" | "agent.resume" => crate::agent::panel_action(ui, app, id),
         "help.shortcuts" => {
             let rows = crate::actions::ACTIONS
                 .iter()

@@ -721,7 +721,7 @@ fn answer_recovery(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiMo
 }
 
 /// "HH:MM" in local time.
-fn clock_time(time: SystemTime) -> String {
+pub(crate) fn clock_time(time: SystemTime) -> String {
     let [_, _, _, hour, minute] = local_parts(time);
     format!("{hour:02}:{minute:02}")
 }

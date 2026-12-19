@@ -62,6 +62,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("view.theme.contrast", "High Contrast Theme", "View", "appearance accessibility colour color", ""),
     a("agents.connect", "Connect AI Agents", "File", "ai agent mcp claude codex gemini cursor copilot antigravity connect", ""),
     a("app.settings", "Settings…", "File", "preferences options graphics gpu quality anti-aliasing msaa shadows", "Ctrl+,"),
+    a("agent.panel", "AI Agent Activity", "File", "ai agent mcp activity log stop resume requests", ""),
     a("help.shortcuts", "Keyboard Shortcuts", "View", "keys help cheat sheet", "?"),
     a("help.changelog", "What's New", "Help", "changelog release notes version history", ""),
     a("view.beam_profile", "Beam Profile", "View", "beam diameter width waist aperture distance chart fiber coupling", ""),
