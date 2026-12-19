@@ -41,6 +41,7 @@ thread_local! {
 pub fn on_probe(ui: &AppWindow, app: &AppState, at: Option<DVec3>) {
     STATE.with(|s| s.borrow_mut().probe = at);
     refresh_live(ui, app);
+    crate::profile_panel::on_probe(ui, app, at);
 }
 
 /// `ViewportEvent::BeamPinMarks`.

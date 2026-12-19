@@ -480,6 +480,8 @@ fn run_on_demand(
                 ViewportRequest::HighlightNodes(ids) => pending.push(FrameRequest::HighlightNodes(ids)),
                 ViewportRequest::HighlightSnap(h) => pending.push(FrameRequest::HighlightSnap(h)),
                 ViewportRequest::DragValue(v) => pending.push(FrameRequest::DragValue(v)),
+                ViewportRequest::BeamPathOutline { selected, preview } => pending.push(FrameRequest::BeamPathOutline(selected, preview)),
+                ViewportRequest::ProfileProbe(p) => pending.push(FrameRequest::ProfileProbe(p)),
                 ViewportRequest::RenderThumbnail { part, path } => {
                     let parts = vec![SetPart { part: part.clone(), params: Default::default(), position: Default::default(), rotation: Default::default() }];
                     pending.push(FrameRequest::RenderThumbnail(part, path, parts))

@@ -29,16 +29,91 @@ pub(crate) struct BeamCamera {
     hover: Option<DVec3>,
 }
 
+/// The Beam profile dock's path in the setup view and its plot's hover point.
+#[derive(Resource, Default)]
+struct PathOutline {
+    selected: Vec<(DVec3, DVec3)>,
+    preview: Vec<(DVec3, DVec3)>,
+    probe: Option<DVec3>,
+}
+
+/// The shown path: a wide yellow line on top of the beam.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct PathSelected;
+
+/// The path under the pointer in the path menu: the same, dashed.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct PathPreview;
+
+const OUTLINE_COLOR: Color = Color::srgba(1.0, 0.84, 0.04, 0.55);
+
 pub(crate) struct BeamCameraPlugin;
 
 impl Plugin for BeamCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BeamCamera>()
+            .init_resource::<PathOutline>()
+            .init_gizmo_group::<PathSelected>()
+            .init_gizmo_group::<PathPreview>()
+            .add_systems(Startup, |mut store: ResMut<GizmoConfigStore>| {
+                let selected = store.config_mut::<PathSelected>().0;
+                selected.depth_bias = -1.0;
+                selected.line.width = 7.0;
+                let preview = store.config_mut::<PathPreview>().0;
+                preview.depth_bias = -1.0;
+                preview.line.width = 5.0;
+                preview.line.style = GizmoLineStyle::Dashed { gap_scale: 2.0, line_scale: 3.0 };
+            })
             .add_systems(
                 Update,
-                (camera_input.after(handle_input).before(pick), beam_hover.after(handle_input), draw_beam_camera.after(camera_input)),
+                (
+                    camera_input.after(handle_input).before(pick),
+                    beam_hover.after(handle_input),
+                    draw_beam_camera.after(camera_input),
+                    draw_path_outline,
+                ),
             )
             .add_systems(PostUpdate, send_pin_marks.after(TransformSystems::Propagate));
+    }
+}
+
+fn draw_path_outline(
+    pending: Res<PendingRequests>,
+    mut outline: ResMut<PathOutline>,
+    mut selected: Gizmos<PathSelected>,
+    mut preview: Gizmos<PathPreview>,
+    mut probe: Gizmos<crate::gizmo::OnTop>,
+    capturing: Res<crate::export::Capturing>,
+    camera: Query<(&GlobalTransform, &Projection), (With<OrbitCamera>, Without<crate::camera::TopPane>)>,
+) {
+    for request in &pending.0 {
+        match request {
+            FrameRequest::BeamPathOutline(s, p) => {
+                outline.selected = s.clone();
+                outline.preview = p.clone();
+            }
+            FrameRequest::ProfileProbe(p) => outline.probe = *p,
+            _ => {}
+        }
+    }
+    if capturing.0 {
+        return;
+    }
+    for &(a, b) in &outline.selected {
+        selected.line(to_render(a), to_render(b), OUTLINE_COLOR);
+    }
+    for &(a, b) in &outline.preview {
+        preview.line(to_render(a), to_render(b), OUTLINE_COLOR);
+    }
+    if let Some(h) = outline.probe {
+        let p = to_render(h);
+        let k = match camera.single().ok() {
+            Some((t, Projection::Perspective(pp))) => t.translation().distance(p) * (pp.fov / 2.0).tan() * 2.0,
+            Some((_, Projection::Orthographic(o))) => o.area.height(),
+            _ => 0.3,
+        };
+        probe.sphere(Isometry3d::from_translation(p), k * 0.005, PROBE_COLOR);
+        probe.sphere(Isometry3d::from_translation(p), k * 0.012, PROBE_COLOR);
     }
 }
 

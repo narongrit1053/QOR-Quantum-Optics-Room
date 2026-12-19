@@ -802,6 +802,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "paste.cancel" => ui.set_paste_target("".into()),
         "tool.escape" => tool_escape(ui, app, models),
         "beamcam.pin" => crate::beam_camera_ui::pin(ui, app, models, None),
+        id if id.starts_with("profile.") => crate::profile_panel::action(ui, &app.borrow(), id),
         id if id.starts_with("beamcam.delete.") => {
             if let Ok(i) = id["beamcam.delete.".len()..].parse() {
                 crate::beam_camera_ui::delete(ui, app, models, i);

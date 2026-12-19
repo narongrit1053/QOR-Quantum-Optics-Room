@@ -202,6 +202,11 @@ pub enum ViewportRequest {
     PartBoxInput(ViewportInput),
     /// M9 F. Hand a part box texture back once the UI no longer displays it.
     ReleasePartBoxTexture(wgpu::Texture),
+    /// Beam profile dock: outline the shown path in yellow (`selected`) and a path under the
+    /// pointer in the path menu dashed (`preview`), as room-frame segments, mm. Empty clears.
+    BeamPathOutline { selected: Vec<(bevy::math::DVec3, bevy::math::DVec3)>, preview: Vec<(bevy::math::DVec3, bevy::math::DVec3)> },
+    /// Beam profile dock: the plot's hover point on the beam, drawn like the Beam Camera probe.
+    ProfileProbe(Option<bevy::math::DVec3>),
 }
 
 /// M9 E. How a joint-origin snap is drawn.
@@ -454,6 +459,8 @@ pub(crate) enum FrameRequest {
     DragValue(f64),
     PartBox(Option<PartBoxSpec>),
     PartBoxInput(ViewportInput),
+    BeamPathOutline(Vec<(bevy::math::DVec3, bevy::math::DVec3)>, Vec<(bevy::math::DVec3, bevy::math::DVec3)>),
+    ProfileProbe(Option<bevy::math::DVec3>),
 }
 
 /// The catalog from [`ViewportRequest::SetCatalog`] (empty until the app sends one).

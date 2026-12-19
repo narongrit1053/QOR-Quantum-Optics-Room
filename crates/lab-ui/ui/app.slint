@@ -21,7 +21,7 @@ import { CommandPalette } from "palette.slint";
 import { LibraryMenu } from "library_menu.slint";
 import { ShortcutSheet } from "shortcuts.slint";
 import { ChangelogSheet } from "changelog.slint";
-import { BottomDock, DockCard, ProfileMark } from "bottom_dock.slint";
+import { BottomDock, DockCard, ProfileTrace, ProfileOptic, ProfileLabel, ProfileTick, ProfilePower, ProfileRow } from "bottom_dock.slint";
 import { StartPage, StartEntry } from "start_page.slint";
 import { ExportSheet } from "export.slint";
 import { SettingsSheet } from "settings.slint";
@@ -34,7 +34,7 @@ import { SceneDock } from "scene_dock.slint";
 import { DiagramView, DiagramLeftDock, DiagramPropsDock, DiagramBottomDock, Diagram, DiagramRow, DiagramIssue } from "diagram.slint";
 
 export { Theme }
-export { DockCard, ProfileMark }
+export { DockCard, ProfileTrace, ProfileOptic, ProfileLabel, ProfileTick, ProfilePower, ProfileRow }
 export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, BeamPinRow, BeamPinMark, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
@@ -350,15 +350,42 @@ export component AppWindow inherits Window {
     in-out property <bool> bottom-open: true;
     in-out property <int> bottom-tab;
     in property <[DockCard]> bottom-cards;
-    out property <length> dock-h: root.bottom-open && !root.focus-mode ? 230px : 0px;
+    // The Beam profile tab is taller: the caustic needs the room (at most half the band).
+    out property <length> dock-h: !root.bottom-open || root.focus-mode ? 0px : root.bottom-tab == 0 && root.workspace == 0 ? min(400px, root.area-h / 2) : 230px;
     in property <[PreflightRow]> preflight-rows;
     in property <string> preflight-note;
     in property <string> profile-title;
-    in property <string> profile-beam-path;
-    in property <string> profile-aperture-path;
-    in property <string> profile-dots-path;
-    in property <string> profile-x-label;
-    in property <[ProfileMark]> profile-marks;
+    in property <color> profile-color;
+    in property <[ProfileTrace]> profile-traces;
+    in property <string> profile-grid-path;
+    in property <string> profile-rayleigh-path;
+    in property <string> profile-guide-path;
+    in property <string> profile-cap-ok-path;
+    in property <string> profile-cap-amber-path;
+    in property <string> profile-cap-red-path;
+    in property <string> profile-stub-path;
+    in property <string> profile-pass-path;
+    in property <string> profile-pin-path;
+    in property <[ProfileOptic]> profile-optics;
+    in property <[ProfileLabel]> profile-labels;
+    in property <[ProfileTick]> profile-x-ticks;
+    in property <[ProfileTick]> profile-y-ticks;
+    in property <[ProfilePower]> profile-power;
+    in property <[ProfileRow]> profile-rows;
+    in property <bool> profile-overlay;
+    in property <float> profile-hover-x: -1;
+    in property <float> profile-hover-top;
+    in property <float> profile-hover-bottom;
+    in property <string> profile-hover-text;
+    in property <float> profile-probe-x: -1;
+    in property <string> profile-tightest-name;
+    in property <string> profile-tightest-detail;
+    in property <int> profile-tightest-level;
+    callback profile-hover(float);
+    callback profile-row-hover(string);
+    // The path outline in the setup view follows the dock: shown only on its Beam profile tab.
+    changed bottom-open => { root.action("profile.sync"); }
+    changed bottom-tab => { root.action("profile.sync"); }
     in property <[PartListRow]> parts-rows;
     in property <string> parts-summary;
     callback parts-select(int);
@@ -889,6 +916,34 @@ export component AppWindow inherits Window {
                 height: 100%;
                 marks: root.beam-pin-marks;
             }
+            // The path the Beam profile dock shows, outlined in yellow in the view.
+            if root.bottom-open && root.bottom-tab == 0 && root.workspace == 0 && root.profile-title != "": Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 10px;
+                width: min(parent.width - 260px, path-chip-text.preferred-width + 34px);
+                height: 24px;
+                border-radius: 12px;
+                border-width: 1.5px;
+                border-color: #ffd60a;
+                background: Theme.overlay-bg;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 12px; height: 3px; border-radius: 1.5px; background: #ffd60a; }
+                    }
+                    path-chip-text := Text {
+                        text: "Beam profile: " + root.profile-title;
+                        color: Theme.text;
+                        font-size: Theme.font-caption;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
             // Top left: the view cube sits top right.
             if root.tool == 6: BeamCameraPanel {
                 x: 12px;
@@ -1032,11 +1087,35 @@ export component AppWindow inherits Window {
             visible: root.dock-h > 0;
             tab <=> root.bottom-tab;
             profile-title: root.profile-title;
-            beam-path: root.profile-beam-path;
-            aperture-path: root.profile-aperture-path;
-            dots-path: root.profile-dots-path;
-            x-label: root.profile-x-label;
-            marks: root.profile-marks;
+            profile-color: root.profile-color;
+            traces: root.profile-traces;
+            grid-path: root.profile-grid-path;
+            rayleigh-path: root.profile-rayleigh-path;
+            guide-path: root.profile-guide-path;
+            cap-ok-path: root.profile-cap-ok-path;
+            cap-amber-path: root.profile-cap-amber-path;
+            cap-red-path: root.profile-cap-red-path;
+            stub-path: root.profile-stub-path;
+            pass-path: root.profile-pass-path;
+            pin-path: root.profile-pin-path;
+            optics: root.profile-optics;
+            labels: root.profile-labels;
+            x-ticks: root.profile-x-ticks;
+            y-ticks: root.profile-y-ticks;
+            power: root.profile-power;
+            rows: root.profile-rows;
+            overlay: root.profile-overlay;
+            hover-x: root.profile-hover-x;
+            hover-top: root.profile-hover-top;
+            hover-bottom: root.profile-hover-bottom;
+            hover-text: root.profile-hover-text;
+            probe-x: root.profile-probe-x;
+            tightest-name: root.profile-tightest-name;
+            tightest-detail: root.profile-tightest-detail;
+            tightest-level: root.profile-tightest-level;
+            profile-action(a) => { root.action(a); }
+            profile-hover(x) => { root.profile-hover(x); }
+            profile-row-hover(k) => { root.profile-row-hover(k); }
             cards: root.bottom-cards;
             problems: root.preflight-rows;
             problems-note: root.preflight-note;
