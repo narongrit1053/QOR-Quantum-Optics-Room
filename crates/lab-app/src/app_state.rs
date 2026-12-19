@@ -69,6 +69,8 @@ pub enum SheetKind {
     Recovery,
     /// POLA-203: "Delete bundle?" [Delete] [Cancel] for `LibraryState::bundle_target`.
     DeleteBundle,
+    /// "An AI agent wants to save …" [Allow] [Deny] (`agent::on_confirm`).
+    AgentConfirm,
 }
 
 #[allow(dead_code)] // Parts are used only by the file flows (files.rs, T6b).

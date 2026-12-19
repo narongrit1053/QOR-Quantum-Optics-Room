@@ -161,7 +161,7 @@ pub fn handle_sheet_button(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: 
                 Some(choice) => answer_recovery(ui, app, models, choice),
             }
         }
-        Some(SheetKind::Message | SheetKind::DeleteBundle) | None => {}
+        Some(SheetKind::Message | SheetKind::DeleteBundle | SheetKind::AgentConfirm) | None => {}
     }
     show_next_recovery(ui, app);
 }
@@ -169,8 +169,14 @@ pub fn handle_sheet_button(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: 
 /// Handles a result from the I/O worker.
 pub fn handle_io_result(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, result: IoResult) {
     match result {
-        IoResult::Saved { ticket, location, result } => on_saved(ui, app, models, ticket, location, result),
-        IoResult::Loaded { ticket, result } => on_loaded(ui, app, models, ticket, result),
+        IoResult::Saved { ticket, location, result } => {
+            crate::agent::file_io_done(result.is_ok());
+            on_saved(ui, app, models, ticket, location, result)
+        }
+        IoResult::Loaded { ticket, result } => {
+            crate::agent::file_io_done(result.is_ok());
+            on_loaded(ui, app, models, ticket, result)
+        }
         IoResult::Autosaved { ticket, result } => on_autosaved(ui, app, ticket, result),
     }
 }

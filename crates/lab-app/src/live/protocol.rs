@@ -110,6 +110,10 @@ pub enum AppRequest {
     BookRemove { parts: Vec<String> },
     BookImport,
     Reload,
+    /// new, open, save, save_as or export_svg: asks the user in the app first; answers at once
+    /// with an id, then poll `file_status`.
+    File { action: String },
+    FileStatus,
 }
 
 /// What the user sees (view mode, camera, selection, the Beam profile dock): no undo entry, no doc
@@ -179,6 +183,8 @@ impl Request {
                 AppRequest::BookRemove { .. } => "book_remove",
                 AppRequest::BookImport => "book_import",
                 AppRequest::Reload => "reload",
+                AppRequest::File { .. } => "file",
+                AppRequest::FileStatus => "file_status",
             },
             Self::View(v) => match v {
                 ViewRequest::SetView { .. } => "set_view",
@@ -193,7 +199,7 @@ impl Request {
 impl AppRequest {
     /// False for the reads, which are answered even while LabSetup is busy.
     pub fn mutates(&self) -> bool {
-        !matches!(self, Self::Book { .. } | Self::BookList)
+        !matches!(self, Self::Book { .. } | Self::BookList | Self::FileStatus)
     }
 }
 
@@ -394,6 +400,8 @@ const ARGS: &[(&str, &[&str])] = &[
     ("book_remove", &["parts"]),
     ("book_import", &[]),
     ("reload", &[]),
+    ("file", &["action"]),
+    ("file_status", &[]),
     ("set_view", &["mode"]),
     ("frame", &["node", "platform", "all"]),
     ("select", &["nodes", "platform", "stack", "clear"]),
@@ -496,6 +504,9 @@ mod tests {
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert!(!AppRequest::BookList.mutates());
         assert!(AppRequest::BookImport.mutates());
+        assert_eq!(p(r#"{"v":1,"cmd":"file","args":{"action":"save"}}"#), Request::App(AppRequest::File { action: "save".into() }));
+        assert_eq!(p(r#"{"v":1,"cmd":"file_status"}"#), Request::App(AppRequest::FileStatus));
+        assert!(!AppRequest::FileStatus.mutates());
     }
 
     #[test]

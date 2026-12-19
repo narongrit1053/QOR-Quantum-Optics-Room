@@ -315,6 +315,8 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             Ok(count) => Ok(json!({"started": count > 0, "count": count})),
             Err(message) => Err(LiveError::new(ErrorCode::Busy, message)),
         },
+        AppRequest::File { action } => file_request(ui, app, &action),
+        AppRequest::FileStatus => file_status(&app.borrow()),
         AppRequest::Reload => {
             let skipped = crate::catalog_book::resync(ui);
             let warnings = crate::library::reload_catalog(&mut app.borrow_mut(), models);
@@ -328,6 +330,136 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         }
     };
     answer(&app.borrow(), result)
+}
+
+/// A file action the agent asked for: `state` is asking, running, done, failed, denied or timed_out.
+#[derive(Clone, Debug, PartialEq)]
+struct FileJob {
+    id: u32,
+    action: String,
+    state: &'static str,
+    /// The doc token when the user allowed it (new and open are done when it changes).
+    token: u64,
+}
+
+thread_local! {
+    static FILE_JOB: RefCell<Option<FileJob>> = const { RefCell::new(None) };
+    /// Closes an unanswered confirm.
+    static CONFIRM_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// How long the user has to answer the confirm.
+const CONFIRM_WAIT: Duration = Duration::from_secs(120);
+
+/// Agent action, File menu action, what the confirm says it wants to do.
+const FILE_ACTIONS: &[(&str, &str, &str)] = &[
+    ("new", "file.new", "start a new project"),
+    ("open", "file.open", "open another project"),
+    ("save", "file.save", "save"),
+    ("save_as", "file.save_as", "save a copy of"),
+    ("export_svg", "file.export_svg", "export the top view as SVG of"),
+];
+
+fn set_job(f: impl FnOnce(&mut Option<FileJob>)) {
+    FILE_JOB.with(|j| f(&mut j.borrow_mut()));
+}
+
+/// Asks the user in the app; the File menu's own action runs only on Allow. Answers at once.
+fn file_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, action: &str) -> Result<Value, LiveError> {
+    if action == "export_pdf" {
+        return Err(LiveError::new(ErrorCode::Refused, "LabSetup has no PDF export; use export_svg"));
+    }
+    let Some(&(_, _, verb)) = FILE_ACTIONS.iter().find(|a| a.0 == action) else {
+        return Err(LiveError::new(ErrorCode::BadRequest, "action must be new, open, save, save_as or export_svg"));
+    };
+    if FILE_JOB.with(|j| j.borrow().as_ref().is_some_and(|j| j.state == "asking")) || is_busy(&app.borrow(), ui_busy(ui)) {
+        return Err(LiveError::new(ErrorCode::Busy, "the user is busy or still answering a request; retry shortly"));
+    }
+    let id = FILE_JOB.with(|j| j.borrow().as_ref().map_or(1, |j| j.id + 1));
+    let what = match action {
+        "new" | "open" => verb.to_string(),
+        _ => format!("{verb} “{}”", app.borrow().session.title()),
+    };
+    controller::show_sheet(
+        ui,
+        &mut app.borrow_mut(),
+        crate::app_state::SheetKind::AgentConfirm,
+        &format!("An AI agent wants to {what}"),
+        "Nothing happens unless you allow it. You still choose the file in the next window.",
+        &["Allow", "Deny"],
+        1,
+        -1,
+    );
+    set_job(|j| *j = Some(FileJob { id, action: action.into(), state: "asking", token: 0 }));
+    CONFIRM_TIMER.with(|t| {
+        t.start(slint::TimerMode::SingleShot, CONFIRM_WAIT, move || {
+            let Some((ui, app, _)) = context() else { return };
+            end_confirm(&ui, &app, "timed_out");
+        })
+    });
+    Ok(json!({"id": id, "state": "asking"}))
+}
+
+/// Closes an open confirm with `state` (no answer: timed_out; Stop: stopped).
+fn end_confirm(ui: &AppWindow, app: &Rc<RefCell<AppState>>, state: &'static str) {
+    let asking = FILE_JOB.with(|j| j.borrow().as_ref().is_some_and(|j| j.state == "asking"));
+    if !asking {
+        return;
+    }
+    CONFIRM_TIMER.with(|t| t.stop());
+    set_job(|j| j.as_mut().unwrap().state = state);
+    let mut a = app.borrow_mut();
+    if a.sheet == Some(crate::app_state::SheetKind::AgentConfirm) {
+        controller::close_sheet(ui, &mut a);
+    }
+}
+
+/// The confirm's Allow (true) or Deny.
+pub fn on_confirm(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, allow: bool) {
+    controller::close_sheet(ui, &mut app.borrow_mut());
+    CONFIRM_TIMER.with(|t| t.stop());
+    let Some(job) = FILE_JOB.with(|j| j.borrow().clone()).filter(|j| j.state == "asking") else { return };
+    if !allow {
+        return set_job(|j| j.as_mut().unwrap().state = "denied");
+    }
+    // The export panel opens and the user finishes there; the rest end in a save or a load.
+    let state = if job.action == "export_svg" { "done" } else { "running" };
+    let token = app.borrow().doc_token;
+    set_job(|j| *j = Some(FileJob { state, token, ..job.clone() }));
+    let id = FILE_ACTIONS.iter().find(|a| a.0 == job.action).map_or("", |a| a.1);
+    crate::files::handle_file_action(ui, app, models, id);
+}
+
+/// A save or load ended (`files::handle_io_result`).
+pub fn file_io_done(ok: bool) {
+    set_job(|j| {
+        if let Some(j) = j.as_mut().filter(|j| j.state == "running") {
+            j.state = if ok { "done" } else { "failed" };
+        }
+    });
+}
+
+fn file_status(a: &AppState) -> Result<Value, LiveError> {
+    let mut job = FILE_JOB.with(|j| j.borrow().clone()).ok_or_else(|| LiveError::new(ErrorCode::NotFound, "no file request yet"))?;
+    if job.state == "running" && matches!(job.action.as_str(), "new" | "open") && a.doc_token != job.token {
+        job.state = "done";
+        set_job(|j| *j = Some(job.clone()));
+    }
+    let refused = |m: &str| Err(LiveError::new(ErrorCode::Refused, format!("file request {}: {m}", job.id)));
+    match job.state {
+        "denied" => refused("the user denied it"),
+        "timed_out" => refused("the user did not answer in 2 minutes"),
+        "stopped" => refused("the user stopped AI control"),
+        state => {
+            let note = match (state, job.action.as_str()) {
+                ("running", _) => "waiting for the user in the file window (they may have cancelled it)",
+                ("done", "export_svg") => "the SVG export panel is open; the user picks where to save",
+                ("done", "new" | "open") => "another project is open: read status again for its doc token",
+                _ => "",
+            };
+            Ok(json!({"id": job.id, "action": job.action, "state": state, "note": note, "title": a.session.title(), "dirty": a.session.is_dirty()}))
+        }
+    }
 }
 
 fn view_name(ui: &AppWindow) -> &'static str {
@@ -689,6 +821,43 @@ mod tests {
         assert!(shown["title"].as_str().unwrap().ends_with(" mm"));
         assert!(ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE);
         assert_eq!(run(ViewRequest::ShowPath { path: "9:x".into(), overlay: None }).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    /// A file action asks first: the confirm sheet opens and nothing runs; Deny or no answer
+    /// refuses it, Allow runs the File menu's action. Never silent, one question at a time.
+    #[test]
+    fn file_actions_ask_the_user_first() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let asked = file_request(&ui, &app, "save").unwrap();
+        assert_eq!(asked["state"], "asking");
+        assert!(ui.get_sheet_open() && ui.get_sheet_title().starts_with("An AI agent wants to save"), "{}", ui.get_sheet_title());
+        assert_eq!(app.borrow().sheet, Some(crate::app_state::SheetKind::AgentConfirm));
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "asking");
+        assert_eq!(file_request(&ui, &app, "save").unwrap_err().code, ErrorCode::Busy, "one question at a time");
+
+        on_confirm(&ui, &app, &models, false);
+        assert!(!ui.get_sheet_open());
+        let denied = file_status(&app.borrow()).unwrap_err();
+        assert!(denied.code == ErrorCode::Refused && denied.message.contains("denied"), "{denied:?}");
+
+        file_request(&ui, &app, "save_as").unwrap();
+        end_confirm(&ui, &app, "timed_out");
+        assert!(!ui.get_sheet_open());
+        assert!(file_status(&app.borrow()).unwrap_err().message.contains("did not answer"));
+
+        let n = file_request(&ui, &app, "export_svg").unwrap()["id"].clone();
+        on_confirm(&ui, &app, &models, true);
+        let done = file_status(&app.borrow()).unwrap();
+        assert_eq!((done["id"].clone(), done["state"].as_str()), (n, Some("done")));
+
+        file_request(&ui, &app, "save").unwrap();
+        on_confirm(&ui, &app, &models, true);
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "running");
+        file_io_done(true);
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "done");
+
+        assert_eq!(file_request(&ui, &app, "export_pdf").unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(file_request(&ui, &app, "delete").unwrap_err().code, ErrorCode::BadRequest);
     }
 
     #[test]

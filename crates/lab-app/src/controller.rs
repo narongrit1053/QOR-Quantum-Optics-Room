@@ -78,6 +78,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
                     crate::library::delete_bundle(&ui, &mut a, &m);
                 }
             }
+            Some(SheetKind::AgentConfirm) => crate::agent::on_confirm(&ui, &a, &m, button == 0),
             Some(_) => files::handle_sheet_button(&ui, &a, &m, button),
         }
     });

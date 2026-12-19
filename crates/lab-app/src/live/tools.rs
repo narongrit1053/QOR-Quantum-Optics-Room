@@ -557,6 +557,24 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    Tool {
+        cmd: "file",
+        group: Group::App,
+        usage: "--action new|open|save|save_as|export_svg",
+        summary: "ask the user to allow a File action (they get Allow / Deny in LabSetup, then pick the file); returns at once, poll file-status",
+        example: "live file --action save",
+        example_args: || json!({"action": "save"}),
+        schema: || obj(json!({"action": text("new, open, save, save_as or export_svg")}), &["action"]),
+    },
+    Tool {
+        cmd: "file-status",
+        group: Group::App,
+        usage: "",
+        summary: "the last file request: asking, running or done; refused when the user denied it or did not answer",
+        example: "live file-status",
+        example_args: empty,
+        schema: none,
+    },
     // What the user sees
     Tool {
         cmd: "set-view",
@@ -647,7 +665,7 @@ pub fn help_text() -> String {
         (Group::Write, "Writes (each is one undo step, labelled \"Agent: ...\"):"),
         (
             Group::App,
-            "Downloadable catalog and reloading (no undo step, no --doc needed; book-add, book-remove, book-import\nand reload are refused as busy while LabSetup is busy, importing or updating the catalog):",
+            "Catalog, reloading and files (no undo step, no --doc needed; book-add, book-remove, book-import, reload\nand file are refused as busy while LabSetup is busy, importing or updating the catalog):",
         ),
         (Group::View, "What the user sees (no undo step, no --doc needed; busy while the user is in the middle of something):"),
     ] {
@@ -673,7 +691,7 @@ mod tests {
         "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
         "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
         "undo", "redo",
-        "book", "book_list", "book_add", "book_remove", "book_import", "reload",
+        "book", "book_list", "book_add", "book_remove", "book_import", "reload", "file", "file_status",
         "set_view", "frame", "select", "show_path",
     ];
 
