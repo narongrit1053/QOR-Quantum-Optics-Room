@@ -23,7 +23,8 @@ before labsetup_constrain.\n\
 - Prefer labsetup_stack (holder + post + mount at a beam height) and labsetup_place_bundle (saved assemblies) \
 over placing part by part. Find parts with labsetup_catalog.\n\
 - Units are mm and degrees; rotations are [z,y,x]. Each write is one undo step the user can undo.\n\
-- Check your work with labsetup_snapshot and labsetup_list.\n\
+- Check your work with labsetup_snapshot and labsetup_list. Measure the beam (labsetup_beam_profile, \
+labsetup_beam_at) before you say a setup works. To show the user something, use labsetup_show_path and labsetup_frame.\n\
 - If a call says LabSetup isn't running, ask the user to open LabSetup and turn on \
 'Allow AI agents' in Settings. If several windows run, pass `pid`.\n\
 Rules:\n\
@@ -36,7 +37,8 @@ Rules:\n\
 - Build setups as they are in a real experiment: the real optical layout and beam path, one beam height, real spacings, mounts and posts. If you don't know how the experiment is built, ask.\n\
 - Ask before downloading catalog parts (labsetup_book_add, labsetup_book_import).\n\
 - Never guess catalog ids or node ids: look them up. When a call fails, read its error before trying again.\n\
-- You can't save; the user saves. When done, tell the user what changed.";
+- File actions (labsetup_file) need the user's Allow in LabSetup; poll labsetup_file_status. A refused \
+request (denied, or 'stopped by user') is final: don't retry it. When done, tell the user what changed.";
 
 fn tool_name(cmd: &str) -> String {
     format!("labsetup_{}", cmd.replace('-', "_"))
@@ -198,7 +200,7 @@ mod tests {
 
     #[test]
     fn instructions_carry_the_agent_rules() {
-        for rule in ["Rules:", "only what the user asked", "Ask the user before removing", "never undo the user's own", "before downloading", "Use only parts from the catalog or library", "Never build a look-alike", "Always attach what you place with constraints", "Build setups as they are in a real experiment", "Never guess catalog ids", "tell the user what changed"] {
+        for rule in ["Rules:", "only what the user asked", "Ask the user before removing", "never undo the user's own", "before downloading", "Use only parts from the catalog or library", "Never build a look-alike", "Always attach what you place with constraints", "Build setups as they are in a real experiment", "Never guess catalog ids", "Measure the beam", "labsetup_show_path", "need the user's Allow", "tell the user what changed"] {
             assert!(INSTRUCTIONS.contains(rule), "missing: {rule}");
         }
         assert!(INSTRUCTIONS.len() < 2500, "instructions are sent at every connect; keep them short");

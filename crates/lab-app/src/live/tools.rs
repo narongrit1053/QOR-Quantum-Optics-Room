@@ -649,6 +649,8 @@ pub fn request_line(cmd: &str, args: Map<String, Value>, doc: Option<&str>) -> S
 const PREAMBLE: &str = r#"labsetup-cli live <command> [--pid N] [--doc TOKEN] [--json ARGS] [--arg-name value ...]
 
 Read `status` first and pass its doc token with --doc on writes. Use `features <node>` before `constrain`. Units are mm and degrees.
+Measure the beam (`beam-profile`, `beam-at`) before saying a setup works; `show-path` and `frame` show the user.
+`file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume.
 
 Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
 a JSON number, array or object (--position "[10,0,0]", --to '{"node":4}') is sent as one, anything else as a
