@@ -1,5 +1,7 @@
 # Beam polarization — design
 
+> **Superseded (beam probe part):** the Top-view click-to-probe Beam Profiler described here was replaced by the Beam Camera tool (hover probe, CCD-style frame, saved pins). See CHANGELOG, Unreleased.
+
 Date: 2026-11-23 · Status: draft for approval
 
 ## Intent

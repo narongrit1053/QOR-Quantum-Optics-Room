@@ -1,0 +1,90 @@
+{
+ "version": 3,
+ "note": "Symbol body fills: fill=hex with fill-opacity. Lines stay currentColor (app Palette.symbol: light #333333, dark #e6e6e6, bw #000000). Beam colours unchanged.",
+ "tokens": {
+  "metal": {
+   "hex": "#AAB4C3",
+   "opacity": 0.45,
+   "class": "tint-metal",
+   "used_by": "mechanics and housings: block, aperture-free bodies, laser/detector/coupler housings, AOM/EOM end caps, crystal oven, cavity spacer"
+  },
+  "mirror": {
+   "hex": "#7394BB",
+   "opacity": 0.6,
+   "class": "tint-mirror",
+   "used_by": "mirror, mirror-concave, mirrors of cavity / cavity-open / cavity-open-pzt"
+  },
+  "glass": {
+   "hex": "#1490F2",
+   "opacity": 0.55,
+   "class": "tint-glass",
+   "used_by": "lenses (6), cube-bs, cube-pbs, plate-split, prism, grating, box-cell, coupler window"
+  },
+  "fiber": {
+   "hex": "#2764F4",
+   "opacity": 0.65,
+   "class": "tint-fiber",
+   "used_by": "coupler fibre boot + fibre line (stroke)"
+  },
+  "laser": {
+   "hex": "#F5142E",
+   "opacity": 0.5,
+   "class": "tint-laser",
+   "used_by": "laser"
+  },
+  "laser-mode": {
+   "hex": "#F5142E",
+   "opacity": 0.3,
+   "class": "tint-laser-mode",
+   "used_by": "beam mode inside cavity-open, cavity-open-pzt"
+  },
+  "wave": {
+   "hex": "#F2A003",
+   "opacity": 0.6,
+   "class": "tint-wave",
+   "used_by": "plate-wave"
+  },
+  "pol": {
+   "hex": "#FA5005",
+   "opacity": 0.6,
+   "class": "tint-pol",
+   "used_by": "plate-pol, box-iso"
+  },
+  "dich": {
+   "hex": "#05B590",
+   "opacity": 0.65,
+   "class": "tint-dich",
+   "used_by": "plate-dichroic"
+  },
+  "filter": {
+   "hex": "#79BC1F",
+   "opacity": 0.55,
+   "class": "tint-filter",
+   "used_by": "plate-filter"
+  },
+  "mod": {
+   "hex": "#7F65F9",
+   "opacity": 0.65,
+   "class": "tint-mod",
+   "used_by": "box-aom, box-eom"
+  },
+  "det": {
+   "hex": "#15BD65",
+   "opacity": 0.5,
+   "class": "tint-det",
+   "used_by": "detector-pd, detector-cam, detector-spcm"
+  },
+  "crystal": {
+   "hex": "#F442E9",
+   "opacity": 0.55,
+   "class": "tint-crystal",
+   "used_by": "box-crystal (crystal bar)"
+  },
+  "pzt": {
+   "hex": "#E3A21A",
+   "opacity": 0.6,
+   "class": "tint-pzt",
+   "used_by": "PZT on cavity-open-pzt (unchanged, user-picked turmeric)"
+  }
+ }
+}

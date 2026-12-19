@@ -186,7 +186,14 @@ pub fn refresh_all(ui: &AppWindow, app: &AppState, models: &UiModels) {
     refresh_document(ui, app, models);
     refresh_inspector(ui, app, models);
     crate::overlay::refresh(ui, app);
-    crate::probe::refresh(ui, app);
+    crate::beam_camera_ui::refresh(ui, app);
+    crate::zone::refresh(ui, app);
+    // Select and Move: what dragging the selected stacked part moves.
+    let tool = ui.get_tool();
+    if matches!(tool, 0 | 1) && app.aim_mirror.is_none() {
+        let hint = multi_select::stack_hint(&app.session.doc, &app.catalog, &current_sel(&app.session));
+        set_hint(ui, hint.as_deref().unwrap_or(if tool == 1 { "Esc: back to Select" } else { "" }));
+    }
     ui.set_busy(app.busy);
 }
 
@@ -227,6 +234,7 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     ui.set_display_unit(unit_index(app.units()));
     ui.set_wall_display(wall_index(app.settings.wall_display));
     ui.set_show_beams(app.settings.show_beams);
+    ui.set_has_room(session.doc.room.walls);
     ui.set_show_builtin_parts(app.settings.show_builtin_parts);
     ui_models::fill_presets(models, preset_rows(app.units()));
     ui_models::fill_scene(models, scene_rows(&session.doc, session.selection, &session.extra, &app.scene_collapsed));
@@ -323,12 +331,34 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
     ui.set_paste_target("".into());
     ui.set_beam_tip(Default::default());
     crate::compare_panel::clear(ui, app);
+    crate::zone::stop(ui);
     set_hint(ui, "");
     app.borrow().send(ViewportRequest::SetTool(Tool::Select));
     refresh(ui, app, models);
 }
 
 /// M9 D. The tool step hint at the bottom centre of the viewport; empty hides it.
+pub const FIRST_POINT_HINT: &str = "Click the first point (Esc: back to Select)";
+
+/// Esc in the viewport with a tool active (two-stage): the first Esc cancels what the tool is
+/// in the middle of and keeps the tool; with nothing in progress it returns to Select.
+fn tool_escape(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    let cancelled = match ui.get_tool() {
+        3 if crate::measure::active() => {
+            // Re-selecting the tool clears the measurement.
+            run_action(ui, app, models, "tool.measure");
+            true
+        }
+        4 => crate::constrain::escape(ui, app),
+        crate::zone::TOOL => crate::zone::escape(ui, app),
+        6 => crate::beam_camera_ui::escape(ui, &app.borrow()),
+        _ => false,
+    };
+    if !cancelled {
+        run_action(ui, app, models, "tool.select");
+    }
+}
+
 pub fn set_hint(ui: &AppWindow, text: &str) {
     ui.set_tool_hint(text.into());
 }
@@ -402,6 +432,9 @@ fn on_field_committed(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<U
     if id.starts_with("cpanel.") {
         return crate::constrain::panel_field(ui, app, models, id, text);
     }
+    if let Some(i) = id.strip_prefix("beamcam.rename.").and_then(|i| i.parse().ok()) {
+        return crate::beam_camera_ui::rename(ui, app, models, i, text);
+    }
     let outcome = {
         let a = app.borrow();
         if let Some((node, field)) = set_field(id) {
@@ -453,11 +486,6 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             a.send(ViewportRequest::Frame(target));
         }
         "view.focus" => ui.set_focus_mode(!ui.get_focus_mode()),
-        "view.blueprint" => {
-            let on = !ui.get_blueprint();
-            ui.set_blueprint(on);
-            app.borrow().send(ViewportRequest::SetBlueprint(on));
-        }
         "view.beams" => {
             let settings = {
                 let mut a = app.borrow_mut();
@@ -565,7 +593,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 (mirror, a.session.extra.first().copied(), is_m, name)
             };
             if let (Some(mirror), Some(target)) = (sel, first_extra) {
-                match crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target)) {
+                // Bound first: a borrow in the match head would live through the arms' borrow_mut.
+                let aimed = crate::beams::aim_with_message(&app.borrow(), mirror, lab_app::aim::Target::Node(target));
+                match aimed {
                     Ok((outcome, msg)) => {
                         if apply_outcome(ui, app, models, id, Ok(outcome)) {
                             app.borrow_mut().toast_undo = true;
@@ -692,6 +722,8 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             let mode = if top { ViewMode::Top } else { ViewMode::Perspective };
             app.borrow().send(ViewportRequest::SetViewMode(mode));
         }
+        "platform.zone.add_rect" => crate::zone::start(ui, app, models, lab_viewport::ZoneKind::Rect),
+        "platform.zone.add_circle" => crate::zone::start(ui, app, models, lab_viewport::ZoneKind::Round),
         "view.split" => {
             ui.set_view_mode(2);
             app.borrow().send(ViewportRequest::SetViewMode(ViewMode::Split));
@@ -768,19 +800,26 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "library.import_folder" => crate::import::choose_folder(ui),
         "import.step_insert" => crate::import::insert_dialog(ui, app, models),
         "paste.cancel" => ui.set_paste_target("".into()),
-        "probe.clear" => app.borrow().send(ViewportRequest::ClearProbes(None)),
-        id if id.starts_with("probe.close.") => {
-            if let Ok(i) = id["probe.close.".len()..].parse() {
-                app.borrow().send(ViewportRequest::ClearProbes(Some(i)));
+        "tool.escape" => tool_escape(ui, app, models),
+        "beamcam.pin" => crate::beam_camera_ui::pin(ui, app, models, None),
+        id if id.starts_with("profile.") => crate::profile_panel::action(ui, &app.borrow(), id),
+        id if id.starts_with("beamcam.delete.") => {
+            if let Ok(i) = id["beamcam.delete.".len()..].parse() {
+                crate::beam_camera_ui::delete(ui, app, models, i);
             }
         }
-        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.probe" => {
+        id if id.starts_with("beamcam.check.") => {
+            if let Ok(i) = id["beamcam.check.".len()..].parse() {
+                crate::beam_camera_ui::toggle_check(ui, &app.borrow(), i);
+            }
+        }
+        "tool.select" | "tool.move" | "tool.rotate" | "tool.measure" | "tool.constrain" | "tool.beam_camera" => {
             let (index, tool) = match id {
                 "tool.move" => (1, Tool::Move),
                 "tool.rotate" => (2, Tool::Rotate),
                 "tool.measure" => (3, Tool::Measure),
                 "tool.constrain" => (4, Tool::Constrain),
-                "tool.probe" => (6, Tool::Probe),
+                "tool.beam_camera" => (6, Tool::BeamCamera),
                 _ => (0, Tool::Select),
             };
             ui.set_tool(index);
@@ -788,10 +827,12 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
             // A tool's own hint is set below or by its reset.
             set_hint(ui, "");
             crate::constrain::reset(ui, app, models, tool == Tool::Constrain);
+            crate::zone::stop(ui);
+            crate::beam_camera_ui::reset(ui, &app.borrow());
             match tool {
-                Tool::Measure => set_hint(ui, "Click the first point"),
-                // Cards follow committed edits; during a gizmo drag they update on release.
-                Tool::Probe => set_hint(ui, "Click a beam to pin a probe"),
+                Tool::Measure => set_hint(ui, FIRST_POINT_HINT),
+                Tool::BeamCamera => set_hint(ui, "Hover a beam to see its spot; click to pin (Esc: back to Select)"),
+                Tool::Move | Tool::Rotate => set_hint(ui, "Esc: back to Select"),
                 _ => {}
             }
             app.borrow().send(ViewportRequest::SetTool(tool));
@@ -1056,8 +1097,10 @@ fn execute_sel_raw(
         });
         let before = current_sel(&a.session);
         let select_requested = select.is_some();
+        let key = (a.doc_token, a.session.history.state_id());
         match a.session.execute(command, Some(label)) {
             Ok(changes) => {
+                crate::beams::keep_full_trace(&mut a, key, &changes);
                 if let Some(sel) = select {
                     let norm = normalize_sel(&a.session.doc, sel);
                     if norm.primary.is_some() {
@@ -1121,10 +1164,12 @@ pub(crate) fn undo_redo(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         let history = &a.session.history;
         let label = if redo { history.redo_label() } else { history.undo_label() }.map(str::to_owned);
         let before = current_sel(&a.session);
+        let key = (a.doc_token, a.session.history.state_id());
         let result = if redo { a.session.redo() } else { a.session.undo() };
         match result {
             None => return,
             Some(Ok(changes)) => {
+                crate::beams::keep_full_trace(&mut a, key, &changes);
                 if let Some(target) = changes.single_target()
                     && Some(target) != a.session.selection
                     && target.exists_in(&a.session.doc)
@@ -1319,6 +1364,14 @@ pub(crate) fn store_sel(a: &mut AppState, sel: Sel) -> bool {
 
 /// Selection set from the UI (scene row click, clear, folder actions): stored locally, sent, refreshed.
 pub(crate) fn select_sel(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, sel: Sel) {
+    // Selecting anything but the zoned table ends zone edit (and its fading).
+    if crate::zone::active().is_some_and(|pid| sel.primary != Some(SelectionTarget::Platform(pid))) {
+        let tool = Tool::Select;
+        ui.set_tool(0);
+        crate::zone::stop(ui);
+        set_hint(ui, "");
+        app.borrow().send(ViewportRequest::SetTool(tool));
+    }
     let changed = store_sel(&mut app.borrow_mut(), sel);
     if changed {
         ui.set_inspector_error("".into());
@@ -1357,10 +1410,27 @@ pub fn on_viewport_selection(
     refresh(ui, app, models);
 }
 
+/// `ViewportEvent::StackSelected`: Alt+click, or a second click, on a stacked part.
+pub fn on_viewport_stack(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, node: NodeId) {
+    let changed = {
+        let mut a = app.borrow_mut();
+        if a.session.doc.node(node).is_none() {
+            return;
+        }
+        let next = multi_select::stack(&a.session.doc, node);
+        store_sel(&mut a, next)
+    };
+    if changed {
+        ui.set_inspector_error("".into());
+        refresh(ui, app, models);
+    }
+}
+
 /// `ViewportEvent::BeamHover`: the beam's height above the table beside the pointer.
 pub fn on_beam_hover(ui: &AppWindow, app: &Rc<RefCell<AppState>>, hit: Option<(lab_core::glam::DVec3, lab_viewport::Vec2)>) {
     let app = app.borrow();
-    let tip = hit.and_then(|(at, pos)| {
+    // The Beam Camera panel shows the beam instead.
+    let tip = hit.filter(|_| ui.get_tool() != 6).and_then(|(at, pos)| {
         let (height, table) = lab_app::profile::beam_height(&app.session.doc, &app.beams, at)?;
         let pos = pos / ui.window().scale_factor();
         let text = format!("Beam {} above {table}", lab_core::units::format_length_with_unit(height, app.units()));
@@ -1386,7 +1456,9 @@ pub fn on_aim_target(
         (None, Some(p)) => lab_app::aim::Target::Point(p),
         (None, None) => return,
     };
-    match crate::beams::aim_with_message(&app.borrow(), mirror, target) {
+    // Bound first: a borrow in the match head would live through the arms' borrow_mut.
+    let aimed = crate::beams::aim_with_message(&app.borrow(), mirror, target);
+    match aimed {
         Ok((outcome, msg)) => {
             if apply_outcome(ui, app, models, "edit.aim_mirror", Ok(outcome)) {
                 app.borrow_mut().toast_undo = true;
@@ -1512,4 +1584,75 @@ fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<
             show_toast(&ui, &app.borrow(), &msg, true);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A headless window and the demo project, wired like `main`.
+    fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let models = UiModels::install(&ui);
+        let session = lab_app::Session::new_clean(lab_core::sample::demo_document(), None);
+        let mut state = AppState::new(session, lab_file::Settings::default());
+        state.catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
+        crate::beams::retrace(&mut state);
+        (ui, Rc::new(RefCell::new(state)), models)
+    }
+
+    fn node(app: &Rc<RefCell<AppState>>, name: &str) -> NodeId {
+        app.borrow().session.doc.nodes.iter().find(|n| n.name.starts_with(name) && !n.name.contains('·')).unwrap().id
+    }
+
+    /// Moves the stack of `id` outside the undo history and retraces.
+    fn place(app: &Rc<RefCell<AppState>>, id: NodeId, lift: f64, turn: f64) {
+        let mut a = app.borrow_mut();
+        let root = lab_app::set_root(&a.session.doc, id);
+        let n = a.session.doc.node(root).unwrap().clone();
+        let position = n.position + lab_core::glam::DVec3::Z * lift;
+        let rotation = lab_core::glam::DQuat::from_rotation_z(turn) * n.rotation;
+        lab_core::History::default().execute(&mut a.session.doc, Command::SetPlacement { id: root, position, rotation }).unwrap();
+        crate::beams::retrace(&mut a);
+    }
+
+    /// Regression: a successful aim kept `app.borrow()` alive in the match head while the
+    /// Ok arm called `borrow_mut`, so every aim closed the app ("RefCell already borrowed").
+    #[test]
+    fn aim_mirror_by_picking_a_target_turns_the_mirror() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m1, 0.0, 0.05);
+        app.borrow_mut().aim_mirror = Some(m1);
+        on_aim_target(&ui, &app, &models, Some(m2), None);
+        assert!(app.borrow().session.history.can_undo(), "the aim is one undo step");
+        assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+    }
+
+    #[test]
+    fn aim_mirror_from_the_ribbon_with_two_picks_turns_the_mirror() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m1, 0.0, 0.05);
+        {
+            let mut a = app.borrow_mut();
+            a.session.selection = Some(SelectionTarget::Node(m1));
+            a.session.extra = vec![m2];
+        }
+        run_action(&ui, &app, &models, "edit.aim_mirror");
+        assert!(app.borrow().session.history.can_undo());
+        assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+    }
+
+    #[test]
+    fn aim_mirror_without_a_beam_says_so_and_changes_nothing() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        place(&app, m2, 1000.0, 0.0); // far above the beam
+        app.borrow_mut().aim_mirror = Some(m2);
+        on_aim_target(&ui, &app, &models, Some(m1), None);
+        assert!(!app.borrow().session.history.can_undo());
+        assert_eq!(ui.get_toast(), "No beam reaches M2.");
+    }
 }

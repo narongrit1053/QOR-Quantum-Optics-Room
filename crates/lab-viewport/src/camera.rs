@@ -251,7 +251,7 @@ fn tag_shadow_casters(
 }
 
 /// Marks the second camera, the Top pane of [`ViewMode::Split`]. Systems that need "the" camera
-/// (wall fade, blueprint, outline width) use the main one: `Without<TopPane>`.
+/// (wall fade, outline width) use the main one: `Without<TopPane>`.
 #[derive(Component)]
 pub(crate) struct TopPane;
 
@@ -457,7 +457,7 @@ pub(crate) fn handle_input(
             }
             FrameRequest::Select(target) => selected = *target,
             FrameRequest::LoadDocument(_) => selected = None,
-            FrameRequest::SelectExtra(_) | FrameRequest::ApplyChanges(..) | FrameRequest::SetWallDisplay(_) | FrameRequest::DragPart(_) | FrameRequest::SetTool(_) | FrameRequest::SetBlueprint(_) | FrameRequest::InspectPart(_) | FrameRequest::InspectMarkers(_) | FrameRequest::RenderThumbnail(..) | FrameRequest::ExportImage(..) | FrameRequest::SetBeams(_) | FrameRequest::RecalculateBeams | FrameRequest::ClearProbes(_) | FrameRequest::HighlightFeature(_) | FrameRequest::SetHidden(_) | FrameRequest::IsolateNodes(_) | FrameRequest::HighlightNodes(_) | FrameRequest::HighlightSnap(_) | FrameRequest::DragValue(_) | FrameRequest::PartBox(_) | FrameRequest::PartBoxInput(_) | FrameRequest::SetShadows => {}
+            FrameRequest::SelectExtra(_) | FrameRequest::ApplyChanges(..) | FrameRequest::SetWallDisplay(_) | FrameRequest::DragPart(_) | FrameRequest::SetTool(_) | FrameRequest::InspectPart(_) | FrameRequest::InspectMarkers(_) | FrameRequest::RenderThumbnail(..) | FrameRequest::ExportImage(..) | FrameRequest::SetBeams(_) | FrameRequest::RecalculateBeams | FrameRequest::HighlightFeature(_) | FrameRequest::SetHidden(_) | FrameRequest::IsolateNodes(_) | FrameRequest::HighlightNodes(_) | FrameRequest::HighlightSnap(_) | FrameRequest::DragValue(_) | FrameRequest::PartBox(_) | FrameRequest::PartBoxInput(_) | FrameRequest::SetShadows | FrameRequest::BeamPathOutline(..) | FrameRequest::ProfileProbe(_) => {}
         }
     }
 }

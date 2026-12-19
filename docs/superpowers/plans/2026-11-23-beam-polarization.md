@@ -1,5 +1,7 @@
 # Beam Polarization Implementation Plan
 
+> **Superseded (beam probe part):** the Top-view click-to-probe Beam Profiler described here was replaced by the Beam Camera tool (hover probe, CCD-style frame, saved pins). See CHANGELOG, Unreleased.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Carry polarization and power through the beam trace (mirror, PBS, BS, HWP, QWP, Faraday isolator), expose the knobs in the inspector and wizard, and add a Top-view beam-profiler probe.

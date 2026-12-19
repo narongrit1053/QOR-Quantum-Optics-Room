@@ -1,81 +1,11 @@
-//! Beam profile (beam diameter along the optical path), the coupling into a fiber coupler and the
-//! beam height above the table: pure readouts of a [`Trace`] for the inspector, the Beam Profile
-//! sheet and the viewport hover.
+//! The coupling into a fiber coupler and the beam height above the table: pure readouts of a
+//! [`Trace`] for the inspector and the viewport hover. The beam profile itself is [`crate::beam_paths`].
 
 use lab_core::part::PartDef;
 use lab_core::{Document, NodeId};
 use lab_optics::{PROBE_TOL_MM, Trace};
 
-/// Samples per segment (plus the ends and the waist).
-const SAMPLES: usize = 24;
-
-/// An optic the beam meets: its distance along the path, the beam diameter there and its clear aperture.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Marker {
-    pub distance: f64,
-    pub name: String,
-    pub diameter: f64,
-    pub aperture: f64,
-}
-
-/// Beam diameter `2w` (mm) against optical path distance (mm) from the source, with the optics along it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Profile {
-    pub source: String,
-    pub points: Vec<(f64, f64)>,
-    pub markers: Vec<Marker>,
-}
-
-impl Profile {
-    pub fn max_distance(&self) -> f64 {
-        self.points.last().map_or(0.0, |p| p.0)
-    }
-
-    pub fn max_diameter(&self) -> f64 {
-        self.points.iter().map(|p| p.1).chain(self.markers.iter().map(|m| m.aperture)).fold(0.0, f64::max)
-    }
-}
-
-/// The index of the first pass of a beam that ends on `node`, or of its first segment when `node` is a source.
-fn first_segment(trace: &Trace, node: NodeId) -> Option<usize> {
-    trace
-        .segments
-        .iter()
-        .position(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == node))
-        .or_else(|| trace.segments.iter().position(|s| s.source == node))
-}
-
-/// The profile of the beam through `node`: from its source along the stronger branch to the end.
-pub fn profile(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, trace: &Trace, node: NodeId) -> Option<Profile> {
-    let i = first_segment(trace, node)?;
-    let mut chain = trace.chain_to(i);
-    chain.pop();
-    chain.extend(trace.chain_from(i));
-    let (_, ports) = lab_optics::scene(doc, part);
-    let (mut points, mut markers) = (Vec::new(), Vec::new());
-    for &k in &chain {
-        let s = &trace.segments[k];
-        let len = s.start.distance(s.end);
-        let mut at: Vec<f64> = (0..=SAMPLES).map(|n| len * n as f64 / SAMPLES as f64).collect();
-        if let Some((w, _)) = s.waist {
-            at.push((w - s.start).dot((s.end - s.start).normalize_or_zero()).clamp(0.0, len));
-        }
-        at.sort_by(f64::total_cmp);
-        for t in at {
-            let p = s.start + (s.end - s.start).normalize_or_zero() * t;
-            points.push((s.path_start + t, 2.0 * s.w_at(p)));
-        }
-        if let Some((n, port)) = &s.hit {
-            let aperture = ports.iter().find(|p| p.node == *n && p.port == *port).map_or(0.0, |p| 2.0 * p.radius);
-            let name = doc.node(*n).map_or_else(|| "optic".into(), |n| n.name.clone());
-            markers.push(Marker { distance: s.path_start + len, name, diameter: 2.0 * s.w_end, aperture });
-        }
-    }
-    let source = doc.node(trace.segments[i].source).map_or_else(String::new, |n| n.name.clone());
-    (!points.is_empty()).then_some(Profile { source, points, markers })
-}
-
-fn wavelength_nm(doc: &Document, trace: &Trace, i: usize) -> f64 {
+pub fn wavelength_nm(doc: &Document, trace: &Trace, i: usize) -> f64 {
     doc.node(trace.segments[i].source)
         .and_then(|n| n.params.get("beam_wavelength_nm"))
         .and_then(lab_core::part::ParamValue::as_f64)
@@ -156,25 +86,6 @@ mod tests {
 
     fn id(doc: &Document, name: &str) -> NodeId {
         doc.nodes.iter().find(|n| n.name.starts_with(name) && !n.name.contains('·')).unwrap().id
-    }
-
-    #[test]
-    fn profile_follows_the_beam_through_the_optics() {
-        let (doc, catalog) = demo();
-        let part = |p: &str| catalog.get(p).cloned();
-        let trace = lab_optics::trace_document(&doc, &part);
-        let p = profile(&doc, &part, &trace, id(&doc, "D1")).unwrap();
-        assert!(p.points.windows(2).all(|w| w[0].0 <= w[1].0 + 1e-9), "distances must not go back");
-        assert!(p.points.iter().all(|(_, d)| *d > 0.0));
-        let names: Vec<_> = p.markers.iter().map(|m| m.name.as_str()).collect();
-        assert!(
-            names.contains(&"M1")
-                && names.iter().any(|n| n.starts_with("L1"))
-                && names.iter().any(|n| n.starts_with("D1")),
-            "{names:?}"
-        );
-        assert!(p.markers.iter().all(|m| m.aperture > 0.0));
-        assert!(p.markers.windows(2).all(|w| w[0].distance < w[1].distance));
     }
 
     #[test]

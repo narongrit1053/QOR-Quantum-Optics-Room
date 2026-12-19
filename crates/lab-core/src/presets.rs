@@ -6,9 +6,8 @@
 use glam::DVec2;
 
 use crate::holes::{GridStandard, HoleGrid};
-use crate::model::{Document, OpeningId, Platform, PlatformId, PlatformKind, Support, Surface};
+use crate::model::{Document, Platform, PlatformId, PlatformKind, Support, Surface};
 use crate::outline::Outline;
-use crate::room::Opening;
 use crate::units::{INCH, Mm};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,25 +280,16 @@ pub fn next_platform_name(doc: &Document, kind: PlatformKind) -> String {
         .expect("INVARIANT: an unbounded sequence has an unused name")
 }
 
-/// File > New: "Untitled" with the default room, "Door 1" on wall 1, and "Table A"
+/// File > New: "Untitled" with no room (the user adds one from the Room tab) and "Table A"
 /// (1200 × 900 mm) at the origin.
 pub fn default_document() -> Document {
     let mut doc = Document::new("Untitled");
+    doc.room.walls = false;
     let table_preset = preset("table-m-1200x900").expect("INVARIANT: the default table preset exists");
     let id = PlatformId(doc.allocate_id());
     let mut table = platform_from_preset(&doc, table_preset, id, None);
     table.position = DVec2::ZERO;
     doc.platforms.push(table);
-    let door = OpeningId(doc.allocate_id());
-    doc.room.openings.push(Opening {
-        id: door,
-        name: "Door 1".into(),
-        wall: 0,
-        offset: 600.0,
-        width: 1000.0,
-        height: 2100.0,
-        sill: 0.0,
-    });
     doc
 }
 
@@ -435,11 +425,7 @@ mod tests {
         assert_eq!(table.top_height, 800.0);
         assert_eq!(table.outline, Outline::Rectangle { size: DVec2::new(1200.0, 900.0) });
         assert_eq!(doc.room.outline, crate::room::Room::default().outline);
-        let door = &doc.room.openings[0];
-        assert_eq!(
-            (door.name.as_str(), door.wall, door.offset, door.width, door.height, door.sill),
-            ("Door 1", 0, 600.0, 1000.0, 2100.0, 0.0)
-        );
+        assert!(!doc.room.walls && doc.room.openings.is_empty());
         assert!(doc.nodes.is_empty());
         assert!(doc.next_free_id() > doc.max_id());
     }

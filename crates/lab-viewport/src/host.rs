@@ -230,7 +230,7 @@ pub fn start(
 fn add_scene_plugins(app: &mut App, document: Document) {
     app.add_plugins((crate::hole_material::HoleGridPlugin, crate::room::RoomPlugin, crate::glb::GlbPlugin, crate::thumbnail::ThumbnailPlugin, crate::export::ExportPlugin));
     app.add_plugins((crate::scene::ScenePlugin { document }, crate::camera::CameraPlugin, crate::picking::PickingPlugin));
-    app.add_plugins((crate::place::PlacePlugin, crate::gizmo::GizmoPlugin, crate::blueprint::BlueprintPlugin, crate::isolate::IsolatePlugin, crate::measure::MeasurePlugin, crate::probe::ProbePlugin, crate::overlay::OverlayPlugin, crate::inspect::InspectPlugin, crate::feature_pick::FeaturePickPlugin, crate::feature_pick::DofGlyphPlugin));
+    app.add_plugins((crate::place::PlacePlugin, crate::gizmo::GizmoPlugin, crate::isolate::IsolatePlugin, crate::measure::MeasurePlugin, crate::zone::ZonePlugin, crate::beam_camera::BeamCameraPlugin, crate::overlay::OverlayPlugin, crate::inspect::InspectPlugin, crate::feature_pick::FeaturePickPlugin, crate::feature_pick::DofGlyphPlugin));
     app.add_plugins((crate::beams::BeamsPlugin, crate::collide::CollidePlugin));
     app.add_plugins(crate::part_box::PartBoxPlugin);
 }
@@ -462,7 +462,6 @@ fn run_on_demand(
                 }
                 ViewportRequest::DragPart(drag) => pending.push(FrameRequest::DragPart(drag)),
                 ViewportRequest::SetTool(tool) => pending.push(FrameRequest::SetTool(tool)),
-                ViewportRequest::SetBlueprint(on) => pending.push(FrameRequest::SetBlueprint(on)),
                 ViewportRequest::Isolate(id) => pending.push(FrameRequest::Isolate(id)),
                 ViewportRequest::SetReduceMotion(on) => pending.push(FrameRequest::SetReduceMotion(on)),
                 ViewportRequest::SetShadows(on) => {
@@ -474,7 +473,6 @@ fn run_on_demand(
                 ViewportRequest::InspectMarkers(frames) => pending.push(FrameRequest::InspectMarkers(frames)),
                 ViewportRequest::SetBeams(on) => pending.push(FrameRequest::SetBeams(on)),
                 ViewportRequest::RecalculateBeams => pending.push(FrameRequest::RecalculateBeams),
-                ViewportRequest::ClearProbes(i) => pending.push(FrameRequest::ClearProbes(i)),
                 ViewportRequest::ViewDirection { yaw, pitch } => pending.push(FrameRequest::ViewDirection(yaw, pitch)),
                 ViewportRequest::HighlightFeature(h) => pending.push(FrameRequest::HighlightFeature(h)),
                 ViewportRequest::SetHidden(ids) => pending.push(FrameRequest::SetHidden(ids)),
@@ -482,6 +480,8 @@ fn run_on_demand(
                 ViewportRequest::HighlightNodes(ids) => pending.push(FrameRequest::HighlightNodes(ids)),
                 ViewportRequest::HighlightSnap(h) => pending.push(FrameRequest::HighlightSnap(h)),
                 ViewportRequest::DragValue(v) => pending.push(FrameRequest::DragValue(v)),
+                ViewportRequest::BeamPathOutline { selected, preview } => pending.push(FrameRequest::BeamPathOutline(selected, preview)),
+                ViewportRequest::ProfileProbe(p) => pending.push(FrameRequest::ProfileProbe(p)),
                 ViewportRequest::RenderThumbnail { part, path } => {
                     let parts = vec![SetPart { part: part.clone(), params: Default::default(), position: Default::default(), rotation: Default::default() }];
                     pending.push(FrameRequest::RenderThumbnail(part, path, parts))

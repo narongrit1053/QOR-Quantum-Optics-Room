@@ -290,6 +290,40 @@ fn p4_plain_json_in_a_labsetup_loads() {
     assert!(load_project(&path).unwrap().document.content_eq(&doc));
 }
 
+/// Beam Camera pins are saved with the project and come back unchanged.
+#[test]
+fn p_beam_pins_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = demo_document();
+    doc.beam_pins = vec![
+        lab_core::BeamPin { name: "Pin 1".into(), at: lab_core::glam::DVec3::new(12.5, 100.0, 75.0) },
+        lab_core::BeamPin { name: "After L1".into(), at: lab_core::glam::DVec3::new(-3.25, 412.0, 75.0) },
+    ];
+    let path = dir.path().join(format!("pins.{PROJECT_EXTENSION}"));
+    save_project(&doc, &archive_at(&path), &SaveOptions::default()).unwrap();
+    let loaded = load_project(&path).unwrap().document;
+    assert_eq!(loaded.beam_pins, doc.beam_pins);
+    assert!(loaded.content_eq(&doc));
+    // A project without pins does not write the field.
+    assert!(!demo_document().to_json().unwrap().contains("beam_pins"));
+}
+
+/// Projects saved while the old click-to-probe Beam Profiler existed may carry its points;
+/// they load and the field is ignored.
+#[test]
+fn p_old_profiler_points_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = demo_document();
+    let mut json: serde_json::Value = serde_json::from_str(&doc.to_json().unwrap()).unwrap();
+    json["probes"] = serde_json::json!([[0.0, 150.0, 75.0], [10.0, 300.0, 75.0]]);
+    json["profile_points"] = serde_json::json!([{ "at": [0.0, 150.0, 75.0] }]);
+    let path = dir.path().join("old.labsetup");
+    fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
+    let loaded = load_project(&path).unwrap().document;
+    assert!(loaded.content_eq(&doc));
+    assert!(loaded.beam_pins.is_empty());
+}
+
 #[test]
 fn p5_newer_schema_in_a_zip() {
     let mut doc = demo_document();

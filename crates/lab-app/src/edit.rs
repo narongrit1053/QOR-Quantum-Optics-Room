@@ -1149,6 +1149,16 @@ pub fn action_edit(cx: &EditContext, action: &str) -> Result<EditOutcome, EditEr
                 });
             }
         }
+        if action == "room.walls" {
+            let room = Room { walls: !cx.doc.room.walls, ..cx.doc.room.clone() };
+            let label = if room.walls { "Add Room" } else { "Remove Room" };
+            return Ok(EditOutcome::Command {
+                command: Command::SetRoom(Box::new(room)),
+                label: label.into(),
+                select: cx.selection,
+                fixes: Vec::new(),
+            });
+        }
         if action == "room.door.add" {
             let Some((wall, offset)) = find_best_wall_gap(cx.doc, 1000.0) else {
                 return Err(EditError::Invalid("No wall is long enough for a 1 m door".into()));
@@ -1171,6 +1181,7 @@ pub fn action_edit(cx: &EditContext, action: &str) -> Result<EditOutcome, EditEr
             };
             let mut new_room = cx.doc.room.clone();
             new_room.openings.push(opening);
+            new_room.walls = true;
             new_room.validate().map_err(|e| EditError::Invalid(e.to_string()))?;
             return Ok(EditOutcome::Command {
                 command: Command::SetRoom(Box::new(new_room)),
@@ -1200,6 +1211,7 @@ pub fn action_edit(cx: &EditContext, action: &str) -> Result<EditOutcome, EditEr
             };
             let mut new_room = cx.doc.room.clone();
             new_room.openings.push(opening);
+            new_room.walls = true;
             new_room.validate().map_err(|e| EditError::Invalid(e.to_string()))?;
             return Ok(EditOutcome::Command {
                 command: Command::SetRoom(Box::new(new_room)),
@@ -2510,6 +2522,24 @@ mod tests {
         assert_eq!(field_edit(&cx_node, "platform.outline.width", "700"), Err(EditError::Stale));
         assert_eq!(choice_edit(&cx_node, "platform.outline.kind", 1), Err(EditError::Stale));
         assert_eq!(action_edit(&cx_node, "platform.preset.table-m-1500x1200"), Err(EditError::Stale));
+    }
+
+    #[test]
+    fn room_toggle_and_door_add_turn_the_room_on() {
+        let mut doc = lab_core::presets::default_document();
+        assert!(!doc.room.walls, "a new project has no room");
+        let apply = |doc: &mut Document, action: &str| {
+            let cx = EditContext { doc, selection: None, units: LengthUnit::Millimetre };
+            let Ok(EditOutcome::Command { command, label, .. }) = action_edit(&cx, action) else { panic!("{action}") };
+            command.apply(doc).unwrap();
+            label
+        };
+        assert_eq!(apply(&mut doc, "room.walls"), "Add Room");
+        assert!(doc.room.walls);
+        assert_eq!(apply(&mut doc, "room.walls"), "Remove Room");
+        assert!(!doc.room.walls);
+        apply(&mut doc, "room.door.add");
+        assert!(doc.room.walls && doc.room.openings.len() == 1, "a door needs the room");
     }
 
     #[test]

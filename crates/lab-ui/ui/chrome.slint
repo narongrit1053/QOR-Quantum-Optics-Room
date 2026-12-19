@@ -1,11 +1,11 @@
 // Studio chrome: menu bar, ribbon and status bar around the viewport.
 // Every button here runs an existing command id (see lab-app actions.rs); nothing has its own logic.
 import { Theme } from "theme.slint";
-import { PaletteItem } from "types.slint";
+import { PaletteItem, PresetRow } from "types.slint";
 import { Icon } from "icons.slint";
 import { Spinner, SegmentedControl } from "components.slint";
 import { ContextMenu } from "context_menu.slint";
-import { ProjectMenu } from "overlays.slint";
+import { ProjectMenu, PresetMenu } from "overlays.slint";
 
 export global ChromeMetrics {
     out property <length> menu-h: 28px;
@@ -278,7 +278,6 @@ export component MenuBar inherits Rectangle {
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.beams", title: "Show Beams", group: "", shortcut: "" },
             { id: "view.beams_recalc", title: "Recalculate Beam Blocking", group: "", shortcut: "" },
-            { id: "view.blueprint", title: "Toggle Blueprint", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.theme.dark", title: "Dark Theme", group: "", shortcut: "" },
             { id: "view.theme.light", title: "Light Theme", group: "", shortcut: "" },
@@ -299,6 +298,7 @@ export component MenuBar inherits Rectangle {
             { id: "import.url", title: "Import from URL…", group: "", shortcut: "" },
             { id: "library.import_folder", title: "Import Folder into Library…", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
+            { id: "room.walls", title: "Add or Remove Room", group: "", shortcut: "" },
             { id: "room.door.add", title: "Add Door", group: "", shortcut: "" },
             { id: "room.window.add", title: "Add Window", group: "", shortcut: "" },
             { id: "platform.zone.add_rect", title: "Add Rectangular Zone", group: "", shortcut: "" },
@@ -348,7 +348,11 @@ component RibbonButton inherits Rectangle {
     in property <string> tip;
     in property <bool> active;
     in property <bool> enabled: true;
+    // Set: a click opens this preset list under the button instead of `clicked`.
+    in property <string> menu-title;
+    in property <[PresetRow]> menu-presets;
     callback clicked();
+    callback menu-chosen(string /* preset id */);
 
     property <string> tip-text: root.tip != "" ? root.tip : root.label;
     min-width: 50px;
@@ -384,7 +388,20 @@ component RibbonButton inherits Rectangle {
     }
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => { root.clicked(); }
+        clicked => {
+            if (root.menu-title != "") {
+                menu.show();
+            } else {
+                root.clicked();
+            }
+        }
+    }
+    menu := PresetMenu {
+        x: 0;
+        y: root.height;
+        presets: root.menu-presets;
+        title: root.menu-title;
+        chosen(id) => { root.menu-chosen(id); }
     }
     Tooltip { text: @markdown("\{root.tip-text}"); }
 }
@@ -454,7 +471,8 @@ export component Ribbon inherits Rectangle {
     in property <string> redo-label;
     in property <bool> show-beams;
     in property <bool> beams-stale;
-    in property <bool> blueprint;
+    // The document has a room (walls); the Room tab toggles it.
+    in property <bool> has-room;
     in property <int> view-mode;
     // 0 = 3D Layout, 1 = 2D Diagram (its own tabs: Draw, Insert, Page, Output).
     in property <int> workspace;
@@ -466,6 +484,8 @@ export component Ribbon inherits Rectangle {
     in property <bool> diagram-holes;
     in property <bool> diagram-arrows;
     in property <bool> diagram-crop;
+    // Platform presets for the Room tab's Add table / Modify menus.
+    in property <[PresetRow]> presets;
     callback action(string /* command id */);
 
     height: ChromeMetrics.tabs-h + ChromeMetrics.body-h;
@@ -480,7 +500,7 @@ export component Ribbon inherits Rectangle {
             if root.workspace == 0: HorizontalLayout {
                 spacing: 2px;
                 RibbonTab { text: "Home"; active: root.tab == 0; clicked => { root.tab = 0; } }
-                RibbonTab { text: "Insert"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                RibbonTab { text: "Room"; active: root.tab == 1; clicked => { root.tab = 1; } }
                 RibbonTab { text: "Beam"; active: root.tab == 2; clicked => { root.tab = 2; } }
                 RibbonTab { text: "Analyze"; active: root.tab == 3; clicked => { root.tab = 3; } }
                 RibbonTab { text: "Export"; active: root.tab == 4; clicked => { root.tab = 4; } }
@@ -524,34 +544,53 @@ export component Ribbon inherits Rectangle {
                 title: "View";
                 last: true;
                 RibbonButton { icon: "frame"; label: "Frame all"; tip: "Frame all (Shift+F)"; clicked => { root.action("view.frame_all"); } }
-                RibbonButton { icon: "blueprint"; label: "Blueprint"; active: root.blueprint; clicked => { root.action("view.blueprint"); } }
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show selection (H)"; clicked => { root.action("view.hide"); } }
             }
         }
+        // Room: the experimental setup (tables first), then the room, zones and parts.
         if root.workspace == 0 && root.tab == 1: HorizontalLayout {
             height: ChromeMetrics.body-h - 1px;
             padding-left: 6px;
             alignment: start;
             RibbonGroup {
-                title: "Parts";
-                RibbonButton { icon: "library"; label: "Library"; tip: "Open library (A)"; clicked => { root.action("library.open"); } }
-                RibbonButton { icon: "catalog"; label: "Catalog"; clicked => { root.action("catalog.open"); } }
-                RibbonButton { icon: "import"; label: "Import STEP"; tip: "Import vendor part"; clicked => { root.action("import.step"); } }
-                RibbonButton { icon: "globe"; label: "From URL"; clicked => { root.action("import.url"); } }
-                RibbonButton { icon: "folder"; label: "Folder"; tip: "Import folder into library"; clicked => { root.action("library.import_folder"); } }
+                title: "Table";
+                RibbonButton {
+                    icon: "optical-table";
+                    label: "Add table";
+                    tip: "Add a table or breadboard";
+                    menu-title: "Add a table or breadboard";
+                    menu-presets: root.presets;
+                    menu-chosen(id) => { root.action("platform.add." + id); }
+                }
+                RibbonButton {
+                    icon: "edit";
+                    label: "Modify";
+                    tip: "Change the selected table to another size or type";
+                    menu-title: "Change the selected table to";
+                    menu-presets: root.presets;
+                    menu-chosen(id) => { root.action("platform.preset." + id); }
+                }
+                RibbonButton { icon: "raised"; label: "Raised board"; tip: "Add a breadboard raised above the selected table"; clicked => { root.action("platform.add.raised-bb"); } }
+                RibbonButton { icon: "square"; label: "DXF outline"; tip: "Import platform outline (DXF)"; clicked => { root.action("platform.import_dxf"); } }
+                RibbonButton { icon: "trash"; label: "Delete"; tip: "Delete the selected table"; clicked => { root.action("platform.delete"); } }
             }
             RibbonGroup {
                 title: "Room";
+                RibbonButton { icon: "room"; label: "Room"; tip: root.has-room ? "Remove the room (walls, floor, doors, windows)" : "Add a room (walls and floor)"; active: root.has-room; clicked => { root.action("room.walls"); } }
                 RibbonButton { icon: "door"; label: "Door"; clicked => { root.action("room.door.add"); } }
                 RibbonButton { icon: "window"; label: "Window"; clicked => { root.action("room.window.add"); } }
             }
             RibbonGroup {
-                title: "Platform";
+                title: "Zones";
+                RibbonButton { icon: "zone"; label: "Rect zone"; tip: "Add rectangular keep-out zone"; clicked => { root.action("platform.zone.add_rect"); } }
+                RibbonButton { icon: "circle"; label: "Round zone"; tip: "Add circular keep-out zone"; clicked => { root.action("platform.zone.add_circle"); } }
+            }
+            RibbonGroup {
+                title: "Parts";
                 last: true;
-                RibbonButton { icon: "zone"; label: "Rect zone"; tip: "Add rectangular zone"; clicked => { root.action("platform.zone.add_rect"); } }
-                RibbonButton { icon: "circle"; label: "Round zone"; tip: "Add circular zone"; clicked => { root.action("platform.zone.add_circle"); } }
-                RibbonButton { icon: "square"; label: "DXF outline"; tip: "Import platform outline (DXF)"; clicked => { root.action("platform.import_dxf"); } }
-                RibbonButton { icon: "bundle"; label: "Bundle"; tip: "Save selection as bundle"; clicked => { root.action("library.save_bundle"); } }
+                RibbonButton { icon: "library"; label: "Library"; tip: "Open library (A)"; clicked => { root.action("library.open"); } }
+                RibbonButton { icon: "catalog"; label: "Catalog"; clicked => { root.action("catalog.open"); } }
+                RibbonButton { icon: "import"; label: "Import STEP"; tip: "Import vendor part (more in the Insert menu)"; clicked => { root.action("import.step"); } }
             }
         }
         if root.workspace == 0 && root.tab == 2: HorizontalLayout {
@@ -566,7 +605,7 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Probe";
                 last: true;
-                RibbonButton { icon: "target"; label: "Profiler"; tip: "Beam profiler"; active: root.tool == 6; clicked => { root.action("tool.probe"); } }
+                RibbonButton { icon: "target"; label: "Beam camera"; tip: "Beam Camera: hover a beam to see its spot, click to pin"; active: root.tool == 6; clicked => { root.action("tool.beam_camera"); } }
                 RibbonButton { icon: "rotate"; label: "Aim mirror"; tip: "Aim mirror at target"; clicked => { root.action("edit.aim_mirror"); } }
                 RibbonButton { icon: "chart"; label: "Beam profile"; clicked => { root.action("view.beam_profile"); } }
             }
@@ -652,7 +691,7 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Output";
                 last: true;
-                RibbonButton { icon: "blueprint"; label: "Export SVG"; tip: "Save the diagram as SVG"; clicked => { root.action("diagram.export"); } }
+                RibbonButton { icon: "export-svg"; label: "Export SVG"; tip: "Save the diagram as SVG"; clicked => { root.action("diagram.export"); } }
                 RibbonButton { icon: "check-circle"; label: "Check"; tip: "Diagram check"; clicked => { root.action("diagram.check"); } }
             }
         }
@@ -662,7 +701,7 @@ export component Ribbon inherits Rectangle {
             alignment: start;
             RibbonGroup {
                 title: "Drawing";
-                RibbonButton { icon: "blueprint"; label: "SVG"; tip: "Export SVG (top view)"; clicked => { root.action("file.export_svg"); } }
+                RibbonButton { icon: "export-svg"; label: "SVG"; tip: "Export SVG (top view)"; clicked => { root.action("file.export_svg"); } }
                 RibbonButton { icon: "image"; label: "PNG"; tip: "Export PNG"; clicked => { root.action("file.export_png"); } }
             }
             RibbonGroup {

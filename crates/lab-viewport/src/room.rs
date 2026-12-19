@@ -96,6 +96,9 @@ pub(crate) fn spawn_room(
     materials: &mut Assets<StandardMaterial>,
 ) -> Vec<Entity> {
     let mut entities = Vec::new();
+    if !room.walls {
+        return entities;
+    }
     match lab_geom::flat_polygon(&room.outline, 0.0, true, 0.001) {
         Ok(floor) => entities.push(
             commands

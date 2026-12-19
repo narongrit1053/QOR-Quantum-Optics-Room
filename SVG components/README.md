@@ -54,7 +54,8 @@ the exe. Rebuild LabSetup after changing anything here.
   direction**. `bbox` in the manifest is `[x0, y0, x1, y1]` in that frame.
 - Lines use `currentColor` (the export sets one line weight per page, so do not set
   `stroke-width` on inner elements). Bodies use fixed `#rrggbb` fills with `fill-opacity`,
-  one tint per family. The black-and-white theme whitens them.
+  one tint per family (tokens, hex and contrast in `PALETTE.md` / `palette.json`). The black-and-white
+  theme whitens them.
 - **No live text.** Words inside a symbol (for example `PBS`) are Inter Bold outlined to
   `<path>` (`class="solid label"`). No `<text>`, `href`, `<script>`, `<image>`, `<defs>` or
   `rgb()`.

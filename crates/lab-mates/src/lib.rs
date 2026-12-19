@@ -6,7 +6,7 @@ pub mod solver;
 
 use glam::{DAffine3, DMat3, DQuat, DVec2, DVec3};
 use lab_core::part::{ConnectorKind, Frame, Geometry, ParamValue, PartDef, Params};
-use lab_core::{HoleSet, LatticeIndex};
+use lab_core::{Attach, Document, HoleSet, LatticeIndex, Node, NodeId, Parent};
 
 const TOL: f64 = 0.05;
 
@@ -51,6 +51,56 @@ pub fn slide_range(parent: &ConnectorKind) -> (f64, f64) {
         }
         _ => (0.0, 0.0),
     }
+}
+
+/// What a body drag of a part in a stack moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackMove {
+    /// The nearest sliding mate at or below the part (a post in its holder): Z within its travel.
+    Slide(NodeId),
+    /// No sliding mate below: the whole stack, by its base.
+    Base(NodeId),
+}
+
+/// Walks down the stack from `id` to the first node that can slide in its parent, else to the
+/// base. `None` when a link below is not a mate (a joint or constraint keeps its own drag).
+pub fn stack_move<'a>(doc: &Document, def: impl Fn(&Node) -> Option<&'a PartDef>, id: NodeId) -> Option<StackMove> {
+    let mut node = doc.node(id)?;
+    // A valid stack has at most `nodes.len()` links; the bound stops cycles in unvalidated data.
+    for _ in 0..=doc.nodes.len() {
+        match (&node.parent, &node.attach) {
+            (Parent::Node(pid), Attach::Mate { parent_conn, .. }) => {
+                let parent = doc.node(*pid)?;
+                let (lo, hi) = slide_range(&def(parent)?.connector(parent_conn)?.kind);
+                if lo < hi {
+                    return Some(StackMove::Slide(node.id));
+                }
+                node = parent;
+            }
+            (Parent::Node(_), _) => return None,
+            _ => return Some(StackMove::Base(node.id)),
+        }
+    }
+    None
+}
+
+/// `node`'s mate set to slide `to`, clamped to its travel: the new attach and position.
+pub fn slide_to<'a>(
+    doc: &Document,
+    def: impl Fn(&Node) -> Option<&'a PartDef>,
+    node: &Node,
+    to: f64,
+) -> Option<(Attach, DVec3)> {
+    let (Parent::Node(pid), Attach::Mate { self_conn, parent_conn, slide, twist }) = (&node.parent, &node.attach) else {
+        return None;
+    };
+    let parent = doc.node(*pid)?;
+    let pdef = def(parent)?;
+    let (lo, hi) = slide_range(&pdef.connector(parent_conn)?.kind);
+    let axis = connector_frame(pdef, parent_conn, &parent.params)?.z.normalize_or_zero();
+    let to = to.clamp(lo, hi);
+    let attach = Attach::Mate { self_conn: self_conn.clone(), parent_conn: parent_conn.clone(), slide: to, twist: *twist };
+    Some((attach, node.position + axis * (to - slide)))
 }
 
 fn affine(f: &Frame) -> DAffine3 {

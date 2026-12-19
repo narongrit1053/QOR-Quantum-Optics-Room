@@ -15,7 +15,6 @@
 //! picked; edits go through `lab_core::Command` on the UI side.
 
 mod beams;
-mod blueprint;
 mod collide;
 mod export;
 mod camera;
@@ -32,13 +31,14 @@ mod outline;
 mod overlay;
 mod part_box;
 mod picking;
-mod probe;
+mod beam_camera;
 mod place;
 mod platform;
 mod room;
 mod scene;
 mod sync;
 mod thumbnail;
+mod zone;
 
 use std::sync::Arc;
 
@@ -152,8 +152,6 @@ pub enum ViewportRequest {
     DragPart(PartDrag),
     /// The pointer tool: selecting, or the move/rotate gizmo on the selected node.
     SetTool(Tool),
-    /// POLA-49. Flat "blueprint" look; applies only while a camera is in Top mode.
-    SetBlueprint(bool),
     /// POLA-52. Show only this platform, the platforms stacked on it and their nodes; hide room,
     /// walls, fixtures and everything else. `None` releases. Unknown ids release.
     Isolate(Option<PlatformId>),
@@ -179,8 +177,6 @@ pub enum ViewportRequest {
     SetBeams(bool),
     /// Re-run the full beam trace with mesh blocking for non-optical parts.
     RecalculateBeams,
-    /// Beam Profiler: remove probe `i` (as `OverlayItem::Probe` numbers them), or all with `None`.
-    ClearProbes(Option<usize>),
     /// M8 view cube. Ease the 3D camera to this direction (as `CameraOrient` reports it) around
     /// the orbit pivot, keeping the distance. Ignored outside the 3D view.
     ViewDirection { yaw: f32, pitch: f32 },
@@ -206,6 +202,11 @@ pub enum ViewportRequest {
     PartBoxInput(ViewportInput),
     /// M9 F. Hand a part box texture back once the UI no longer displays it.
     ReleasePartBoxTexture(wgpu::Texture),
+    /// Beam profile dock: outline the shown path in yellow (`selected`) and a path under the
+    /// pointer in the path menu dashed (`preview`), as room-frame segments, mm. Empty clears.
+    BeamPathOutline { selected: Vec<(bevy::math::DVec3, bevy::math::DVec3)>, preview: Vec<(bevy::math::DVec3, bevy::math::DVec3)> },
+    /// Beam profile dock: the plot's hover point on the beam, drawn like the Beam Camera probe.
+    ProfileProbe(Option<bevy::math::DVec3>),
 }
 
 /// M9 E. How a joint-origin snap is drawn.
@@ -246,10 +247,21 @@ pub enum Tool {
     Constrain,
     /// M9. Joint tool (docs/M9-PLAN.md E gives it behaviour).
     Joint,
-    /// Beam Profiler: in Top view a click near a beam pins a probe there (up to 4).
-    Probe,
+    /// Beam Camera: the pointer probes the nearest beam ([`ViewportEvent::BeamProbe`]) in 3D and
+    /// Top view; a click on a beam pins the point ([`ViewportEvent::BeamPinned`]).
+    BeamCamera,
     /// Aim Mirror: one click on a part or table hole aims the chosen mirror at it.
     AimMirror,
+    /// Zone edit on `platform`: a drag on its top draws a `kind` zone; a drag on a zone or its
+    /// handles moves or resizes it. Everything but the table is faded and not picked.
+    Zone { platform: PlatformId, kind: ZoneKind },
+}
+
+/// The shape a zone-tool drag draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneKind {
+    Rect,
+    Round,
 }
 
 /// What a library drag carries.
@@ -312,13 +324,31 @@ pub enum ViewportEvent {
     SelectionChanged(Option<SelectionTarget>),
     /// Ctrl+click on a target; local selection is unchanged until the app updates it.
     SelectionToggled(SelectionTarget),
+    /// Alt+click on a stacked part, or a click on the selected stacked part: select its whole
+    /// stack. Local selection is unchanged until the app updates it.
+    StackSelected(lab_core::NodeId),
     /// Nodes only in M1.
     HoverChanged(Option<SelectionTarget>),
     /// The pointer is over a drawn beam: the world point on it (mm) and the pointer position in
     /// physical px of the viewport. `None` when it leaves the beam.
     BeamHover(Option<(bevy::math::DVec3, Vec2)>),
+    /// Beam Camera: the probe point snapped onto a beam (room frame, mm); `None` off the beams.
+    /// Sent at most once per frame, only when it moved.
+    BeamProbe(Option<bevy::math::DVec3>),
+    /// Beam Camera: a click on a beam at this point asks to pin it.
+    BeamPinned(bevy::math::DVec3),
+    /// Beam Camera: where pin `i` (`Document::beam_pins` order) shows, physical px; a pin can
+    /// show in both panes of Split. Empty when the tool is off.
+    BeamPinMarks(Vec<(usize, Vec2)>),
     /// Aim Mirror picked a target part or world point (snapped to a hole when on a platform).
     AimTarget { node: Option<lab_core::NodeId>, point: Option<bevy::math::DVec3> },
+    /// Zone tool: zone `index` of `platform` takes `shape` (platform frame, mm); an index past
+    /// the last zone adds one. `done` ends the drag: the app closes the undo step.
+    ZoneChanged { platform: PlatformId, index: usize, shape: lab_core::ZoneShape, done: bool },
+    /// Zone tool: the zone with handles (`None`: none, the next drag draws a new one).
+    ZoneSelected(Option<usize>),
+    /// Zone tool: where the size readout goes (below the selected zone), physical px.
+    ZoneAnchor(Option<Vec2>),
     /// An item could not be built and was skipped. The text is a complete sentence.
     SceneError(String),
     /// A library drag was dropped where the item can go.
@@ -340,6 +370,9 @@ pub enum ViewportEvent {
     /// POLA-53. Current measurement in the room frame (mm, +Z up); `b` is None while the second
     /// point is not picked yet. `None` = cleared.
     Measured(Option<Measurement>),
+    /// Where the measure readout goes: the middle of the measured line (or the first point while
+    /// the second is not picked), physical px in the viewport. `None` = off screen or no measure.
+    MeasureAnchor(Option<Vec2>),
     /// POLA-54. Overlay items for the Top camera, sent after each frame in which the Top camera or
     /// the document changed. Empty when no camera is in Top mode.
     Overlay(Vec<OverlayItem>),
@@ -377,8 +410,6 @@ pub enum OverlayItem {
     Label { target: SelectionTarget, pos: Vec2 },
     /// Dimension line between two projected points; the app formats `length_mm` in the display unit.
     Dimension { a: Vec2, b: Vec2, length_mm: f64 },
-    /// Beam Profiler probe `index` at world point `at` (room frame, mm), projected to `pos`.
-    Probe { index: usize, at: bevy::math::DVec3, pos: Vec2 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -409,7 +440,6 @@ pub(crate) enum FrameRequest {
     SetWallDisplay(WallDisplay),
     DragPart(PartDrag),
     SetTool(Tool),
-    SetBlueprint(bool),
     Isolate(Option<PlatformId>),
     SetReduceMotion(bool),
     /// Only wakes a frame; the host already updated `Shadows`.
@@ -420,7 +450,6 @@ pub(crate) enum FrameRequest {
     ExportImage(std::path::PathBuf, u32, u32),
     SetBeams(bool),
     RecalculateBeams,
-    ClearProbes(Option<usize>),
     ViewDirection(f32, f32),
     HighlightFeature(Option<(SelectionTarget, lab_core::part::Feature)>),
     SetHidden(Vec<lab_core::NodeId>),
@@ -430,6 +459,8 @@ pub(crate) enum FrameRequest {
     DragValue(f64),
     PartBox(Option<PartBoxSpec>),
     PartBoxInput(ViewportInput),
+    BeamPathOutline(Vec<(bevy::math::DVec3, bevy::math::DVec3)>, Vec<(bevy::math::DVec3, bevy::math::DVec3)>),
+    ProfileProbe(Option<bevy::math::DVec3>),
 }
 
 /// The catalog from [`ViewportRequest::SetCatalog`] (empty until the app sends one).

@@ -87,6 +87,62 @@ pub fn click(doc: &Document, prev: &Sel, hit: Option<SelectionTarget>) -> Sel {
     Sel { primary: Some(SelectionTarget::Node(id)), extra: Vec::new() }
 }
 
+/// The whole stack `node` is in: its base first, then every part on it.
+pub fn stack(doc: &Document, node: NodeId) -> Sel {
+    let root = doc.chain_root(node);
+    Sel { primary: Some(SelectionTarget::Node(root)), extra: doc.descendants(root) }
+}
+
+/// Slide commands for the other selected parts' stacks while `primary` slides by `delta` mm:
+/// each stack's nearest sliding mate moves the same amount, within its own travel. Stacks
+/// without a slide, locked parts and `primary` itself are skipped.
+pub fn slide_others(
+    doc: &Document,
+    catalog: &lab_catalog::Catalog,
+    primary: NodeId,
+    delta: f64,
+    selected: &[NodeId],
+) -> Vec<Command> {
+    let def = |n: &lab_core::Node| catalog.get(&n.part);
+    let mut done = vec![primary];
+    let mut out = Vec::new();
+    for &id in selected {
+        let Some(lab_mates::StackMove::Slide(t)) = lab_mates::stack_move(doc, def, id) else { continue };
+        if done.contains(&t) {
+            continue;
+        }
+        done.push(t);
+        let Some(n) = doc.node(t).filter(|n| !n.locked) else { continue };
+        let lab_core::Attach::Mate { slide, .. } = n.attach else { continue };
+        if let Some((attach, position)) = lab_mates::slide_to(doc, def, n, slide + delta) {
+            out.push(Command::SetAttach { id: t, parent: n.parent, attach, position, rotation: n.rotation });
+        }
+    }
+    out
+}
+
+/// The hint for a selected stacked part: what a drag of it moves, and how to pick the stack.
+pub fn stack_hint(doc: &Document, catalog: &lab_catalog::Catalog, sel: &Sel) -> Option<String> {
+    let SelectionTarget::Node(id) = sel.primary? else { return None };
+    let node = doc.node(id)?;
+    let stacked = doc.chain_root(id) != id || doc.children(lab_core::Parent::Node(id)).next().is_some();
+    if !stacked {
+        return None;
+    }
+    if !sel.extra.is_empty() {
+        return (*sel == stack(doc, id))
+            .then(|| "Whole stack selected: drag its base to move it · click a part to pick just that part".into());
+    }
+    let name = |t: NodeId| doc.node(t).map_or(String::new(), |n| n.name.clone());
+    let drag = match lab_mates::stack_move(doc, |n| catalog.get(&n.part), id)? {
+        lab_mates::StackMove::Slide(t) if t == id => format!("Drag: {} slides up and down in its holder, within its travel", node.name),
+        lab_mates::StackMove::Slide(t) => format!("Drag: moves up and down with {} in its holder", name(t)),
+        lab_mates::StackMove::Base(t) if t == id => "Drag: moves the whole stack, snapping to holes".into(),
+        lab_mates::StackMove::Base(t) => format!("Drag: moves the whole stack by {}, snapping to holes", name(t)),
+    };
+    Some(format!("{drag} · Alt+click or click again: whole stack"))
+}
+
 pub fn toggle(prev: &Sel, node: NodeId) -> Sel {
     let Some(SelectionTarget::Node(primary)) = prev.primary else {
         return Sel { primary: Some(SelectionTarget::Node(node)), extra: Vec::new() };
@@ -190,6 +246,119 @@ mod tests {
     use lab_core::glam::{DQuat, DVec3};
     use lab_core::part::Params;
     use lab_core::{Attach, Finish, Group, Node, Parent, PlatformId, Shape};
+    use lab_mates::StackMove;
+
+    /// A mated M1 stack on a table (base, post holder, post at slide −20, mount, mirror) and the
+    /// built-in catalog.
+    fn m1() -> (Document, lab_catalog::Catalog, impl Fn(&str) -> NodeId) {
+        let mut doc = lab_core::sample::demo_document();
+        doc.nodes.clear();
+        let pid = doc.platforms[0].id;
+        let mate = |me: &str, on: &str, slide: f64| Attach::Mate { self_conn: me.into(), parent_conn: on.into(), slide, twist: 0.0 };
+        let parts = [
+            ("M1 · base", "thorlabs:BA1/M", Parent::Platform(pid), Attach::Free),
+            ("M1 · post holder", "thorlabs:PH40/M", Parent::Node(NodeId(1)), mate("bottom", "top", 0.0)),
+            ("M1 · post", "thorlabs:TR50/M", Parent::Node(NodeId(2)), mate("bottom", "bore", -20.0)),
+            ("M1 · mount", "thorlabs:KM100/M", Parent::Node(NodeId(3)), mate("base_tap", "top", 0.0)),
+            ("M1", "generic:mirror-25.4", Parent::Node(NodeId(4)), mate("seat", "optic_seat", 0.0)),
+        ];
+        for (i, (name, part, parent, attach)) in parts.into_iter().enumerate() {
+            let mut n = make_node(i as u64 + 1, parent);
+            (n.name, n.part, n.attach) = (name.into(), part.into(), attach);
+            doc.nodes.push(n);
+        }
+        let ids: Vec<(String, NodeId)> = doc.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
+        let find = move |name: &str| ids.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name}")).1;
+        (doc, lab_catalog::Catalog::load_builtin().0, find)
+    }
+
+    /// Each joint of a post stack: the post slides in its holder; the mount and the optic ride
+    /// that slide; the holder and the base move the whole stack by its base.
+    #[test]
+    fn stack_drag_follows_each_joint() {
+        let (doc, catalog, id) = m1();
+        let moves = |name: &str| lab_mates::stack_move(&doc, |n| catalog.get(&n.part), id(name));
+        let (base, post) = (id("M1 · base"), id("M1 · post"));
+        assert_eq!(moves("M1 · post"), Some(StackMove::Slide(post)), "post in holder: Z within travel");
+        assert_eq!(moves("M1 · mount"), Some(StackMove::Slide(post)), "mount on post: rides the post");
+        assert_eq!(moves("M1"), Some(StackMove::Slide(post)), "optic in mount: moves as the mount allows");
+        assert_eq!(moves("M1 · post holder"), Some(StackMove::Base(base)), "holder: the whole stack");
+        assert_eq!(moves("M1 · base"), Some(StackMove::Base(base)), "base: the whole stack");
+    }
+
+    /// A slide past the travel stops at its end, and the part moves along the bore axis only.
+    #[test]
+    fn slide_is_clamped_to_the_travel() {
+        let (doc, catalog, id) = m1();
+        let def = |n: &Node| catalog.get(&n.part);
+        let post = doc.node(id("M1 · post")).unwrap();
+        let Attach::Mate { slide, .. } = post.attach else { panic!("{:?}", post.attach) };
+        let (Attach::Mate { slide: top, .. }, at_top) = lab_mates::slide_to(&doc, def, post, 1e6).unwrap() else { panic!() };
+        let (Attach::Mate { slide: bottom, .. }, _) = lab_mates::slide_to(&doc, def, post, -1e6).unwrap() else { panic!() };
+        assert!(bottom < top && slide >= bottom && slide <= top, "{bottom} ≤ {slide} ≤ {top}");
+        let moved = at_top - post.position;
+        assert!((moved.length() - (top - slide)).abs() < 1e-9 && moved.truncate().length() < 1e-9, "{moved:?}");
+    }
+
+    /// Multi-select: while one post slides, every other selected stack slides its own post by the
+    /// same amount within its travel; a stack with no slide stays put; the drag undoes in one step.
+    #[test]
+    fn multi_select_slides_each_stack_in_its_own_travel() {
+        let (mut doc, catalog, id) = m1();
+        // A second stack: M2's post sits at −10, 5 mm below the top of its travel (−5).
+        let n = doc.nodes.len() as u64;
+        let copies: Vec<Node> = doc.nodes.iter().map(|o| {
+            let mut c = o.clone();
+            c.id = NodeId(o.id.0 + n);
+            c.name = o.name.replacen("M1", "M2", 1);
+            if let Parent::Node(p) = c.parent {
+                c.parent = Parent::Node(NodeId(p.0 + n));
+            }
+            if let Attach::Mate { slide, .. } = &mut c.attach && c.name == "M2 · post" {
+                *slide = -10.0;
+            }
+            c
+        }).collect();
+        doc.nodes.extend(copies);
+        let ids: Vec<(String, NodeId)> = doc.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
+        let id2 = |name: &str| ids.iter().find(|(n, _)| n == name).unwrap().1;
+        let (p1, p2) = (id("M1 · post"), id2("M2 · post"));
+
+        let others = slide_others(&doc, &catalog, p1, 10.0, &[id("M1 · mount"), id2("M2")]);
+        let [Command::SetAttach { id: moved, attach: Attach::Mate { slide, .. }, .. }] = &others[..] else { panic!("{others:?}") };
+        assert_eq!((*moved, *slide), (p2, -5.0), "clamped at the top of M2's travel");
+
+        let mut session = crate::Session::new_clean(doc.clone(), None);
+        for step in [4.0, 10.0] {
+            let post = session.doc.node(p1).unwrap().clone();
+            let Attach::Mate { slide, .. } = post.attach else { panic!() };
+            let (attach, position) = lab_mates::slide_to(&session.doc, |n| catalog.get(&n.part), &post, -20.0 + step).unwrap();
+            let mut batch = vec![Command::SetAttach { id: p1, parent: post.parent, attach, position, rotation: post.rotation }];
+            batch.extend(slide_others(&session.doc, &catalog, p1, -20.0 + step - slide, &[id2("M2")]));
+            session.history.execute_coalescing(&mut session.doc, Command::Batch(batch), "Move M1 · post", "gizmo").unwrap();
+        }
+        session.history.end_gesture();
+        assert!(matches!(session.doc.node(p2).unwrap().attach, Attach::Mate { slide, .. } if slide == -5.0));
+        session.history.undo(&mut session.doc).unwrap().unwrap();
+        assert!(session.doc.content_eq(&doc), "one undo step restores both stacks");
+    }
+
+    /// Alt+click / second click picks the stack, base first; its hint says how to narrow.
+    #[test]
+    fn whole_stack_selection_and_hints() {
+        let (doc, catalog, id) = m1();
+        let sel = stack(&doc, id("M1 · mount"));
+        assert_eq!(sel.primary, Some(SelectionTarget::Node(id("M1 · base"))));
+        for part in ["M1 · post holder", "M1 · post", "M1 · mount", "M1"] {
+            assert!(sel.extra.contains(&id(part)), "{part}");
+        }
+        assert!(stack_hint(&doc, &catalog, &sel).unwrap().starts_with("Whole stack selected"));
+        let one = |name: &str| stack_hint(&doc, &catalog, &Sel { primary: Some(SelectionTarget::Node(id(name))), extra: vec![] });
+        assert!(one("M1 · post").unwrap().contains("slides up and down in its holder"));
+        assert!(one("M1").unwrap().contains("with M1 · post in its holder"));
+        assert!(one("M1 · post holder").unwrap().contains("by M1 · base, snapping to holes"));
+        assert!(one("M1 · base").unwrap().ends_with("Alt+click or click again: whole stack"));
+    }
 
     fn make_node(id: u64, parent: Parent) -> Node {
         Node {

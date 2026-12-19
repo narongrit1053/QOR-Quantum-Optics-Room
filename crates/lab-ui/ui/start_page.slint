@@ -1,7 +1,7 @@
 // Start page (POLA-149): shown at launch without a project, and from File ▸ Start Page.
 
 import { Theme } from "theme.slint";
-import { PillButton } from "components.slint";
+import { PillButton, IconButton } from "components.slint";
 import { ChromeMetrics, WindowButton, WindowDragArea } from "chrome.slint";
 
 export struct StartEntry {
@@ -54,10 +54,21 @@ export component StartPage inherits Rectangle {
 
     visible: root.open;
     background: Theme.window-bg;
+    // A window (library, catalog, settings…) is open on top of the page.
+    in property <bool> covered;
+
     changed open => {
         if (root.open) {
             focus-scope.focus();
         }
+    }
+    changed covered => {
+        if (root.open && !root.covered) {
+            focus-scope.focus();
+        }
+    }
+    public function take-focus() {
+        focus-scope.focus();
     }
 
     TouchArea {
@@ -112,6 +123,15 @@ export component StartPage inherits Rectangle {
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    icon: "⚙";
+                    size: 34px;
+                    icon-size: 18px;
+                    y: (parent.height - self.height) / 2;
+                    accessible-role: button;
+                    accessible-label: "Settings";
+                    clicked => { root.action("app.settings"); }
+                }
                 if root.closable: PillButton {
                     label: "Close";
                     hint: "Esc";

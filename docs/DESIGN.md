@@ -257,7 +257,7 @@ OpenCascade is LGPL-2.1 with an exception. It is dynamically linked inside the s
 | Many parts | Bevy's automatic batching/GPU instancing (posts and holders repeat hundreds of times); `VisibilityRange` LOD switching |
 | Picking | `MeshPickingPlugin` against LOD2/proxy meshes (fast), hover highlight, selection outline post-process |
 | Navigation | Custom orbit controller fed by input forwarded from Slint (Bevy's built-in `PanOrbitCamera` reads Bevy window input, which does not exist here): left-drag orbits, right/middle/Shift-drag pans, wheel zooms toward the cursor; drags track 1:1, view changes ease out; `F` frames everything; view cube later |
-| Top view | Orthographic camera straight down; optional "blueprint" material swap (flat, outlined); labels and dimensions drawn by Slint as an overlay synced to projected positions |
+| Top view | Orthographic camera straight down; labels and dimensions drawn by Slint as an overlay synced to projected positions |
 | Gizmo | Custom constrained gizmo: translate on the platform plane with hole snap (Shift = free, Ctrl = fine), rotate about the vertical axis in 15° steps (configurable), raise/lower along mate ranges |
 
 ---

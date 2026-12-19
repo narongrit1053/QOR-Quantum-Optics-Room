@@ -270,30 +270,7 @@ export component ExportSheet inherits Rectangle {
                             font-size: Theme.font-caption;
                             wrap: word-wrap;
                         }
-                        Text { text: "Move (1 mm, 10 mm with the second row)"; color: Theme.text-tertiary; font-size: Theme.font-caption; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PillButton { label: "←"; enabled: root.open; clicked => { root.svg-action("move:-1,0"); } }
-                            PillButton { label: "→"; enabled: root.open; clicked => { root.svg-action("move:1,0"); } }
-                            PillButton { label: "↑"; enabled: root.open; clicked => { root.svg-action("move:0,-1"); } }
-                            PillButton { label: "↓"; enabled: root.open; clicked => { root.svg-action("move:0,1"); } }
-                            PillButton { label: "10 ←"; enabled: root.open; clicked => { root.svg-action("move:-10,0"); } }
-                            PillButton { label: "10 →"; enabled: root.open; clicked => { root.svg-action("move:10,0"); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PillButton { label: "↺ 15°"; enabled: root.open; clicked => { root.svg-action("rotate:-15"); } }
-                            PillButton { label: "↻ 15°"; enabled: root.open; clicked => { root.svg-action("rotate:15"); } }
-                            PillButton { label: "↻ 90°"; enabled: root.open; clicked => { root.svg-action("rotate:90"); } }
-                            PillButton { label: "Scale −"; enabled: root.open; clicked => { root.svg-action("scale:0.9"); } }
-                            PillButton { label: "+"; enabled: root.open; clicked => { root.svg-action("scale:1.1"); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            PillButton { label: "Hide / Show"; enabled: root.open; clicked => { root.svg-action("hide"); } }
-                            PillButton { label: "Reset part"; enabled: root.open; clicked => { root.svg-action("reset"); } }
-                            PillButton { label: "Reset all"; enabled: root.open; clicked => { root.svg-action("reset-all"); } }
-                        }
+                        Rectangle { vertical-stretch: 1; }
                     }
                 }
                 if !root.svg-mode && root.error != "": Text {

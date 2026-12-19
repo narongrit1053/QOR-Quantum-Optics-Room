@@ -59,6 +59,31 @@ thread_local! {
     static PANEL: RefCell<Panel> = RefCell::new(Panel::default());
 }
 
+/// Esc with the tool active: drops the picked components (undoing a live constraint) and starts
+/// over with an empty panel. Returns false when nothing was picked (Esc then leaves the tool).
+pub fn escape(ui: &AppWindow, app: &Rc<RefCell<AppState>>) -> bool {
+    let (picked, applied, models) = PANEL.with(|p| {
+        let p = p.borrow();
+        (p.open && (p.slots.iter().any(|s| s.0.is_some()) || p.applied), p.applied, p.models.clone())
+    });
+    if !picked {
+        return false;
+    }
+    app.borrow_mut().session.history.end_gesture();
+    // Closed first so closing the part box does not finish (close) the panel.
+    PANEL.with(|p| p.borrow_mut().open = false);
+    crate::part_box::close(ui, app);
+    if let Some(models) = &models {
+        if applied {
+            controller::run_action(ui, app, models, "edit.undo");
+        }
+        controller::refresh(ui, app, models);
+    }
+    PANEL.with(|p| *p.borrow_mut() = Panel { open: true, row: -1, models, ..Panel::default() });
+    show(ui, app);
+    true
+}
+
 /// The Constrain Components panel is open.
 pub fn is_open() -> bool {
     PANEL.with(|p| p.borrow().open)
@@ -154,9 +179,11 @@ fn show(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
         ui.set_constrain_next(p.next as i32);
         ui.set_constrain_kind(p.kind.and_then(|k| KINDS.iter().position(|x| *x == k)).map_or(-1, |i| i as i32));
         ui.set_constrain_row(p.row);
+        let picked = p.slots.iter().any(|s| s.0.is_some());
+        let esc = if picked { "Esc cancels" } else { "Esc: back to Select" };
         let hint = match p.slots[p.next].0 {
-            None => format!("Click Component {} in the view", p.next + 1),
-            Some(_) => format!("Pick a face or axis for Component {} in the box", p.next + 1),
+            None => format!("Click Component {} in the view ({esc})", p.next + 1),
+            Some(_) => format!("Pick a face or axis for Component {} in the box ({esc})", p.next + 1),
         };
         controller::set_hint(ui, &hint);
     });

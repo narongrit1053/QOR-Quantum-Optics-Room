@@ -14,10 +14,100 @@ export struct DockCard {
     level: int,
 }
 
-// An optic's label over its aperture bar; `x` is in the 540-wide chart viewbox.
-export struct ProfileMark {
+// Beam profile plot (profile_panel.rs). Positions are in a 1000 x 1000 box stretched over the
+// plot: x along the optical path, y from the top.
+
+// One beam path drawn as a band (±w) and its 1/e² edges.
+export struct ProfileTrace {
+    band: string,
+    edge: string,
+    color: color,
+    label: string,
+}
+
+// An optic in the lane above the plot: its symbol and label.
+export struct ProfileOptic {
     x: float,
     label: string,
+    image: image,
+    has-image: bool,
+}
+
+// A label on the plot. kind: 0 waist, 1 cap amber, 2 cap red, 3 aperture off scale (top),
+// 4 splitter stub chip (click: show path `key`), 5 pin flag, 6 pass, 7 waist dot.
+export struct ProfileLabel {
+    x: float,
+    y: float,
+    text: string,
+    kind: int,
+    key: string,
+}
+
+export struct ProfileTick {
+    pos: float,
+    label: string,
+}
+
+// A stretch of the power strip: x0..x1, its text and its share of the source (0..1).
+export struct ProfilePower {
+    x0: float,
+    x1: float,
+    label: string,
+    share: float,
+}
+
+// A line of the path menu. kind: 0 source, 1 branch (ends at a splitter), 2 path end.
+export struct ProfileRow {
+    level: int,
+    kind: int,
+    text: string,
+    detail: string,
+    key: string,
+    color: color,
+    selected: bool,
+    folded: bool,
+    weak: bool,
+}
+
+// Dashed-look path stroke over the stretched plot.
+component PlotPath inherits Path {
+    width: 100%;
+    height: 100%;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 1000;
+    viewbox-height: 1000;
+    fit: fill;
+    fill: transparent;
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled();
+    width: switch-row.preferred-width;
+    switch-row := HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 26px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.on ? Theme.accent : #5d6370;
+                Rectangle {
+                    x: root.on ? parent.width - self.width - 2px : 2px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: white;
+                }
+            }
+        }
+        Text { text: root.label; color: Theme.text; font-size: Theme.font-body; vertical-alignment: center; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
 }
 
 component BottomTab inherits Rectangle {
@@ -52,14 +142,39 @@ component Th inherits Text {
 
 export component BottomDock inherits Rectangle {
     in-out property <int> tab;
-    // Beam profile: SVG path data in a 540 x 200 box (see profile_panel.rs).
+    // Beam profile (profile_panel.rs): path data in a 1000 x 1000 box over the plot.
     in property <string> profile-title;
-    in property <string> beam-path;
-    in property <string> aperture-path;
-    in property <string> dots-path;
-    in property <string> x-label;
-    in property <[ProfileMark]> marks;
+    in property <color> profile-color;
+    in property <[ProfileTrace]> traces;
+    in property <string> grid-path;
+    in property <string> rayleigh-path;
+    in property <string> guide-path;
+    in property <string> cap-ok-path;
+    in property <string> cap-amber-path;
+    in property <string> cap-red-path;
+    in property <string> stub-path;
+    in property <string> pass-path;
+    in property <string> pin-path;
+    in property <[ProfileOptic]> optics;
+    in property <[ProfileLabel]> labels;
+    in property <[ProfileTick]> x-ticks;
+    in property <[ProfileTick]> y-ticks;
+    in property <[ProfilePower]> power;
+    in property <[ProfileRow]> rows;
+    in property <bool> overlay;
+    in property <float> hover-x: -1;
+    in property <float> hover-top;
+    in property <float> hover-bottom;
+    in property <string> hover-text;
+    in property <float> probe-x: -1;
+    in property <string> tightest-name;
+    in property <string> tightest-detail;
+    in property <int> tightest-level;
+    in-out property <bool> tree-open: true;
     in property <[DockCard]> cards;
+    callback profile-action(string);
+    callback profile-hover(float);
+    callback profile-row-hover(string);
     // Problems.
     in property <[PreflightRow]> problems;
     in property <string> problems-note;
@@ -109,79 +224,360 @@ export component BottomDock inherits Rectangle {
         // ── Beam profile ──
         if root.tab == 0: HorizontalLayout {
             vertical-stretch: 1;
+            // Path menu: a tree that branches at every splitter.
+            if root.tree-open: Rectangle {
+                width: 330px;
+                VerticalLayout {
+                    padding: 8px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        height: 20px;
+                        Text { text: "Beam paths"; color: Theme.text; font-size: Theme.font-body; font-weight: 650; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text {
+                            text: "‹ collapse";
+                            color: collapse-touch.has-hover ? Theme.text : Theme.text-tertiary;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                            collapse-touch := TouchArea { mouse-cursor: pointer; clicked => { root.tree-open = false; } }
+                        }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        mouse-drag-pan-enabled: false;
+                        content-height: tree-list.preferred-height;
+                        tree-list := VerticalLayout {
+                            if root.rows.length == 0: Text {
+                                height: 24px;
+                                text: "No beam: place a laser and turn it on.";
+                                color: Theme.text-tertiary;
+                                font-size: Theme.font-caption;
+                                vertical-alignment: center;
+                            }
+                            for row in root.rows: Rectangle {
+                                height: 24px;
+                                border-radius: 5px;
+                                background: row.selected ? #ffd60a22 : row-touch.has-hover ? Theme.control-hover : transparent;
+                                border-width: row.selected ? 1px : 0px;
+                                border-color: #ffd60a;
+                                row-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.profile-action(row.kind == 2 ? "profile.pick." + row.key : "profile.fold." + row.key); }
+                                    changed has-hover => { root.profile-row-hover(self.has-hover && row.kind == 2 ? row.key : ""); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 4px + row.level * 14px;
+                                    padding-right: 6px;
+                                    spacing: 5px;
+                                    Text {
+                                        width: 10px;
+                                        text: row.kind == 2 ? "" : row.folded ? "›" : "⌄";
+                                        color: Theme.text-tertiary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: row.kind == 1 ? 8px : 7px;
+                                            height: self.width;
+                                            border-radius: row.kind == 1 ? 1px : self.width / 2;
+                                            background: row.weak ? Theme.text-tertiary : row.color;
+                                        }
+                                    }
+                                    Text {
+                                        text: row.text;
+                                        color: row.weak ? Theme.text-tertiary : Theme.text;
+                                        font-size: Theme.font-caption;
+                                        font-weight: row.kind == 0 ? 650 : 400;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: row.detail + (row.selected ? "  ✓" : "");
+                                        color: row.selected ? #ffd60a : Theme.text-tertiary;
+                                        font-size: Theme.font-caption;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "PBS: T = p, R = s · BS: T / R by ratio · DM: T / R by wavelength";
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-caption;
+                        overflow: elide;
+                    }
+                }
+            }
+            if root.tree-open: Rectangle { width: 1px; background: Theme.hairline; }
+
+            // Plot.
             VerticalLayout {
                 horizontal-stretch: 1;
                 padding: 6px;
-                padding-left: 10px;
-                padding-right: 10px;
+                padding-left: 8px;
+                padding-right: 12px;
                 spacing: 2px;
-                Text {
-                    text: root.profile-title;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    overflow: elide;
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 14px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        max-width: 760px;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: #ffd60a;
+                        background: chip-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-1;
+                        chip-touch := TouchArea { mouse-cursor: pointer; clicked => { root.tree-open = !root.tree-open; } }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.profile-color; }
+                            }
+                            Text {
+                                text: root.profile-title != "" ? root.profile-title : "No beam path";
+                                color: Theme.text;
+                                font-size: Theme.font-caption;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text { text: root.tree-open ? "‹" : "▾"; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; }
+                        }
+                    }
+                    Switch {
+                        on: root.overlay;
+                        label: "Overlay all";
+                        toggled => { root.profile-action("profile.overlay"); }
+                    }
+                    Rectangle { horizontal-stretch: 0.001; }
                 }
-                chart := Rectangle {
+
+                // Optic lane: each optic's symbol and name over its place on the path.
+                Rectangle {
+                    height: 50px;
+                    clip: true;
+                    lane := Rectangle {
+                        x: 44px;
+                        width: parent.width - 44px;
+                        for o in root.optics: VerticalLayout {
+                            x: o.x / 1000 * lane.width - 45px;
+                            width: 90px;
+                            spacing: 1px;
+                            alignment: end;
+                            if o.has-image: Image {
+                                height: 26px;
+                                source: o.image;
+                                image-fit: contain;
+                            }
+                            if !o.has-image: Rectangle {
+                                height: 26px;
+                                Rectangle { width: 3px; height: 18px; background: Theme.text-secondary; }
+                            }
+                            Text {
+                                text: o.label;
+                                color: Theme.text-secondary;
+                                font-size: 10px;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
                     vertical-stretch: 1;
-                    Path {
-                        width: 100%;
-                        height: 100%;
-                        commands: root.aperture-path;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 540;
-                        viewbox-height: 200;
-                        fill: transparent;
-                        stroke: Theme.text-tertiary;
-                        stroke-width: 3px;
+                    // Radius axis.
+                    Rectangle {
+                        width: 44px;
+                        for t in root.y-ticks: Text {
+                            x: parent.width - self.width - 6px;
+                            y: t.pos / 1000 * parent.height - self.height / 2;
+                            text: t.label;
+                            color: Theme.text-tertiary;
+                            font-size: 10px;
+                        }
+                        Text {
+                            x: 0;
+                            y: parent.height / 2 - self.height / 2;
+                            text: "w";
+                            color: Theme.text-tertiary;
+                            font-size: 10px;
+                        }
                     }
-                    Path {
-                        width: 100%;
-                        height: 100%;
-                        commands: root.beam-path;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 540;
-                        viewbox-height: 200;
-                        fill: transparent;
-                        stroke: Theme.accent;
-                        stroke-width: 2px;
-                    }
-                    Path {
-                        width: 100%;
-                        height: 100%;
-                        commands: root.dots-path;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 540;
-                        viewbox-height: 200;
-                        fill: Theme.warning;
-                    }
-                    for m in root.marks: Text {
-                        x: m.x / 540 * chart.width - self.width / 2;
-                        y: 0;
-                        text: m.label;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-caption;
-                    }
-                    if root.beam-path == "": Text {
-                        text: "No beam to plot: place a laser and turn it on.";
-                        color: Theme.text-tertiary;
-                        font-size: Theme.font-body;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    plot := Rectangle {
+                        horizontal-stretch: 1;
+                        clip: true;
+                        background: #00000018;
+                        PlotPath { commands: root.grid-path; stroke: Theme.hairline; stroke-width: 1px; }
+                        PlotPath { commands: root.rayleigh-path; fill: #ffffff10; }
+                        PlotPath { commands: root.guide-path; stroke: #8a94a666; stroke-width: 1px; }
+                        for t in root.traces: Rectangle {
+                            PlotPath { commands: t.band; fill: t.color.with-alpha(root.overlay ? 0.18 : 0.30); }
+                            PlotPath { commands: t.edge; stroke: t.color; stroke-width: 1.5px; }
+                        }
+                        PlotPath { commands: root.pass-path; stroke: Theme.text-secondary; stroke-width: 1px; }
+                        PlotPath { commands: root.stub-path; stroke: root.profile-color; stroke-width: 1.2px; }
+                        PlotPath { commands: root.cap-ok-path; stroke: #9aa3b2; stroke-width: 2px; }
+                        PlotPath { commands: root.cap-amber-path; stroke: Theme.warning; stroke-width: 2px; }
+                        PlotPath { commands: root.cap-red-path; stroke: Theme.danger; stroke-width: 2px; }
+                        PlotPath { commands: root.pin-path; stroke: #ff9f0a; stroke-width: 1.5px; }
+                        if root.probe-x >= 0 && root.hover-x < 0: Rectangle {
+                            x: root.probe-x / 1000 * plot.width;
+                            width: 1px;
+                            background: #0a84ff;
+                        }
+                        for l in root.labels: Rectangle {
+                            x: l.x / 1000 * plot.width - self.width / 2;
+                            y: l.kind == 0 ? l.y / 1000 * plot.height + 8px
+                                : l.kind == 7 ? l.y / 1000 * plot.height - self.height / 2
+                                : l.kind == 6 ? plot.height - self.height - 4px
+                                : l.kind == 3 || l.kind == 5 ? l.y / 1000 * plot.height
+                                : l.y / 1000 * plot.height - self.height - 3px;
+                            width: l.kind == 7 ? 7px : l.kind == 5 ? 14px : label-text.preferred-width + (l.kind == 3 ? 0px : 12px);
+                            height: l.kind == 7 ? 7px : l.kind == 5 ? 14px : label-text.preferred-height + 4px;
+                            border-radius: l.kind == 7 ? 3.5px : l.kind == 5 ? 2px : l.kind == 4 || l.kind == 6 ? self.height / 2 : 4px;
+                            background: l.kind == 7 ? Theme.text
+                                : l.kind == 5 ? #ff9f0a
+                                : l.kind == 3 ? transparent
+                                : Theme.dock-bg.with-alpha(0.92);
+                            border-width: l.kind == 1 || l.kind == 2 || l.kind == 4 || l.kind == 0 ? 1px : 0px;
+                            border-color: l.kind == 1 ? Theme.warning : l.kind == 2 ? Theme.danger : l.kind == 4 ? root.profile-color : Theme.hairline;
+                            label-text := Text {
+                                text: l.kind == 7 ? "" : l.kind == 4 ? l.text + "  ▸" : l.text;
+                                color: l.kind == 1 ? Theme.warning : l.kind == 2 ? Theme.danger : l.kind == 5 ? #1b1b1f : l.kind == 3 ? Theme.text-tertiary : Theme.text;
+                                font-size: 10px;
+                                font-weight: l.kind == 5 || l.kind == 1 || l.kind == 2 ? 700 : 400;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                        }
+                        if root.hover-x >= 0: Rectangle {
+                            x: root.hover-x / 1000 * plot.width;
+                            width: 1px;
+                            background: #0a84ff;
+                        }
+                        if root.hover-x >= 0: Rectangle {
+                            x: root.hover-x / 1000 * plot.width - 4px;
+                            y: root.hover-top / 1000 * plot.height - 4px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            border-width: 1.5px;
+                            border-color: #0a84ff;
+                            background: Theme.dock-bg;
+                        }
+                        if root.hover-x >= 0: Rectangle {
+                            x: root.hover-x / 1000 * plot.width - 4px;
+                            y: root.hover-bottom / 1000 * plot.height - 4px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            border-width: 1.5px;
+                            border-color: #0a84ff;
+                            background: Theme.dock-bg;
+                        }
+                        if root.hover-x >= 0: Rectangle {
+                            x: root.hover-x > 600 ? root.hover-x / 1000 * plot.width - self.width - 10px : root.hover-x / 1000 * plot.width + 10px;
+                            y: 6px;
+                            width: hover-label.preferred-width + 20px;
+                            height: hover-label.preferred-height + 14px;
+                            border-radius: 6px;
+                            background: Theme.menu-bg;
+                            border-width: 1px;
+                            border-color: Theme.hairline;
+                            hover-label := Text {
+                                text: root.hover-text;
+                                color: Theme.text;
+                                font-size: Theme.font-caption;
+                            }
+                        }
+                        if root.traces.length == 0: Text {
+                            text: "No beam to plot: place a laser and turn it on.";
+                            color: Theme.text-tertiary;
+                            font-size: Theme.font-body;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            changed mouse-x => {
+                                if (self.has-hover) {
+                                    root.profile-hover(self.mouse-x / self.width * 1000);
+                                }
+                            }
+                            changed has-hover => {
+                                if (!self.has-hover) {
+                                    root.profile-hover(-1);
+                                }
+                            }
+                        }
+                        // Splitter chips sit over the hover area so they stay clickable.
+                        for l in root.labels: Rectangle {
+                            visible: l.kind == 4;
+                            x: l.x / 1000 * plot.width - self.width / 2;
+                            y: l.y / 1000 * plot.height - self.height - 3px;
+                            width: l.kind == 4 ? chip-size.preferred-width + 12px : 0px;
+                            height: l.kind == 4 ? chip-size.preferred-height + 4px : 0px;
+                            chip-size := Text { text: l.text + "  ▸"; font-size: 10px; opacity: 0; }
+                            TouchArea {
+                                enabled: l.kind == 4;
+                                mouse-cursor: pointer;
+                                clicked => { root.profile-action("profile.pick." + l.key); }
+                            }
+                        }
                     }
                 }
-                Text {
-                    text: root.x-label;
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    horizontal-alignment: right;
+                // Optical path axis.
+                Rectangle {
+                    height: 14px;
+                    for t in root.x-ticks: Text {
+                        x: 44px + t.pos / 1000 * (parent.width - 44px) - self.width / 2;
+                        text: t.label;
+                        color: Theme.text-tertiary;
+                        font-size: 10px;
+                    }
+                    Text {
+                        x: parent.width - self.width;
+                        text: root.traces.length > 0 ? "optical path from source, mm" : "";
+                        color: Theme.text-tertiary;
+                        font-size: 10px;
+                    }
+                }
+                // Power and polarization along the path.
+                HorizontalLayout {
+                    height: 18px;
+                    Text { width: 44px; text: root.power.length > 0 ? "Power" : ""; color: Theme.text-tertiary; font-size: 10px; vertical-alignment: center; }
+                    strip := Rectangle {
+                        horizontal-stretch: 1;
+                        for p in root.power: Rectangle {
+                            x: p.x0 / 1000 * strip.width + 1px;
+                            width: max(1px, (p.x1 - p.x0) / 1000 * strip.width - 2px);
+                            border-radius: 3px;
+                            background: root.profile-color.with-alpha(0.15 + 0.45 * p.share);
+                            Text {
+                                width: parent.width;
+                                text: p.label;
+                                color: Theme.text;
+                                font-size: 10px;
+                                overflow: elide;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
             Rectangle { width: 1px; background: Theme.hairline; }
             VerticalLayout {
-                width: 260px;
+                width: 270px;
                 padding: 8px;
                 spacing: 6px;
                 alignment: start;
@@ -209,8 +605,59 @@ export component BottomDock inherits Rectangle {
                         }
                     }
                 }
+                Rectangle {
+                    height: 66px;
+                    border-radius: 8px;
+                    background: Theme.subtle-bg-1;
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        alignment: center;
+                        spacing: 3px;
+                        Text { text: "Tightest aperture"; color: Theme.text-secondary; font-size: Theme.font-caption; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: root.tightest-level == 2 ? Theme.danger : root.tightest-level == 1 ? Theme.warning : #9aa3b2;
+                                }
+                            }
+                            Text { text: root.tightest-name; color: Theme.text; font-size: Theme.font-body; font-weight: 650; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        Text { text: root.tightest-detail; color: Theme.text-tertiary; font-size: Theme.font-caption; overflow: elide; }
+                    }
+                }
+                Rectangle {
+                    height: 50px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.hairline;
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: "Aperture caps"; color: Theme.text-secondary; font-size: Theme.font-caption; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            for k in [{ c: #9aa3b2, t: "< 50 %" }, { c: Theme.warning, t: "> 50 %" }, { c: Theme.danger, t: "> 80 % clips" }]: HorizontalLayout {
+                                spacing: 4px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle { width: 12px; height: 2px; background: k.c; }
+                                }
+                                Text { text: k.t; color: Theme.text-secondary; font-size: 10px; }
+                            }
+                        }
+                    }
+                }
             }
         }
+
 
         // ── Problems ──
         if root.tab == 1: VerticalLayout {

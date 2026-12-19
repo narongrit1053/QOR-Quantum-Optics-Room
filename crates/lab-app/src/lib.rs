@@ -5,6 +5,8 @@
 
 pub mod agents;
 pub mod aim;
+pub mod beam_camera;
+pub mod beam_paths;
 pub mod block_move;
 pub mod bundle;
 pub mod bom_rows;

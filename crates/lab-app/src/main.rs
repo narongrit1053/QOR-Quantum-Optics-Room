@@ -32,7 +32,7 @@ mod parts_panel;
 mod place;
 mod preflight_panel;
 mod profile_panel;
-mod probe;
+mod beam_camera_ui;
 mod relations;
 mod transform;
 mod update;
@@ -46,6 +46,7 @@ mod svg_panel;
 mod ui_models;
 mod view_cube;
 mod wizard;
+mod zone;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -136,6 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window_chrome::connect(&ui);
     part_box::connect(&ui, &app);
     parts_panel::connect(&ui, &app, &models);
+    profile_panel::connect(&ui, &app);
     compare_panel::connect(&ui, &app, &models);
     relations::connect(&ui, &app);
     agent::connect(&ui, &app, &models);

@@ -41,6 +41,18 @@ pub struct Room {
     pub wall_height: Mm,
     pub wall_thickness: Mm,
     pub openings: Vec<Opening>,
+    /// false: no room is built (no floor, walls, doors or windows); the outline still bounds
+    /// framing and placement. Files without the field have a room; written only when false.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub walls: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 impl Default for Room {
@@ -55,6 +67,7 @@ impl Default for Room {
             wall_height: 3000.0,
             wall_thickness: 150.0,
             openings: Vec::new(),
+            walls: true,
         }
     }
 }
@@ -489,6 +502,16 @@ mod tests {
             height: 2100.0,
             sill: 0.0,
         }
+    }
+
+    #[test]
+    fn walls_flag_defaults_on_and_is_written_only_when_off() {
+        let with_room = serde_json::to_string(&Room::default()).unwrap();
+        assert!(!with_room.contains("walls"), "a file with a room is unchanged");
+        assert!(serde_json::from_str::<Room>(&with_room).unwrap().walls, "old files keep their room");
+        let none = Room { walls: false, ..Room::default() };
+        let json = serde_json::to_string(&none).unwrap();
+        assert_eq!(serde_json::from_str::<Room>(&json).unwrap(), none);
     }
 
     fn room_with(outline: Vec<DVec2>, openings: Vec<Opening>) -> Room {
