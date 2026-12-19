@@ -8,6 +8,7 @@ pub enum Group {
     Read,
     Write,
     App,
+    View,
 }
 
 pub struct Tool {
@@ -450,6 +451,53 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    // What the user sees
+    Tool {
+        cmd: "set-view",
+        group: Group::View,
+        usage: "--mode 3d|top|split|2d",
+        summary: "switch the view: 3D, Top, Split, or the 2D Diagram",
+        example: "live set-view --mode top",
+        example_args: || json!({"mode": "top"}),
+        schema: || obj(json!({"mode": text("3d, top, split or 2d")}), &["mode"]),
+    },
+    Tool {
+        cmd: "frame",
+        group: Group::View,
+        usage: "(--node ID | --platform ID | --all true)",
+        summary: "move the camera to fit a part, a platform or everything (the selection stays)",
+        example: "live frame --node 5",
+        example_args: || json!({"node": 5}),
+        schema: || obj(json!({"node": int("part to fit"), "platform": int("platform to fit"), "all": {"type": "boolean", "description": "fit everything"}}), &[]),
+    },
+    Tool {
+        cmd: "select",
+        group: Group::View,
+        usage: "(--nodes \"[ID,...]\" [--stack true] | --platform ID | --clear true)",
+        summary: "select parts as a click would (this replaces the user's selection); stack: the whole stack of one part",
+        example: "live select --nodes \"[5,6]\"",
+        example_args: || json!({"nodes": [5, 6]}),
+        schema: || {
+            obj(
+                json!({
+                    "nodes": {"type": "array", "items": {"type": "integer"}, "description": "node ids"},
+                    "platform": int("platform id"),
+                    "stack": {"type": "boolean", "description": "the whole stack of the one node"},
+                    "clear": {"type": "boolean", "description": "select nothing"},
+                }),
+                &[],
+            )
+        },
+    },
+    Tool {
+        cmd: "show-path",
+        group: Group::View,
+        usage: "--path KEY [--overlay true|false]",
+        summary: "open the Beam profile dock on a path and outline that path in yellow in the view, to show the user",
+        example: "live show-path --path \"1:5out,x\"",
+        example_args: || json!({"path": "1:5out,x"}),
+        schema: || obj(json!({"path": text("path key from beam_paths"), "overlay": {"type": "boolean", "description": "draw every path together"}}), &["path"]),
+    },
 ];
 
 pub fn tools() -> &'static [Tool] {
@@ -495,6 +543,7 @@ pub fn help_text() -> String {
             Group::App,
             "Downloadable catalog and reloading (no undo step, no --doc needed; book-add, book-remove, book-import\nand reload are refused as busy while LabSetup is busy, importing or updating the catalog):",
         ),
+        (Group::View, "What the user sees (no undo step, no --doc needed; busy while the user is in the middle of something):"),
     ] {
         h.push_str("\n\n");
         h.push_str(title);
@@ -518,6 +567,7 @@ mod tests {
         "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
         "pin_add", "pin_remove", "pin_rename", "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload",
+        "set_view", "frame", "select", "show_path",
     ];
 
     #[test]

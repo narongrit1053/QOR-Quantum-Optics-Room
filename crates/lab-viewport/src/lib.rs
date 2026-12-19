@@ -125,6 +125,8 @@ pub enum FrameTarget {
     Selection,
     Platform(PlatformId),
     Room,
+    /// One part, without selecting it.
+    Node(lab_core::NodeId),
 }
 
 pub enum ViewportRequest {

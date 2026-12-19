@@ -20,6 +20,7 @@ pub enum Request {
     Read(ReadRequest),
     Write(WriteRequest),
     App(AppRequest),
+    View(ViewRequest),
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -80,6 +81,20 @@ pub enum AppRequest {
     Reload,
 }
 
+/// What the user sees (view mode, camera, selection, the Beam profile dock): no undo entry, no doc
+/// token, not paced; refused as busy while the user is in the middle of something.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
+pub enum ViewRequest {
+    /// `mode`: "3d", "top", "split" or "2d" (the 2D Diagram).
+    SetView { mode: String },
+    Frame { node: Option<u64>, platform: Option<u64>, all: Option<bool> },
+    /// `stack`: the whole stack of the one node; `clear`: select nothing.
+    Select { nodes: Option<Vec<u64>>, platform: Option<u64>, stack: Option<bool>, clear: Option<bool> },
+    /// Opens the Beam profile dock on path `path` and outlines it in yellow in the view.
+    ShowPath { path: String, overlay: Option<bool> },
+}
+
 impl Request {
     /// The wire command name. Exhaustive on purpose: a new command must get a name here and a
     /// row in `live::tools`.
@@ -125,6 +140,12 @@ impl Request {
                 AppRequest::BookRemove { .. } => "book_remove",
                 AppRequest::BookImport => "book_import",
                 AppRequest::Reload => "reload",
+            },
+            Self::View(v) => match v {
+                ViewRequest::SetView { .. } => "set_view",
+                ViewRequest::Frame { .. } => "frame",
+                ViewRequest::Select { .. } => "select",
+                ViewRequest::ShowPath { .. } => "show_path",
             },
         }
     }
@@ -326,6 +347,10 @@ const ARGS: &[(&str, &[&str])] = &[
     ("book_remove", &["parts"]),
     ("book_import", &[]),
     ("reload", &[]),
+    ("set_view", &["mode"]),
+    ("frame", &["node", "platform", "all"]),
+    ("select", &["nodes", "platform", "stack", "clear"]),
+    ("show_path", &["path", "overlay"]),
 ];
 const CONSTRAINT_ARGS: &[&str] = &["child", "parent", "kind", "offset", "angle", "flip", "lock_rotation"];
 
@@ -349,14 +374,20 @@ pub fn parse_line(line: &str) -> Result<Envelope, LiveError> {
     };
     let cmd = obj.get("cmd").ok_or_else(|| LiveError::bad("missing field \"cmd\""))?;
     let args = obj.get("args");
-    let request = match (decode::<ReadRequest>(cmd, args), decode::<WriteRequest>(cmd, args), decode::<AppRequest>(cmd, args)) {
+    let request = match (
+        decode::<ReadRequest>(cmd, args),
+        decode::<WriteRequest>(cmd, args),
+        decode::<AppRequest>(cmd, args),
+        decode::<ViewRequest>(cmd, args),
+    ) {
         (Ok(r), ..) => Request::Read(r),
-        (_, Ok(w), _) => Request::Write(w),
-        (.., Ok(a)) => Request::App(a),
+        (_, Ok(w), ..) => Request::Write(w),
+        (_, _, Ok(a), _) => Request::App(a),
+        (.., Ok(v)) => Request::View(v),
         // Each enum rejects the others' commands as unknown; report the one that knew it.
-        (Err(re), Err(we), Err(ae)) => {
+        (Err(re), Err(we), Err(ae), Err(ve)) => {
             let unknown = |e: &serde_json::Error| e.to_string().contains("unknown variant");
-            let e = [re, ae].into_iter().find(|e| !unknown(e)).unwrap_or(we);
+            let e = [re, ae, ve].into_iter().find(|e| !unknown(e)).unwrap_or(we);
             return Err(LiveError::bad(e.to_string()));
         }
     };
@@ -564,6 +595,25 @@ mod tests {
         );
         assert_eq!(p(r#"{"v":1,"cmd":"undo"}"#), w(WriteRequest::Undo));
         assert_eq!(p(r#"{"v":1,"cmd":"redo"}"#), w(WriteRequest::Redo));
+    }
+
+    #[test]
+    fn view_requests_parse() {
+        let v = |s: &str| match p(s) {
+            Request::View(v) => v,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(v(r#"{"v":1,"cmd":"set_view","args":{"mode":"top"}}"#), ViewRequest::SetView { mode: "top".into() });
+        assert_eq!(v(r#"{"v":1,"cmd":"frame","args":{"node":5}}"#), ViewRequest::Frame { node: Some(5), platform: None, all: None });
+        assert_eq!(
+            v(r#"{"v":1,"cmd":"select","args":{"nodes":[5],"stack":true}}"#),
+            ViewRequest::Select { nodes: Some(vec![5]), platform: None, stack: Some(true), clear: None }
+        );
+        assert_eq!(v(r#"{"v":1,"cmd":"show_path","args":{"path":"1:x"}}"#), ViewRequest::ShowPath { path: "1:x".into(), overlay: None });
+        let e = parse_line(r#"{"v":1,"cmd":"set_view","args":{"mode":"top","zoom":2}}"#).unwrap_err();
+        assert!(e.message.contains("'zoom' for set_view"), "{}", e.message);
+        let e = parse_line(r#"{"v":1,"cmd":"show_path"}"#).unwrap_err();
+        assert!(e.message.contains("path"), "{}", e.message);
     }
 
     #[test]

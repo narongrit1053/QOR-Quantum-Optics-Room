@@ -1587,11 +1587,11 @@ fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A headless window and the demo project, wired like `main`.
-    fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
+    pub(crate) fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
         let models = UiModels::install(&ui);

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lab_app::live::features::FeatureLookup;
 use lab_app::live::protocol::{
-    AppRequest, Envelope, ErrorCode, LiveError, ReadRequest, Request, WriteRequest, err_line, ok_line, parse_line,
+    AppRequest, Envelope, ErrorCode, LiveError, ReadRequest, Request, ViewRequest, WriteRequest, err_line, ok_line, parse_line,
 };
 use lab_app::live::read::{StatusInfo, read};
 use lab_app::live::resolve::{Ctx, quat_to_euler_deg, resolve};
@@ -188,8 +188,10 @@ fn disabled() -> LiveError {
 fn admit(env: &Envelope, token: u64, busy: bool) -> Result<(), LiveError> {
     match &env.request {
         Request::Read(_) => return Ok(()),
-        // App requests don't touch the document: no token check.
+        // App and view requests don't touch the document: no token check.
         Request::App(r) if !r.mutates() || !busy => return Ok(()),
+        Request::View(_) if !busy => return Ok(()),
+        Request::View(_) => return Err(LiveError::new(ErrorCode::Busy, "the user is in the middle of something; retry shortly")),
         _ => {}
     }
     if env.doc.as_ref().is_some_and(|d| *d != token.to_string()) {
@@ -258,12 +260,18 @@ fn on_line(line: String, reply: Sender<String>) {
                 path: a.session.location.as_ref().map(|l| l.path.clone()),
                 dirty: a.session.is_dirty(),
                 undo_label: a.session.history.undo_label().map(str::to_owned),
+                view: view_name(&ui).into(),
+                selection: selection_json(&a),
             };
             let _ = reply.send(answer(&a, with_ctx(&a, |ctx| read(&r, ctx, &status))));
         }
         Request::App(r) => {
             let line = app_request(&ui, &app, &models, r);
             let _ = reply.send(line);
+        }
+        Request::View(r) => {
+            let result = view_request(&ui, &app, &models, r);
+            let _ = reply.send(answer(&app.borrow(), result));
         }
         Request::Write(request) => {
             if let Some(agent) = app.borrow_mut().agent.as_mut() {
@@ -320,6 +328,111 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         }
     };
     answer(&app.borrow(), result)
+}
+
+fn view_name(ui: &AppWindow) -> &'static str {
+    match (ui.get_workspace(), ui.get_view_mode()) {
+        (1, _) => "2d",
+        (_, 1) => "top",
+        (_, 2) => "split",
+        _ => "3d",
+    }
+}
+
+fn selection_json(a: &AppState) -> Value {
+    use lab_core::SelectionTarget;
+    let primary = match a.session.selection {
+        Some(SelectionTarget::Node(id)) => json!({"node": id.0}),
+        Some(SelectionTarget::Platform(id)) => json!({"platform": id.0}),
+        Some(SelectionTarget::Room) => json!("room"),
+        None => Value::Null,
+    };
+    json!({"primary": primary, "extra": a.session.extra.iter().map(|n| n.0).collect::<Vec<_>>()})
+}
+
+/// What the user sees, through the same actions as the ribbon, the scene list and the path menu.
+fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, r: ViewRequest) -> Result<Value, LiveError> {
+    let bad = |m: &str| Err(LiveError::new(ErrorCode::BadRequest, m));
+    let missing = |m: String| LiveError::new(ErrorCode::NotFound, m);
+    match r {
+        ViewRequest::SetView { mode } => {
+            let ids: &[&str] = match mode.as_str() {
+                "3d" => &["workspace.layout", "view.3d"],
+                "top" => &["workspace.layout", "view.top"],
+                "split" => &["workspace.layout", "view.split"],
+                "2d" => &["workspace.diagram"],
+                _ => return bad("mode must be 3d, top, split or 2d"),
+            };
+            for id in ids {
+                controller::run_action(ui, app, models, id);
+            }
+            Ok(json!({"view": view_name(ui)}))
+        }
+        ViewRequest::Frame { node, platform, all } => {
+            let a = app.borrow();
+            let target = match (node, platform, all.unwrap_or(false)) {
+                (Some(n), None, false) => {
+                    a.session.doc.node(lab_core::NodeId(n)).ok_or_else(|| missing(format!("no node {n}")))?;
+                    lab_viewport::FrameTarget::Node(lab_core::NodeId(n))
+                }
+                (None, Some(p), false) => {
+                    a.session.doc.platform(lab_core::PlatformId(p)).ok_or_else(|| missing(format!("no platform {p}")))?;
+                    lab_viewport::FrameTarget::Platform(lab_core::PlatformId(p))
+                }
+                (None, None, true) => lab_viewport::FrameTarget::All,
+                _ => return bad("frame needs one of node, platform or all: true"),
+            };
+            if ui.get_workspace() == 1 {
+                return Err(LiveError::new(ErrorCode::Refused, "frame works in the 3D layout; set_view 3d or top first"));
+            }
+            a.send(lab_viewport::ViewportRequest::Frame(target));
+            Ok(json!({"view": view_name(ui)}))
+        }
+        ViewRequest::Select { nodes, platform, stack, clear } => {
+            let sel = {
+                let a = app.borrow();
+                let doc = &a.session.doc;
+                match (nodes.unwrap_or_default().as_slice(), platform, clear.unwrap_or(false)) {
+                    ([], None, true) => lab_app::multi_select::Sel::default(),
+                    ([], Some(p), false) => {
+                        doc.platform(lab_core::PlatformId(p)).ok_or_else(|| missing(format!("no platform {p}")))?;
+                        lab_app::multi_select::Sel { primary: Some(lab_core::SelectionTarget::Platform(lab_core::PlatformId(p))), extra: Vec::new() }
+                    }
+                    (ids, None, false) if !ids.is_empty() => {
+                        let ids: Vec<lab_core::NodeId> = ids.iter().map(|&n| lab_core::NodeId(n)).collect();
+                        if let Some(n) = ids.iter().find(|&&n| doc.node(n).is_none()) {
+                            return Err(missing(format!("no node {}", n.0)));
+                        }
+                        match (stack.unwrap_or(false), ids.as_slice()) {
+                            (false, _) => lab_app::multi_select::Sel::from_nodes(&ids),
+                            (true, [one]) => lab_app::multi_select::stack(doc, *one),
+                            (true, _) => return bad("stack selects the stack of one node"),
+                        }
+                    }
+                    _ => return bad("select needs nodes, platform, or clear: true"),
+                }
+            };
+            controller::select_sel(ui, app, models, sel);
+            Ok(json!({"selection": selection_json(&app.borrow())}))
+        }
+        ViewRequest::ShowPath { path, overlay } => {
+            let title = {
+                let a = app.borrow();
+                with_ctx(&a, |ctx| {
+                    let segs = lab_app::live::read::path_segs(ctx, Some(&path), None)?;
+                    lab_app::live::read::view(ctx, &segs).map(|v| v.title)
+                })?
+            };
+            crate::profile_panel::open(ui, app);
+            let a = app.borrow();
+            crate::profile_panel::action(ui, &a, &format!("profile.pick.{path}"));
+            if overlay.is_some_and(|o| o != crate::profile_panel::overlay()) {
+                crate::profile_panel::action(ui, &a, "profile.overlay");
+            }
+            crate::profile_panel::action(ui, &a, "profile.sync");
+            Ok(json!({"path": path, "title": title, "overlay": crate::profile_panel::overlay()}))
+        }
+    }
 }
 
 fn add(ui: &AppWindow, app: &Rc<RefCell<AppState>>, parts: &[String], add: bool) -> Result<Value, LiveError> {
@@ -522,6 +635,60 @@ mod tests {
 
     fn env(line: &str) -> Envelope {
         parse_line(line).unwrap()
+    }
+
+    #[test]
+    fn view_requests_ignore_the_token_but_not_busy() {
+        let e = env(r#"{"v":1,"cmd":"frame","args":{"all":true},"doc":"old"}"#);
+        assert!(admit(&e, 1, false).is_ok());
+        assert_eq!(admit(&e, 1, true).unwrap_err().code, ErrorCode::Busy);
+    }
+
+    /// The view tools run the ribbon's view actions, the scene list's selection and the path menu's pick.
+    #[test]
+    fn view_tools_drive_the_window() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let run = |r: ViewRequest| view_request(&ui, &app, &models, r);
+        let mode = |m: &str| ViewRequest::SetView { mode: m.into() };
+        assert_eq!(run(mode("top")).unwrap()["view"], "top");
+        assert_eq!((ui.get_view_mode(), ui.get_workspace()), (1, 0));
+        assert_eq!(run(mode("2d")).unwrap()["view"], "2d");
+        assert_eq!(run(ViewRequest::Frame { node: None, platform: None, all: Some(true) }).unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(run(mode("3d")).unwrap()["view"], "3d");
+        assert_eq!(ui.get_workspace(), 0);
+        assert_eq!(run(mode("side")).unwrap_err().code, ErrorCode::BadRequest);
+
+        let m1 = app.borrow().session.doc.nodes.iter().find(|n| n.name == "M1").unwrap().id.0;
+        assert!(run(ViewRequest::Frame { node: Some(m1), platform: None, all: None }).is_ok());
+        assert_eq!(run(ViewRequest::Frame { node: Some(9999), platform: None, all: None }).unwrap_err().code, ErrorCode::NotFound);
+
+        let sel = run(ViewRequest::Select { nodes: Some(vec![m1]), platform: None, stack: None, clear: None }).unwrap();
+        assert_eq!(sel["selection"]["primary"], json!({"node": m1}));
+        // A part stacked on M1.
+        let (root, under) = {
+            let mut a = app.borrow_mut();
+            let doc = &mut a.session.doc;
+            let mut n = doc.node(lab_core::NodeId(m1)).unwrap().clone();
+            n.id = lab_core::NodeId(doc.next_free_id());
+            (n.parent, n.attach) = (lab_core::Parent::Node(lab_core::NodeId(m1)), lab_core::Attach::Free);
+            let id = n.id;
+            lab_core::Command::AddNode { node: n, index: None }.apply(doc).unwrap();
+            (doc.chain_root(id).0, id.0)
+        };
+        assert_ne!(root, under);
+        let stack = run(ViewRequest::Select { nodes: Some(vec![under]), platform: None, stack: Some(true), clear: None }).unwrap();
+        assert_eq!(stack["selection"]["primary"], json!({"node": root}), "{stack}");
+        assert_eq!(run(ViewRequest::Select { nodes: None, platform: None, stack: None, clear: Some(true) }).unwrap()["selection"]["primary"], Value::Null);
+        assert_eq!(run(ViewRequest::Select { nodes: Some(vec![9999]), platform: None, stack: None, clear: None }).unwrap_err().code, ErrorCode::NotFound);
+
+        let key = {
+            let a = app.borrow();
+            lab_app::beam_paths::key(&a.beams, &lab_app::beam_paths::paths(&a.beams)[1])
+        };
+        let shown = run(ViewRequest::ShowPath { path: key.clone(), overlay: None }).unwrap();
+        assert!(shown["title"].as_str().unwrap().ends_with(" mm"));
+        assert!(ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE);
+        assert_eq!(run(ViewRequest::ShowPath { path: "9:x".into(), overlay: None }).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]

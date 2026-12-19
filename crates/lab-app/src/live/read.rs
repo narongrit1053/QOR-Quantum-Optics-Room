@@ -16,6 +16,10 @@ pub struct StatusInfo {
     pub path: Option<PathBuf>,
     pub dirty: bool,
     pub undo_label: Option<String>,
+    /// "3d", "top", "split" or "2d".
+    pub view: String,
+    /// `{"node": id}`, `{"platform": id}`, "room" or null, and the other selected nodes.
+    pub selection: Value,
 }
 
 fn err(code: ErrorCode, message: impl Into<String>) -> LiveError {
@@ -80,7 +84,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
     Ok(match req {
         ReadRequest::Status => json!({
             "version": status.version, "title": status.title, "path": status.path,
-            "dirty": status.dirty, "undo": status.undo_label,
+            "dirty": status.dirty, "undo": status.undo_label, "view": status.view, "selection": status.selection,
         }),
         ReadRequest::List { platform } => Value::Array(
             ctx.doc
@@ -314,7 +318,15 @@ mod tests {
     }
 
     fn status() -> StatusInfo {
-        StatusInfo { version: "1".into(), title: "T".into(), path: None, dirty: true, undo_label: Some("Agent: x".into()) }
+        StatusInfo {
+            version: "1".into(),
+            title: "T".into(),
+            path: None,
+            dirty: true,
+            undo_label: Some("Agent: x".into()),
+            view: "3d".into(),
+            selection: Value::Null,
+        }
     }
 
     struct World {
@@ -343,7 +355,10 @@ mod tests {
     #[test]
     fn status_shape() {
         let v = World::new().read(ReadRequest::Status).unwrap();
-        assert_eq!(v, json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x"}));
+        assert_eq!(
+            v,
+            json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x", "view": "3d", "selection": null})
+        );
     }
 
     #[test]

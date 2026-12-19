@@ -87,6 +87,11 @@ pub fn action(ui: &AppWindow, app: &AppState, id: &str) {
     }
 }
 
+/// "Overlay all" is on.
+pub fn overlay() -> bool {
+    STATE.with(|s| s.borrow().overlay)
+}
+
 fn hex(rgb: u32) -> Color {
     Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
