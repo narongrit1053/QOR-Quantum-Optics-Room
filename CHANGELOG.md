@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## v0.0.20
 
 - **New projects start without a room.** Add one with *Room* on the Room tab; adding a door or window adds the room too. Projects that already have a room open unchanged.
 - **Beam Camera replaces the Beam Profiler.** On the Beam tab, *Beam camera* opens a small camera frame of the beam: hover a beam in 3D or Top view and the probe follows it, showing the false-colour spot, its 1/e² diameter, distance from the source, peak, wavelength and power. Click (or *Pin*) to keep a point; pins are saved in the project, can be renamed and deleted, and two ticked pins are compared side by side. The old click-to-probe cards are gone; older projects still open.
 - **New Beam profile dock.** The beam is drawn as a band as wide as the beam (±w along the optical path), so focuses and waists show at a glance; each waist is labelled with its size and place and its Rayleigh range is shaded. The optics sit above the plot as their own symbols, with aperture caps that turn amber above 50 % fill and red above 80 %, and a *Tightest aperture* card. Pick any path from a tree that branches at every splitter (T/R, p/s at a PBS); the shown path is outlined in yellow in the setup view, and a path under the pointer in the list is previewed dashed. A chip at each splitter switches to its other output. *Overlay all* draws every path together. Hover the plot for z, diameter, curvature and power, also marked in the view; double passes, Beam Camera pins and a power and polarization strip are shown too. The dock is taller on this tab (400 px).
+- **Zones drawn on the table.** *Rect zone* and *Round zone* on the Room tab switch to Top view: drag to draw, then move or resize with handles. Zones snap to the hole grid (Alt turns snapping off) and show their size; other parts fade while you edit a zone.
+- **Stacks move along their joints.** A click selects the exact part of a stack, and dragging it follows the stack: a post slides in its holder within its travel, a mount rides with it, and a holder or base moves the whole stack. Alt+click, or a second click, selects the whole stack.
+- **Esc in two stages for every tool.** The first Esc cancels what the tool is doing and keeps the tool; the next Esc goes back to Select.
+- **Measure.** The readout sits at the measured line, the line always shows on top of the table, and a click on a finished measurement clears it.
+- **Room ribbon tab.** The Insert tab is now *Room*, with Table, Room, Zones and Parts groups.
+- **Brighter symbol colours.** Black-and-white SVG export now inks coloured symbol lines too.
+- **Start page.** A Settings gear next to Close; Library, Catalog and Settings open over the start page.
+- **Export SVG panel.** The per-part edit buttons are gone (edit parts in the 2D Diagram instead) and the controls stay packed at the top.
+- **Fixed: Aim Mirror closed the app** after every successful aim.
 - **Removed: the Blueprint view.** The 2D Diagram replaces it. The View ribbon button, the Top-view toolbar button and the "Toggle Blueprint" command are gone.
 
 ## v0.0.19
