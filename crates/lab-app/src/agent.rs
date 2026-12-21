@@ -459,7 +459,8 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
     answer(&app.borrow(), result)
 }
 
-/// A file action the agent asked for: `state` is asking, running, done, failed, denied or timed_out.
+/// A file action the agent asked for: `state` is asking, running, done, failed, denied,
+/// timed_out, stopped or cancelled.
 #[derive(Clone, Debug, PartialEq)]
 struct FileJob {
     id: u32,
@@ -559,9 +560,18 @@ pub fn on_confirm(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiMod
 
 /// A save or load ended (`files::handle_io_result`).
 pub fn file_io_done(ok: bool) {
+    end_running(if ok { "done" } else { "failed" });
+}
+
+/// The user cancelled the Open or Save window, or the "Save changes?" question.
+pub fn file_cancelled() {
+    end_running("cancelled");
+}
+
+fn end_running(state: &'static str) {
     set_job(|j| {
         if let Some(j) = j.as_mut().filter(|j| j.state == "running") {
-            j.state = if ok { "done" } else { "failed" };
+            j.state = state;
         }
     });
 }
@@ -577,9 +587,10 @@ fn file_status(a: &AppState) -> Result<Value, LiveError> {
         "denied" => refused("the user denied it"),
         "timed_out" => refused("the user did not answer in 2 minutes"),
         "stopped" => refused("the user stopped AI control"),
+        "cancelled" => refused("the user cancelled it"),
         state => {
             let note = match (state, job.action.as_str()) {
-                ("running", _) => "waiting for the user in the file window (they may have cancelled it)",
+                ("running", _) => "waiting for the user in the file window",
                 ("done", "export_svg") => "the SVG export panel is open; the user picks where to save",
                 ("done", "new" | "open") => "another project is open: read status again for its doc token",
                 _ => "",
@@ -986,6 +997,14 @@ mod tests {
         assert_eq!(file_status(&app.borrow()).unwrap()["state"], "running");
         file_io_done(true);
         assert_eq!(file_status(&app.borrow()).unwrap()["state"], "done");
+        file_cancelled();
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "done", "only a running job is cancelled");
+
+        file_request(&ui, &app, "open").unwrap();
+        on_confirm(&ui, &app, &models, true);
+        file_cancelled();
+        let cancelled = file_status(&app.borrow()).unwrap_err();
+        assert!(cancelled.code == ErrorCode::Refused && cancelled.message.contains("cancelled"), "{cancelled:?}");
 
         assert_eq!(file_request(&ui, &app, "export_pdf").unwrap_err().code, ErrorCode::Refused);
         assert_eq!(file_request(&ui, &app, "delete").unwrap_err().code, ErrorCode::BadRequest);

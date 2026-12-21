@@ -177,4 +177,16 @@ mod tests {
         assert_eq!(zones(&doc)[n].shape, round);
         assert!(set_zone(&doc, pid, n, Some(ZoneShape::Circle { center: DVec2::ZERO, radius: 0.0 }), None).is_none());
     }
+
+    /// A zone drag keeps agent writes out until it ends, so they can't join its undo step.
+    #[test]
+    fn zone_drag_makes_agent_writes_wait() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let pid = app.borrow().session.doc.platforms[0].id;
+        let rect = ZoneShape::Rect { center: DVec2::new(50.0, 25.0), size: DVec2::new(100.0, 50.0) };
+        on_changed(&ui, &app, &models, pid, 0, rect, false);
+        assert!(crate::agent::is_busy(&app.borrow(), false), "busy mid-drag");
+        on_changed(&ui, &app, &models, pid, 0, rect, true);
+        assert!(!crate::agent::is_busy(&app.borrow(), false), "free after the drag");
+    }
 }
