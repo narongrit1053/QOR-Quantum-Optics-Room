@@ -106,10 +106,8 @@ pub(crate) fn obb_overlap(a: &Obb, b: &Obb) -> bool {
     true
 }
 
-/// Separating-axis test between two triangles in render space. Each must pierce the other's plane
-/// by more than `COLLIDE_TOL`, so touching or skimming triangles do not collide; the edge axes only
-/// need a real crossing (a depth there would rule out every facet thinner than the tolerance, so
-/// fine CAD meshes could never collide).
+/// Exact separating-axis test between two triangles in render space; touching counts as separated.
+/// The contact tolerance lives in `eroded`, not here.
 pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
     let ua = [a[1] - a[0], a[2] - a[1], a[0] - a[2]].map(Vec3::normalize_or_zero);
     let ub = [b[1] - b[0], b[2] - b[1], b[0] - b[2]].map(Vec3::normalize_or_zero);
@@ -119,7 +117,7 @@ pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
         return false;
     }
 
-    let separated_by = |axis: Vec3, tol: f32| -> bool {
+    let separated = |axis: Vec3| -> bool {
         let len_sq = axis.length_squared();
         if len_sq < 1e-10 {
             return false;
@@ -137,11 +135,10 @@ pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
             min_b = min_b.min(p);
             max_b = max_b.max(p);
         }
-        (min_b - max_a).max(min_a - max_b) >= -tol
+        (min_b - max_a).max(min_a - max_b) >= 0.0
     };
-    let separated = |axis: Vec3| separated_by(axis, 0.0);
 
-    if separated_by(na, COLLIDE_TOL) || separated_by(nb, COLLIDE_TOL) {
+    if separated(na) || separated(nb) {
         return false;
     }
     for i in 0..3 {
@@ -163,6 +160,15 @@ pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
 
 type WorldTri = ([Vec3; 3], Vec3, Vec3);
 
+/// A world triangle moved inward by half `COLLIDE_TOL` along its face normal (glTF CCW = outward),
+/// with its box. Two eroded surfaces only cross when the parts overlap by more than about the
+/// tolerance, whatever the facet size; a flipped winding only errs toward reporting.
+fn eroded(v: [Vec3; 3]) -> WorldTri {
+    let inward = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero() * (COLLIDE_TOL / 2.0);
+    let v = v.map(|p| p - inward);
+    (v, v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]))
+}
+
 fn piece_triangles(mesh: &Mesh, global: &GlobalTransform) -> Option<Vec<WorldTri>> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return None;
@@ -173,7 +179,7 @@ fn piece_triangles(mesh: &Mesh, global: &GlobalTransform) -> Option<Vec<WorldTri
     let verts: Vec<Vec3> = raw.iter().map(|&p| global.transform_point(Vec3::from(p))).collect();
     let push_tri = |out: &mut Vec<WorldTri>, i0: usize, i1: usize, i2: usize| {
         if let (Some(&v0), Some(&v1), Some(&v2)) = (verts.get(i0), verts.get(i1), verts.get(i2)) {
-            out.push(([v0, v1, v2], v0.min(v1).min(v2), v0.max(v1).max(v2)));
+            out.push(eroded([v0, v1, v2]));
         }
     };
     let mut tris = Vec::new();
@@ -212,7 +218,9 @@ fn meshes_collide(
     wmin_b: Vec3,
     wmax_b: Vec3,
 ) -> bool {
-    let (lo, hi) = (wmin_a.max(wmin_b), wmax_a.min(wmax_b));
+    // Padded by the erosion, so a triangle moved out of its piece box (flipped winding) is kept.
+    let pad = Vec3::splat(COLLIDE_TOL / 2.0);
+    let (lo, hi) = (wmin_a.max(wmin_b) - pad, wmax_a.min(wmax_b) + pad);
     if lo.cmpgt(hi).any() {
         return false;
     }
@@ -386,7 +394,7 @@ mod tests {
         // Touching along the X edge.
         let touch = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.02, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.02)];
         assert!(!tri_tri_intersect(a, touch));
-        // Overlapping by 0.1 mm across the edge (below the 0.5 mm penetration threshold).
+        // Reaching 0.1 mm past the edge, but below the plane: no crossing.
         let skim = [
             Vec3::new(0.0, 0.1 * MM, -0.01),
             Vec3::new(0.02, 0.1 * MM, -0.01),
@@ -395,8 +403,18 @@ mod tests {
         assert!(!tri_tri_intersect(a, skim));
     }
 
+    /// A fixture triangle, eroded like a loaded mesh (CCW seen from outside).
     fn tri(v: [Vec3; 3]) -> WorldTri {
-        (v, v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]))
+        eroded(v)
+    }
+
+    /// A quad p0 p1 p2 p3 as two triangles, flipped when `out` is false.
+    fn quad(out_tris: &mut Vec<WorldTri>, [p0, p1, p2, p3]: [Vec3; 4], out: bool) {
+        if out {
+            out_tris.extend([tri([p0, p1, p2]), tri([p0, p2, p3])]);
+        } else {
+            out_tris.extend([tri([p0, p2, p1]), tri([p0, p3, p2])]);
+        }
     }
 
     /// A point at radius `r` mm, angle `k / n` turns, height `z` mm (render metres, axis Z).
@@ -405,18 +423,54 @@ mod tests {
         Vec3::new(r * a.cos(), r * a.sin(), z) * MM
     }
 
-    /// A clamp lip: a tube from `r_in` to `r_out` between z0 and z1, `n` segments, all four faces.
+    /// A clamp lip: a tube from `r_in` to `r_out` between z0 and z1, `n` segments, all four faces
+    /// wound outward (inner wall faces the axis, top cap +Z, bottom cap -Z).
     fn tube(r_in: f32, r_out: f32, z0: f32, z1: f32, n: usize) -> Vec<WorldTri> {
         let mut out = Vec::new();
         for k in 0..n {
-            for (ra, rb, za, zb) in [(r_in, r_in, z0, z1), (r_out, r_out, z0, z1), (r_in, r_out, z1, z1), (r_in, r_out, z0, z0)] {
-                let (p0, p1) = (at(ra, k, n, za), at(ra, k + 1, n, za));
-                let (p2, p3) = (at(rb, k + 1, n, zb), at(rb, k, n, zb));
-                out.push(tri([p0, p1, p2]));
-                out.push(tri([p0, p2, p3]));
+            for (ra, rb, za, zb, outward) in
+                [(r_in, r_in, z0, z1, false), (r_out, r_out, z0, z1, true), (r_in, r_out, z1, z1, false), (r_in, r_out, z0, z0, true)]
+            {
+                quad(&mut out, [at(ra, k, n, za), at(ra, k + 1, n, za), at(rb, k + 1, n, zb), at(rb, k, n, zb)], outward);
             }
         }
         out
+    }
+
+    /// A closed disc (BE1/M base): radius `r` mm, z 0 to 10 mm, `n` segments, centre `cx` mm on X.
+    fn disc(cx: f32, r: f32, n: usize) -> Vec<WorldTri> {
+        let shift = Vec3::new(cx, 0.0, 0.0) * MM;
+        let p = |k: usize, z: f32| at(r, k, n, z) + shift;
+        let (bottom, top) = (shift, shift + Vec3::new(0.0, 0.0, 10.0) * MM);
+        let mut out = Vec::new();
+        for k in 0..n {
+            quad(&mut out, [p(k, 0.0), p(k + 1, 0.0), p(k + 1, 10.0), p(k, 10.0)], true);
+            out.push(tri([top, p(k, 10.0), p(k + 1, 10.0)]));
+            out.push(tri([bottom, p(k + 1, 0.0), p(k, 0.0)]));
+        }
+        out
+    }
+
+    /// Two same-height Ø31.8 discs `apart` mm apart (centre to centre), checked against all pairs.
+    fn discs_collide(apart: f32) -> bool {
+        let (a, b) = (disc(0.0, 15.9, 126), disc(apart, 15.9, 126));
+        let ((la, ha), (lb, hb)) = (bounds(&a), bounds(&b));
+        let hit = meshes_collide(&a, la, ha, &b, lb, hb);
+        let brute = a.iter().any(|(p, pmin, pmax)| b.iter().any(|(q, qmin, qmax)| aabb_overlap(*pmin, *pmax, *qmin, *qmax) && tri_tri_intersect(*p, *q)));
+        assert_eq!(hit, brute, "sweep and all-pairs disagree at {apart} mm apart");
+        hit
+    }
+
+    #[test]
+    fn overlapping_same_height_bases_collide() {
+        assert!(discs_collide(25.0));
+        assert!(discs_collide(10.0));
+    }
+
+    #[test]
+    fn touching_or_apart_same_height_bases_are_clear() {
+        assert!(!discs_collide(31.8));
+        assert!(!discs_collide(32.5));
     }
 
     /// A post body: the side of a cylinder from z 0 to 50 mm in 10 mm rings, `n` segments.
@@ -425,9 +479,7 @@ mod tests {
         for ring in 0..5 {
             let (z0, z1) = (ring as f32 * 10.0, ring as f32 * 10.0 + 10.0);
             for k in 0..n {
-                let (p0, p1, p2, p3) = (at(r, k, n, z0), at(r, k + 1, n, z0), at(r, k + 1, n, z1), at(r, k, n, z1));
-                out.push(tri([p0, p1, p2]));
-                out.push(tri([p0, p2, p3]));
+                quad(&mut out, [at(r, k, n, z0), at(r, k + 1, n, z0), at(r, k + 1, n, z1), at(r, k, n, z1)], true);
             }
         }
         out
