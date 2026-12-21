@@ -147,7 +147,7 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
                 return Err(err(ErrorCode::Refused, format!("node {} is locked", n.name)));
             }
             if n.attach != Attach::Free {
-                return Err(err(ErrorCode::Refused, format!("node {} is attached; detach it first", n.name)));
+                return Err(err(ErrorCode::Refused, format!("node {} is attached; use detach first", n.name)));
             }
             let command = Command::SetPlacement {
                 id: n.id,
@@ -155,6 +155,23 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
                 rotation: rotation.map_or(n.rotation, euler_deg_to_quat),
             };
             (command, format!("Agent: move {}", n.name), Some(SelectionTarget::Node(n.id)))
+        }
+        WriteRequest::Detach { node: id } => {
+            let n = node(ctx, *id)?;
+            if n.locked {
+                return Err(err(ErrorCode::Refused, format!("node {} is locked", n.name)));
+            }
+            if n.parent == Parent::Room && n.attach == Attach::Free {
+                return Err(err(ErrorCode::Refused, format!("node {} is already free in the room", n.name)));
+            }
+            // The room-frame pose: the pose in its root frame, turned and moved by the platform.
+            let (position, rotation) = ctx.doc.node_pose(n.id).ok_or_else(|| err(ErrorCode::Refused, "the node has a broken parent chain"))?;
+            let (position, rotation) = match ctx.doc.root_platform(n.id).and_then(|p| ctx.doc.platform_pose(p)) {
+                Some((origin, angle)) => (origin + DQuat::from_rotation_z(angle) * position, DQuat::from_rotation_z(angle) * rotation),
+                None => (position, rotation),
+            };
+            let command = Command::SetAttach { id: n.id, parent: Parent::Room, attach: Attach::Free, position, rotation };
+            (command, format!("Agent: detach {}", n.name), Some(SelectionTarget::Node(n.id)))
         }
         WriteRequest::Rename { node: id, name } => {
             let n = node(ctx, *id)?;
@@ -428,6 +445,12 @@ fn place(args: &PlaceArgs, ctx: &Ctx) -> Result<(Command, String, Option<Selecti
             let (position, rotation) = lab_mates::mate_pose(&pc.frame, &cc.frame, slide, twist);
             let attach = Attach::Mate { self_conn: conn.clone(), parent_conn: parent_conn.clone(), slide, twist };
             (Parent::Node(parent.id), attach, position, rotation)
+        }
+        // As an off-grid drop on the platform in the GUI: seated on the top, attached to the platform.
+        PlaceAt::Platform { platform, position } => {
+            let p = platform_of(ctx, *platform)?;
+            let (position, rotation) = lab_mates::seat_pose(def, DVec2::from(*position), args.rotate_z.unwrap_or(0.0).to_radians());
+            (Parent::Platform(p.id), Attach::Free, position, rotation)
         }
         PlaceAt::Free { parent, position, rotation } => {
             let parent = match parent {
@@ -994,7 +1017,70 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         w.run(place_hole("generic:riser", "C14", w.table)).unwrap().command.apply(&mut w.doc).unwrap();
         let e = w.run(WriteRequest::Move { node: id, position: Some([0.0; 3]), rotation: None }).err().unwrap();
         assert_eq!(e.code, ErrorCode::Refused);
-        assert_eq!(e.message, "node Riser block is attached; detach it first");
+        assert_eq!(e.message, "node Riser block is attached; use detach first");
+    }
+
+    /// A turned, moved table: platform-local [x,y] lands at origin + R·[x,y] in the room, on the top.
+    fn turned_table(w: &mut World) {
+        let mut p = w.doc.platform(w.table).unwrap().clone();
+        p.position += DVec2::new(300.0, -200.0);
+        p.rotation_z = 0.5;
+        Command::UpdatePlatform { platform: Box::new(p) }.apply(&mut w.doc).unwrap();
+    }
+
+    #[test]
+    fn place_on_platform_uses_platform_local_mm() {
+        let mut w = World::new();
+        turned_table(&mut w);
+        let req = |rotate_z| {
+            WriteRequest::Place(PlaceArgs {
+                part: "generic:riser".into(),
+                at: PlaceAt::Platform { platform: w.table.0, position: [120.0, -40.0] },
+                name: None,
+                rotate_z,
+            })
+        };
+        let r = w.run(req(Some(90.0))).unwrap();
+        let Command::AddNode { node, .. } = r.command.clone() else { panic!("{:?}", r.command) };
+        assert_eq!((node.parent, node.attach.clone()), (Parent::Platform(w.table), Attach::Free));
+        let def = w.catalog.get("generic:riser").unwrap();
+        let (seat, turn) = lab_mates::seat_pose(def, DVec2::new(120.0, -40.0), std::f64::consts::FRAC_PI_2);
+        assert!((node.position - seat).length() < 1e-9 && node.rotation.angle_between(turn) < 1e-9);
+        let id = node.id;
+        r.command.apply(&mut w.doc).unwrap();
+        let (origin, angle) = w.doc.platform_pose(w.table).unwrap();
+        let want = origin + DQuat::from_rotation_z(angle) * seat;
+        assert!((w.doc.node_room_pos(id).unwrap() - want).length() < 1e-9);
+        let e = w.run(WriteRequest::Place(PlaceArgs { part: "generic:riser".into(), at: PlaceAt::Platform { platform: 999, position: [0.0; 2] }, name: None, rotate_z: None }));
+        assert_eq!(e.err().unwrap().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn detach_keeps_the_world_pose() {
+        let mut w = World::new();
+        turned_table(&mut w);
+        let id = w.free_id();
+        let mut place = place_hole("generic:riser", "C14", w.table);
+        if let WriteRequest::Place(a) = &mut place {
+            a.rotate_z = Some(30.0);
+        }
+        w.run(place).unwrap().command.apply(&mut w.doc).unwrap();
+        let room_rot = |doc: &Document| {
+            let (_, r) = doc.node_pose(NodeId(id)).unwrap();
+            doc.root_platform(NodeId(id)).and_then(|p| doc.platform_pose(p)).map_or(r, |(_, a)| DQuat::from_rotation_z(a) * r)
+        };
+        let (before, before_rot) = (w.doc.node_room_pos(NodeId(id)).unwrap(), room_rot(&w.doc));
+        let r = w.run(WriteRequest::Detach { node: id }).unwrap();
+        assert_eq!(r.label, "Agent: detach Riser block");
+        r.command.apply(&mut w.doc).unwrap();
+        let n = w.doc.node(NodeId(id)).unwrap();
+        assert_eq!((n.parent, n.attach.clone()), (Parent::Room, Attach::Free));
+        assert!((w.doc.node_room_pos(NodeId(id)).unwrap() - before).length() < 1e-9);
+        // angle_between is acos-limited to ~1e-8 rad for equal rotations.
+        assert!(room_rot(&w.doc).angle_between(before_rot) < 1e-6);
+        // Free now: move works, a second detach is refused.
+        assert!(w.run(WriteRequest::Move { node: id, position: Some([0.0; 3]), rotation: None }).is_ok());
+        assert_eq!(w.run(WriteRequest::Detach { node: id }).err().unwrap().code, ErrorCode::Refused);
     }
 
     #[test]

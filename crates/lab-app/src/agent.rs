@@ -379,6 +379,10 @@ fn on_line(line: String, reply: Sender<String>) {
     }
     match env.request {
         Request::Read(ReadRequest::Snapshot { path, width, height }) => snapshot(&app, path, width, height, reply),
+        Request::Read(ReadRequest::Problems { kind, node }) => {
+            let a = app.borrow();
+            reply.send(answer(&a, problem_rows(&ui, &a, kind.as_deref(), node)));
+        }
         Request::Read(r) => {
             let a = app.borrow();
             let status = StatusInfo {
@@ -444,6 +448,10 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         },
         AppRequest::File { action } => file_request(ui, app, &action),
         AppRequest::FileStatus => file_status(&app.borrow()),
+        AppRequest::Check { kind, node } => {
+            crate::preflight_panel::open(ui, app);
+            problem_rows(ui, &app.borrow(), kind.as_deref(), node)
+        }
         AppRequest::Reload => {
             let skipped = crate::catalog_book::resync(ui);
             let warnings = crate::library::reload_catalog(&mut app.borrow_mut(), models);
@@ -703,6 +711,11 @@ fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModel
             Ok(json!({"path": path, "title": title, "overlay": crate::profile_panel::overlay()}))
         }
     }
+}
+
+/// The Problems panel rows, with the viewport's mesh collisions and mesh-blocked beams.
+fn problem_rows(ui: &AppWindow, a: &AppState, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
+    lab_app::live::read::problems(&crate::preflight_panel::issues(a), crate::preflight_panel::note(ui, a), kind, node)
 }
 
 fn add(ui: &AppWindow, app: &Rc<RefCell<AppState>>, parts: &[String], add: bool) -> Result<Value, LiveError> {

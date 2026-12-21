@@ -356,7 +356,18 @@ export component AppWindow inherits Window {
     in-out property <int> bottom-tab;
     in property <[DockCard]> bottom-cards;
     // The Beam profile tab is taller: the caustic needs the room (at most half the band).
-    out property <length> dock-h: !root.bottom-open || root.focus-mode ? 0px : root.bottom-tab == 0 && root.workspace == 0 ? min(400px, root.area-h / 2) : 230px;
+    out property <length> dock-h: !root.bottom-open || root.focus-mode ? 0px
+        : root.dock-user-h > 0 ? max(120px, min(root.dock-user-h, root.area-h - root.viewbar-h - 120px))
+        : root.bottom-tab == 0 && root.workspace == 0 ? min(400px, root.area-h / 2) : 230px;
+    // Height the user dragged the bottom dock's top edge to (-1: each tab's default).
+    property <length> dock-user-h: -1px;
+    changed dock-h => {
+        // A hidden dock keeps no keys.
+        if (root.dock-h == 0 && EditState.list-focused) {
+            EditState.list-focused = false;
+            EditState.focus-viewport += 1;
+        }
+    }
     in property <[PreflightRow]> preflight-rows;
     in property <string> preflight-note;
     in property <string> profile-title;
@@ -415,6 +426,9 @@ export component AppWindow inherits Window {
     in property <[string]> settings-gpus;
     in property <bool> settings-allow-agents;
     in property <string> settings-agents-result;
+    in property <string> settings-agent-setup;
+    in property <string> settings-agent-mcp;
+    in property <string> settings-agents-status;
     in property <string> app-version;
     callback settings-apply(int, int, int, int, bool);
     // "" ok, else error text (the sheet stays open).
@@ -710,6 +724,11 @@ export component AppWindow inherits Window {
                     root.action("workspace.diagram");
                     return accept;
                 }
+                return reject;
+            }
+            // A focused dock list takes its own arrows, Home, End and Esc.
+            if (EditState.list-focused && (event.text == Key.UpArrow || event.text == Key.DownArrow || event.text == Key.LeftArrow || event.text == Key.RightArrow
+                    || event.text == Key.Home || event.text == Key.End || event.text == Key.Escape)) {
                 return reject;
             }
             // 2D Diagram keys: R / Shift+R turn 90°, F flips, F2 edits the label, Delete hides a
@@ -1102,6 +1121,7 @@ export component AppWindow inherits Window {
             height: root.dock-h;
             visible: root.dock-h > 0;
             tab <=> root.bottom-tab;
+            user-height <=> root.dock-user-h;
             profile-title: root.profile-title;
             profile-color: root.profile-color;
             traces: root.profile-traces;
@@ -1961,6 +1981,9 @@ export component AppWindow inherits Window {
             gpus: root.settings-gpus;
             allow-agents: root.settings-allow-agents;
             agents-result: root.settings-agents-result;
+            agent-setup: root.settings-agent-setup;
+            agent-mcp: root.settings-agent-mcp;
+            agents-status: root.settings-agents-status;
             in-use: root.gpu;
             version: root.app-version;
             update-version: root.update-version;

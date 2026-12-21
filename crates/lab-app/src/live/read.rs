@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use super::features::node_features;
 use crate::beam_paths;
+use crate::preflight::{Issue, Kind};
 use super::protocol::{ErrorCode, LiveError, ReadRequest};
 use super::resolve::{quat_to_euler_deg, Ctx};
 
@@ -163,6 +164,8 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .collect(),
         ),
         ReadRequest::Snapshot { .. } => return Err(err(ErrorCode::BadRequest, "snapshot is handled by the app")),
+        // Mesh collisions live in the viewport, so the app answers with `problems`.
+        ReadRequest::Problems { .. } => return Err(err(ErrorCode::BadRequest, "problems is handled by the app")),
         ReadRequest::Measure { a, b } => {
             let (a, b) = (end(ctx, a)?, end(ctx, b)?);
             let d = b - a;
@@ -192,6 +195,34 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .collect(),
         ),
     })
+}
+
+/// The Problems panel `rows` (in its order) as JSON, only `kind` (a [`Kind::key`]) and/or the rows
+/// involving `node` when given; `note` is the panel's footer note (beams hidden or stale).
+pub fn problems(rows: &[Issue], note: &str, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
+    if let Some(k) = kind
+        && !Kind::ALL.iter().any(|x| x.key() == k)
+    {
+        let keys: Vec<&str> = Kind::ALL.iter().map(|x| x.key()).collect();
+        return Err(err(ErrorCode::BadRequest, format!("unknown kind '{k}', expected one of {}", keys.join(", "))));
+    }
+    let rows: Vec<Value> = rows
+        .iter()
+        .filter(|i| kind.is_none_or(|k| i.kind.key() == k))
+        .filter(|i| node.is_none_or(|n| i.nodes.contains(&NodeId(n))))
+        .map(|i| {
+            let mut v = json!({
+                "kind": i.kind.key(), "label": i.kind.label(),
+                "severity": if i.kind.is_note() { "note" } else { "problem" },
+                "message": i.message, "nodes": i.nodes.iter().map(|n| n.0).collect::<Vec<_>>(),
+            });
+            if let Some(p) = i.point {
+                v["point"] = json!([p.x, p.y, p.z]);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({"rows": rows, "note": note}))
 }
 
 /// Zone `i` as the agent numbers it (1 = first), platform-local mm.
@@ -600,6 +631,48 @@ mod tests {
         let presets = w.read(ReadRequest::Presets).unwrap();
         assert!(presets.as_array().unwrap().len() > 2 && presets[0]["preset"].is_string());
         assert!(w.read(ReadRequest::Platforms).unwrap()[0]["zones"].is_array());
+    }
+
+    /// The demo with a mesh collision between its first two parts, checked as the panel does.
+    fn problem_rows(w: &World) -> (Vec<Issue>, NodeId, NodeId) {
+        let (a, b) = (w.doc.nodes[0].id, w.doc.nodes[1].id);
+        let mut rows = crate::preflight::check_cached(&w.doc, &|p| w.catalog.get(p).cloned(), Some(&w.trace), &[(a, b)]);
+        rows.sort_by_key(|i| i.kind.is_note());
+        (rows, a, b)
+    }
+
+    #[test]
+    fn problems_shape_and_collision_pair() {
+        let w = traced();
+        let (rows, a, b) = problem_rows(&w);
+        let v = problems(&rows, "n", None, None).unwrap();
+        assert_eq!(v["note"], "n");
+        let out = v["rows"].as_array().unwrap();
+        assert_eq!(out.len(), rows.len());
+        let c = out.iter().find(|r| r["kind"] == "collision").expect("collision row");
+        assert_eq!(c["nodes"], json!([a.0, b.0]));
+        assert_eq!((c["label"].as_str(), c["severity"].as_str()), (Some("Collision"), Some("problem")));
+        assert!(c["message"].as_str().unwrap().contains("collides with"));
+        assert!(c.get("point").is_none());
+        for r in out {
+            assert_eq!(r["severity"] == "note", r["kind"] == "unattached", "{r}");
+        }
+    }
+
+    #[test]
+    fn problems_filters_by_kind_and_node() {
+        let w = traced();
+        let (rows, a, b) = problem_rows(&w);
+        let only = problems(&rows, "", Some("collision"), None).unwrap();
+        assert_eq!(only["rows"].as_array().unwrap().len(), 1);
+        let by_node = problems(&rows, "", None, Some(b.0)).unwrap();
+        let by_node = by_node["rows"].as_array().unwrap();
+        assert!(!by_node.is_empty());
+        assert!(by_node.iter().all(|r| r["nodes"].as_array().unwrap().contains(&json!(b.0))), "{by_node:?}");
+        let both = problems(&rows, "", Some("collision"), Some(a.0)).unwrap();
+        assert_eq!(both["rows"][0]["nodes"], json!([a.0, b.0]));
+        assert!(problems(&rows, "", None, Some(9999)).unwrap()["rows"].as_array().unwrap().is_empty());
+        assert_eq!(problems(&rows, "", Some("crash"), None).unwrap_err().code, ErrorCode::BadRequest);
     }
 
     #[test]

@@ -426,10 +426,62 @@ pub fn snippet(exe: &Path) -> String {
     json_text(m)
 }
 
+/// Settings' "Copy setup for AI agent": everything an agent needs to drive LabSetup, ready to paste.
+pub fn setup_text(exe: &Path) -> String {
+    let exe = exe.display();
+    format!(
+        "LabSetup can be driven by an AI agent while it runs with 'Allow AI agents' On in Settings.\n\n\
+labsetup-cli: {exe}\n\n\
+MCP server (stdio), for your agent's MCP config:\n{mcp}\n\
+Or use the CLI: \"{exe}\" live status   (all commands: \"{exe}\" live --help)\n\
+To register LabSetup with every coding agent found on this PC: \"{exe}\" agents install\n\n\
+Rules:\n{rules}\n",
+        mcp = json!({"mcpServers": {NAME: entry(Format::McpServers, &exe.to_string())}}),
+        rules = crate::live::tools::RULES,
+    )
+}
+
+/// Settings' status line, from [`status`] rows: who has LabSetup registered and who doesn't yet.
+pub fn status_line(rows: &[(&str, String)]) -> String {
+    let names = |f: &dyn Fn(&str) -> bool| rows.iter().filter(|(_, s)| f(s)).map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
+    let (set, not) = (names(&|s| s == "set"), names(&|s| s != "set" && s != "not found"));
+    match (set.is_empty(), not.is_empty()) {
+        (true, true) => "No coding-agent CLI found on this PC.".into(),
+        (false, true) => format!("Registered with: {set}."),
+        (true, false) => format!("Not registered yet with: {not}."),
+        (false, false) => format!("Registered with: {set}. Not yet: {not}."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn setup_text_has_path_mcp_config_rules_and_install() {
+        let t = setup_text(Path::new(EXE));
+        assert!(t.contains(&format!("labsetup-cli: {EXE}")), "{t}");
+        let mcp = t.lines().find(|l| l.starts_with("{\"mcpServers\"")).expect("one-line MCP config");
+        assert_eq!(j(mcp), json!({"mcpServers": {"labsetup": {"command": EXE, "args": ["mcp"]}}}));
+        assert!(t.contains(crate::live::tools::RULES));
+        for rule in ["`status` first", "--doc", "--pid", "mm and degrees", "Measure the beam", "`problems`", "`check`"] {
+            assert!(t.contains(rule), "missing {rule}");
+        }
+        assert!(t.contains(&format!("\"{EXE}\" agents install")));
+    }
+
+    #[test]
+    fn status_line_names_registered_and_missing_agents() {
+        let row = |n, s: &str| (n, s.to_string());
+        assert_eq!(status_line(&[row("Cursor", "not found")]), "No coding-agent CLI found on this PC.");
+        assert_eq!(status_line(&[row("Claude Code", "set"), row("Cursor", "not found")]), "Registered with: Claude Code.");
+        assert_eq!(status_line(&[row("Codex CLI", "not set")]), "Not registered yet with: Codex CLI.");
+        assert_eq!(
+            status_line(&[row("Claude Code", "set"), row("Codex CLI", "stale: D:\\x"), row("VS Code", "set")]),
+            "Registered with: Claude Code, VS Code. Not yet: Codex CLI."
+        );
+    }
     use std::path::{Path, PathBuf};
 
     const EXE: &str = r"C:\Program Files\LabSetup\labsetup-cli.exe";

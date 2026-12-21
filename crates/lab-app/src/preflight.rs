@@ -24,6 +24,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Kind; 7] =
+        [Kind::Blocked, Kind::Clipped, Kind::Collision, Kind::Unattached, Kind::OffTable, Kind::BackReflection, Kind::HeightChange];
+
+    /// Stable snake_case name for the live `problems` reply and its `kind` filter.
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Blocked => "blocked",
+            Kind::Clipped => "clipped",
+            Kind::Collision => "collision",
+            Kind::Unattached => "unattached",
+            Kind::OffTable => "off_table",
+            Kind::BackReflection => "back_reflection",
+            Kind::HeightChange => "height_change",
+        }
+    }
+
     /// A note, not a fault: it never fails `validate --physics`. Hand-placed parts are normal.
     pub fn is_note(self) -> bool {
         self == Kind::Unattached

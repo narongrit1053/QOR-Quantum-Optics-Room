@@ -19,6 +19,10 @@ export component SettingsSheet inherits Rectangle {
     in property <[string]> gpus;
     in property <bool> allow-agents;
     in property <string> agents-result;
+    // "Copy setup for AI agent" text, the MCP config JSON, and who has LabSetup registered.
+    in property <string> agent-setup;
+    in property <string> agent-mcp;
+    in property <string> agents-status;
     // "<adapter> · <backend> · …" from the viewport's Ready event.
     in property <string> in-use;
     in property <string> version;
@@ -34,6 +38,17 @@ export component SettingsSheet inherits Rectangle {
     property <int> g;
     property <bool> ag;
     property <bool> changed-any: q != quality || m != msaa || s != shadows || g != gpu;
+    // What the last copy button put on the clipboard, "" until one is pressed.
+    property <string> copied;
+
+    // Puts `text` on the system clipboard through a hidden field (Slint has no clipboard API).
+    function copy-text(text: string, what: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+        root.copied = what;
+    }
 
     background: root.open ? Theme.scrim : transparent;
     animate background { duration: 200ms; easing: ease-out; }
@@ -45,6 +60,7 @@ export component SettingsSheet inherits Rectangle {
             s = shadows;
             g = gpu;
             ag = allow-agents;
+            copied = "";
             keys.focus();
         }
     }
@@ -86,6 +102,12 @@ export component SettingsSheet inherits Rectangle {
             drop-shadow-color: Theme.shadow-strong;
 
             TouchArea { }
+
+            clip := TextInput {
+                visible: false;
+                read-only: true;
+                single-line: false;
+            }
 
             layout := VerticalLayout {
                 padding: 20px;
@@ -147,6 +169,22 @@ export component SettingsSheet inherits Rectangle {
                     }
                 }
                 if root.agents-result != "": Label { text: root.agents-result; wrap: word-wrap; }
+                Label { text: root.agents-status; wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    PillButton {
+                        label: "Copy setup for AI agent";
+                        enabled: root.open && root.agent-setup != "";
+                        clicked => { root.copy-text(root.agent-setup, "Setup copied: paste it into your AI agent."); }
+                    }
+                    PillButton {
+                        label: "Copy MCP config (JSON)";
+                        enabled: root.open && root.agent-mcp != "";
+                        clicked => { root.copy-text(root.agent-mcp, "MCP config copied."); }
+                    }
+                }
+                if root.copied != "": Label { text: root.copied; }
                 Text { text: "Updates"; color: Theme.text; font-size: Theme.font-body; font-weight: 700; }
                 HorizontalLayout {
                     spacing: 8px;

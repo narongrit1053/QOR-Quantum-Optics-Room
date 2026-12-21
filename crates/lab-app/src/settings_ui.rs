@@ -58,24 +58,47 @@ pub fn open(ui: &AppWindow, app: &AppState) {
     ui.set_settings_allow_agents(s.allow_agents);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_settings_agents_result("".into());
+    agents_setup(ui);
     ui.set_settings_open(true);
+}
+
+/// The `labsetup-cli.exe` next to the running LabSetup, if it is there.
+fn cli_path() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().map(|e| e.with_file_name("labsetup-cli.exe")).filter(|c| c.is_file())
+}
+
+const NO_CLI: &str = "labsetup-cli.exe wasn't found next to LabSetup; reinstall LabSetup.";
+
+/// The AI agents section's copy texts and registration status (as `labsetup-cli agents status`).
+fn agents_setup(ui: &AppWindow) {
+    let (setup, mcp, status) = match cli_path() {
+        Some(cli) => {
+            let (home, appdata, local) = lab_app::agents::home_dirs();
+            let rows = lab_app::agents::status(&cli, &lab_app::agents::known_agents(&home, &appdata, &local));
+            (lab_app::agents::setup_text(&cli), lab_app::agents::snippet(&cli), lab_app::agents::status_line(&rows))
+        }
+        None => (String::new(), String::new(), NO_CLI.into()),
+    };
+    ui.set_settings_agent_setup(setup.into());
+    ui.set_settings_agent_mcp(mcp.into());
+    ui.set_settings_agents_status(status.into());
 }
 
 /// Registers the sibling `labsetup-cli.exe` with every agent CLI found and shows the result in
 /// Settings (opening it when run from the command palette).
 pub fn connect_agents(ui: &AppWindow, app: &AppState) {
-    let cli = std::env::current_exe().map(|e| e.with_file_name("labsetup-cli.exe"));
-    let text = match cli {
-        Ok(cli) if cli.is_file() => {
+    let text = match cli_path() {
+        Some(cli) => {
             let (home, appdata, local) = lab_app::agents::home_dirs();
             let results = lab_app::agents::install(&cli, &lab_app::agents::known_agents(&home, &appdata, &local));
             lab_app::agents::summary(&results, app.settings.allow_agents)
         }
-        _ => "labsetup-cli.exe wasn't found next to LabSetup; reinstall LabSetup.".into(),
+        None => NO_CLI.into(),
     };
     if !ui.get_settings_open() {
         open(ui, app);
     }
+    agents_setup(ui);
     ui.set_settings_agents_result(text.into());
 }
 
