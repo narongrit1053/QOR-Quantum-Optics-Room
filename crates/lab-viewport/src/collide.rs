@@ -15,8 +15,6 @@ use crate::{CatalogRes, FrameRequest, ViewportEvent};
 
 /// Half-millimetre penetration tolerance (render metres) so parts that merely touch do not collide.
 const COLLIDE_TOL: f32 = 0.5 * MM;
-/// Max filtered triangle-pair tests per piece pair before falling back to the OBB result.
-const TRI_PAIR_BUDGET: usize = 200_000;
 
 /// Pairs of colliding part node ids, sorted and deduped with `a < b`.
 #[derive(Resource, Default, PartialEq)]
@@ -108,8 +106,10 @@ pub(crate) fn obb_overlap(a: &Obb, b: &Obb) -> bool {
     true
 }
 
-/// Separating-axis test between two triangles in render space.
-/// Requires `> 0.5 * MM` penetration along every axis so touching/skimming triangles do not collide.
+/// Separating-axis test between two triangles in render space. Each must pierce the other's plane
+/// by more than `COLLIDE_TOL`, so touching or skimming triangles do not collide; the edge axes only
+/// need a real crossing (a depth there would rule out every facet thinner than the tolerance, so
+/// fine CAD meshes could never collide).
 pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
     let ua = [a[1] - a[0], a[2] - a[1], a[0] - a[2]].map(Vec3::normalize_or_zero);
     let ub = [b[1] - b[0], b[2] - b[1], b[0] - b[2]].map(Vec3::normalize_or_zero);
@@ -119,7 +119,7 @@ pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
         return false;
     }
 
-    let separated = |axis: Vec3| -> bool {
+    let separated_by = |axis: Vec3, tol: f32| -> bool {
         let len_sq = axis.length_squared();
         if len_sq < 1e-10 {
             return false;
@@ -137,10 +137,11 @@ pub(crate) fn tri_tri_intersect(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
             min_b = min_b.min(p);
             max_b = max_b.max(p);
         }
-        (min_b - max_a).max(min_a - max_b) >= -COLLIDE_TOL
+        (min_b - max_a).max(min_a - max_b) >= -tol
     };
+    let separated = |axis: Vec3| separated_by(axis, 0.0);
 
-    if separated(na) || separated(nb) {
+    if separated_by(na, COLLIDE_TOL) || separated_by(nb, COLLIDE_TOL) {
         return false;
     }
     for i in 0..3 {
@@ -200,6 +201,9 @@ fn piece_triangles(mesh: &Mesh, global: &GlobalTransform) -> Option<Vec<WorldTri
     Some(tris)
 }
 
+/// Narrow phase: only triangles inside the overlap of the two pieces' boxes, paired by
+/// sweep-and-prune along that region's longest axis, each pair then box-checked and SAT-tested.
+/// High-poly CAD meshes are tested in full; nothing is assumed to collide.
 fn meshes_collide(
     tris_a: &[WorldTri],
     wmin_a: Vec3,
@@ -208,15 +212,24 @@ fn meshes_collide(
     wmin_b: Vec3,
     wmax_b: Vec3,
 ) -> bool {
-    let cand_a: Vec<_> = tris_a.iter().filter(|(_, tmin, tmax)| aabb_overlap(*tmin, *tmax, wmin_b, wmax_b)).collect();
-    let cand_b: Vec<_> = tris_b.iter().filter(|(_, tmin, tmax)| aabb_overlap(*tmin, *tmax, wmin_a, wmax_a)).collect();
-    // shortcut: cap narrow-phase triangle pair tests at 200_000 per piece pair and fall back to OBB;
-    // add a per-mesh BVH/grid when high-poly CAD imports hit this.
-    if cand_a.len().saturating_mul(cand_b.len()) > TRI_PAIR_BUDGET {
-        return true;
+    let (lo, hi) = (wmin_a.max(wmin_b), wmax_a.min(wmax_b));
+    if lo.cmpgt(hi).any() {
+        return false;
     }
+    let ext = hi - lo;
+    let axis = if ext.x >= ext.y && ext.x >= ext.z { 0 } else if ext.y >= ext.z { 1 } else { 2 };
+    fn near(tris: &[WorldTri], lo: Vec3, hi: Vec3, axis: usize) -> Vec<&WorldTri> {
+        let mut v: Vec<_> = tris.iter().filter(|(_, tmin, tmax)| aabb_overlap(*tmin, *tmax, lo, hi)).collect();
+        v.sort_by(|p, q| p.1[axis].total_cmp(&q.1[axis]));
+        v
+    }
+    let (cand_a, cand_b) = (near(tris_a, lo, hi, axis), near(tris_b, lo, hi, axis));
+    // A B triangle can only reach back `longest` below its own min along the axis.
+    let longest = cand_b.iter().map(|(_, tmin, tmax)| tmax[axis] - tmin[axis]).fold(0.0f32, f32::max);
     for &(ta, min_ta, max_ta) in &cand_a {
-        for &(tb, min_tb, max_tb) in &cand_b {
+        let start = cand_b.partition_point(|(_, tmin, _)| tmin[axis] < min_ta[axis] - longest);
+        let end = cand_b.partition_point(|(_, tmin, _)| tmin[axis] <= max_ta[axis]);
+        for &(tb, min_tb, max_tb) in &cand_b[start..end.max(start)] {
             if aabb_overlap(*min_ta, *max_ta, *min_tb, *max_tb) && tri_tri_intersect(*ta, *tb) {
                 return true;
             }
@@ -380,6 +393,84 @@ mod tests {
             Vec3::new(0.0, -0.02, 0.01),
         ];
         assert!(!tri_tri_intersect(a, skim));
+    }
+
+    fn tri(v: [Vec3; 3]) -> WorldTri {
+        (v, v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]))
+    }
+
+    /// A point at radius `r` mm, angle `k / n` turns, height `z` mm (render metres, axis Z).
+    fn at(r: f32, k: usize, n: usize, z: f32) -> Vec3 {
+        let a = std::f32::consts::TAU * k as f32 / n as f32;
+        Vec3::new(r * a.cos(), r * a.sin(), z) * MM
+    }
+
+    /// A clamp lip: a tube from `r_in` to `r_out` between z0 and z1, `n` segments, all four faces.
+    fn tube(r_in: f32, r_out: f32, z0: f32, z1: f32, n: usize) -> Vec<WorldTri> {
+        let mut out = Vec::new();
+        for k in 0..n {
+            for (ra, rb, za, zb) in [(r_in, r_in, z0, z1), (r_out, r_out, z0, z1), (r_in, r_out, z1, z1), (r_in, r_out, z0, z0)] {
+                let (p0, p1) = (at(ra, k, n, za), at(ra, k + 1, n, za));
+                let (p2, p3) = (at(rb, k + 1, n, zb), at(rb, k, n, zb));
+                out.push(tri([p0, p1, p2]));
+                out.push(tri([p0, p2, p3]));
+            }
+        }
+        out
+    }
+
+    /// A post body: the side of a cylinder from z 0 to 50 mm in 10 mm rings, `n` segments.
+    fn cylinder(r: f32, n: usize) -> Vec<WorldTri> {
+        let mut out = Vec::new();
+        for ring in 0..5 {
+            let (z0, z1) = (ring as f32 * 10.0, ring as f32 * 10.0 + 10.0);
+            for k in 0..n {
+                let (p0, p1, p2, p3) = (at(r, k, n, z0), at(r, k + 1, n, z0), at(r, k + 1, n, z1), at(r, k, n, z1));
+                out.push(tri([p0, p1, p2]));
+                out.push(tri([p0, p2, p3]));
+            }
+        }
+        out
+    }
+
+    fn bounds(t: &[WorldTri]) -> (Vec3, Vec3) {
+        t.iter().fold((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)), |(lo, hi), (_, a, b)| (lo.min(*a), hi.max(*b)))
+    }
+
+    /// The CF125C/M lip (inner r 12.953, ~1° facets) around a 126-facet body: `body_r` 12.946 is a
+    /// 0.007 mm snug fit (no collision), 13.5 a 0.55 mm overlap (collision). Both are far past the
+    /// old 200k pair budget that called every such pair a collision without testing it.
+    fn clamp_fit(body_r: f32) -> bool {
+        let lip = tube(12.953, 16.13, 8.1, 15.75, 360);
+        let body = cylinder(body_r, 126);
+        let ((la, ha), (lb, hb)) = (bounds(&lip), bounds(&body));
+        let started = std::time::Instant::now();
+        let old_a = lip.iter().filter(|(_, a, b)| aabb_overlap(*a, *b, lb, hb)).count();
+        let old_b = body.iter().filter(|(_, a, b)| aabb_overlap(*a, *b, la, ha)).count();
+        let old = started.elapsed();
+        assert!(old_a * old_b > 200_000, "fixture too small: {old_a} x {old_b}");
+        let started = std::time::Instant::now();
+        let hit = meshes_collide(&lip, la, ha, &body, lb, hb);
+        eprintln!("body r {body_r}: {old_a} x {old_b} candidate pairs; old fallback {old:?}, sweep {:?}", started.elapsed());
+        // The sweep prunes pairs only; every pair is what a test of all pairs would say.
+        let brute = lip.iter().any(|(a, amin, amax)| body.iter().any(|(b, bmin, bmax)| aabb_overlap(*amin, *amax, *bmin, *bmax) && tri_tri_intersect(*a, *b)));
+        assert_eq!(hit, brute, "sweep and all-pairs disagree at body r {body_r}");
+        hit
+    }
+
+    #[test]
+    fn snug_clamp_fit_is_not_a_collision() {
+        assert!(!clamp_fit(12.946));
+    }
+
+    #[test]
+    fn clamp_with_half_millimetre_overlap_is_a_collision() {
+        assert!(clamp_fit(13.5));
+    }
+
+    #[test]
+    fn clamp_with_one_millimetre_overlap_is_a_collision() {
+        assert!(clamp_fit(14.0));
     }
 
     #[test]

@@ -1419,7 +1419,7 @@ export component AppWindow inherits Window {
         // Pre-release bug report: bottom-right of the viewport, opens a new GitHub issue.
         Rectangle {
             x: viewport.x + viewport.width - self.width - Theme.inset;
-            y: root.height - root.bottom-h - self.height - 18px;
+            y: root.height - root.bottom-h - root.dock-h - self.height - 18px;
             width: 34px;
             height: 34px;
             border-radius: 8px;

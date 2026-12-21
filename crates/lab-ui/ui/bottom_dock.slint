@@ -930,7 +930,7 @@ export component BottomDock inherits Rectangle {
         }
         moved => {
             if (self.pressed) {
-                root.user-height = self.start-h + (self.start-y - (self.absolute-position.y + self.mouse-y));
+                root.user-height = max(120px, self.start-h + (self.start-y - (self.absolute-position.y + self.mouse-y)));
             }
         }
     }

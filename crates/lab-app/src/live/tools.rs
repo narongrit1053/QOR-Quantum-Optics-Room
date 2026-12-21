@@ -329,10 +329,10 @@ const TOOLS: &[Tool] = &[
         cmd: "move",
         group: Group::Write,
         usage: "--node ID [--position \"[x,y,z]\"] [--rotation \"[z,y,x]\"]",
-        summary: "set a free part's position and/or rotation (an attached part: detach it first)",
+        summary: "set a free part's position and/or rotation (an attached part: detach it first); position is in the part's parent frame: platform mm (z from the top) for platform parts, room mm for room parts",
         example: "live move --node 5 --position \"[10,0,0]\" --doc TOKEN",
         example_args: || json!({"node": 5, "position": [10, 0, 0]}),
-        schema: || obj(json!({"node": int("node id"), "position": vec3("[x,y,z] mm"), "rotation": vec3("[z,y,x] degrees")}), &["node"]),
+        schema: || obj(json!({"node": int("node id"), "position": vec3("[x,y,z] mm in the parent frame: platform mm (z from the top) for platform parts, room mm for room parts"), "rotation": vec3("[z,y,x] degrees")}), &["node"]),
     },
     Tool {
         cmd: "set-params",
@@ -688,6 +688,7 @@ const USAGE: &str = "labsetup-cli live <command> [--pid N] [--doc TOKEN] [--json
 pub const RULES: &str = r#"Read `status` first and pass its doc token with --doc on writes. Use `features <node>` before `constrain`. Units are mm and degrees.
 Pass --pid N when several LabSetup windows run.
 Place with `place --platform ID --hole C14` (or `--position "[x,y]"` platform mm, off the grid); `move` takes free parts only: `detach` an attached part first.
+`move` position is in the part's parent frame: platform mm (z from the top) for platform parts, room mm for room parts.
 Measure the beam (`beam-profile`, `beam-at`) before saying a setup works; `show-path` and `frame` show the user.
 Verify with `problems` (collisions, blocked beams, as in the Problems panel); `check` runs the check again first.
 `file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume."#;

@@ -199,7 +199,12 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
 
 /// The Problems panel `rows` (in its order) as JSON, only `kind` (a [`Kind::key`]) and/or the rows
 /// involving `node` when given; `note` is the panel's footer note (beams hidden or stale).
-pub fn problems(rows: &[Issue], note: &str, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
+pub fn problems(doc: &lab_core::Document, rows: &[Issue], note: &str, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
+    if let Some(n) = node
+        && doc.node(NodeId(n)).is_none()
+    {
+        return Err(err(ErrorCode::NotFound, format!("no node {n}")));
+    }
     if let Some(k) = kind
         && !Kind::ALL.iter().any(|x| x.key() == k)
     {
@@ -645,7 +650,7 @@ mod tests {
     fn problems_shape_and_collision_pair() {
         let w = traced();
         let (rows, a, b) = problem_rows(&w);
-        let v = problems(&rows, "n", None, None).unwrap();
+        let v = problems(&w.doc, &rows, "n", None, None).unwrap();
         assert_eq!(v["note"], "n");
         let out = v["rows"].as_array().unwrap();
         assert_eq!(out.len(), rows.len());
@@ -663,16 +668,16 @@ mod tests {
     fn problems_filters_by_kind_and_node() {
         let w = traced();
         let (rows, a, b) = problem_rows(&w);
-        let only = problems(&rows, "", Some("collision"), None).unwrap();
+        let only = problems(&w.doc, &rows, "", Some("collision"), None).unwrap();
         assert_eq!(only["rows"].as_array().unwrap().len(), 1);
-        let by_node = problems(&rows, "", None, Some(b.0)).unwrap();
+        let by_node = problems(&w.doc, &rows, "", None, Some(b.0)).unwrap();
         let by_node = by_node["rows"].as_array().unwrap();
         assert!(!by_node.is_empty());
         assert!(by_node.iter().all(|r| r["nodes"].as_array().unwrap().contains(&json!(b.0))), "{by_node:?}");
-        let both = problems(&rows, "", Some("collision"), Some(a.0)).unwrap();
+        let both = problems(&w.doc, &rows, "", Some("collision"), Some(a.0)).unwrap();
         assert_eq!(both["rows"][0]["nodes"], json!([a.0, b.0]));
-        assert!(problems(&rows, "", None, Some(9999)).unwrap()["rows"].as_array().unwrap().is_empty());
-        assert_eq!(problems(&rows, "", Some("crash"), None).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(problems(&w.doc, &rows, "", None, Some(9999)).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(problems(&w.doc, &rows, "", Some("crash"), None).unwrap_err().code, ErrorCode::BadRequest);
     }
 
     #[test]

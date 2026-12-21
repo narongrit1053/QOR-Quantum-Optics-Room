@@ -715,7 +715,7 @@ fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModel
 
 /// The Problems panel rows, with the viewport's mesh collisions and mesh-blocked beams.
 fn problem_rows(ui: &AppWindow, a: &AppState, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
-    lab_app::live::read::problems(&crate::preflight_panel::issues(a), crate::preflight_panel::note(ui, a), kind, node)
+    lab_app::live::read::problems(&a.session.doc, &crate::preflight_panel::issues(a), crate::preflight_panel::note(ui, a), kind, node)
 }
 
 fn add(ui: &AppWindow, app: &Rc<RefCell<AppState>>, parts: &[String], add: bool) -> Result<Value, LiveError> {
