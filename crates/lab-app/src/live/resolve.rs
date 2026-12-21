@@ -3,10 +3,10 @@
 use std::rc::Rc;
 
 use lab_catalog::Catalog;
-use lab_core::glam::{DQuat, DVec3, EulerRot};
+use lab_core::glam::{DQuat, DVec2, DVec3, EulerRot};
 use lab_core::part::{ConnectorKind, Feature, Geometry, ParamValue, PartDef};
 use lab_core::{
-    Attach, Command, Constraint, ConstraintKind, Document, Finish, HoleRef, HoleSet, LatticeIndex, Node, NodeId, Parent, PlatformId, SelectionTarget, Shape,
+    Attach, Command, Constraint, ConstraintKind, Document, Finish, HoleRef, HoleSet, LatticeIndex, Node, NodeId, Parent, PlatformId, SelectionTarget, Shape, ZoneShape,
 };
 
 use lab_optics::PortKind;
@@ -255,6 +255,121 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
             let aim = crate::aim::aim_mirror(ctx.doc, &part, n.id, target).map_err(|m| err(ErrorCode::Refused, m))?;
             (aim.command, format!("Agent: {}", aim.label), Some(SelectionTarget::Node(n.id)))
         }
+        WriteRequest::PinAdd { point, path, z, name } => {
+            let at = match (point, path, z) {
+                (Some(p), None, None) => DVec3::from(*p),
+                (None, Some(k), Some(z)) => {
+                    let v = super::read::view(ctx, &super::read::path_segs(ctx, Some(k), None)?)?;
+                    crate::beam_paths::reading(ctx.trace, &v, *z)
+                        .ok_or_else(|| err(ErrorCode::NotFound, format!("z {z} mm is off the path (0 to {:.1} mm)", v.length)))?
+                        .at
+                }
+                _ => return Err(err(ErrorCode::BadRequest, "pin_add needs point [x,y,z], or path and z")),
+            };
+            if crate::beam_camera::spot_at(ctx.doc, ctx.trace, at).is_none() {
+                return Err(err(ErrorCode::Refused, format!("no beam within {} mm of that point", lab_optics::PROBE_TOL_MM)));
+            }
+            let pins = crate::beam_camera::pin_added(&ctx.doc.beam_pins, at, name.as_deref())
+                .map_err(|m| err(ErrorCode::Refused, m))?
+                .ok_or_else(|| err(ErrorCode::Refused, "a pin is already at that point"))?;
+            (Command::SetBeamPins(pins), "Agent: pin beam point".into(), None)
+        }
+        WriteRequest::PinRemove { pin } => {
+            let pins = crate::beam_camera::pin_removed(&ctx.doc.beam_pins, pin.wrapping_sub(1))
+                .ok_or_else(|| err(ErrorCode::NotFound, format!("no pin {pin}")))?;
+            (Command::SetBeamPins(pins), format!("Agent: delete pin {pin}"), None)
+        }
+        WriteRequest::PinRename { pin, name } => {
+            let pins = crate::beam_camera::pin_renamed(&ctx.doc.beam_pins, pin.wrapping_sub(1), name)
+                .map_err(|m| err(ErrorCode::BadRequest, m))?
+                .ok_or_else(|| err(ErrorCode::Refused, format!("pin {pin} already has that name")))?;
+            (Command::SetBeamPins(pins), format!("Agent: rename pin {pin}"), None)
+        }
+        WriteRequest::ZoneAdd { platform, shape, center, size, radius, name } => {
+            let p = platform_of(ctx, *platform)?;
+            let index = p.hole_grid.as_ref().ok_or_else(|| err(ErrorCode::Refused, format!("{} has no hole grid", p.name)))?.exclusions.len();
+            let (lo, hi) = p.outline.bounds();
+            let center = center.map_or((lo + hi) / 2.0, DVec2::from);
+            // The ribbon's default sizes: 100 × 100, or r 50.
+            let shape = match shape.as_str() {
+                "rect" => ZoneShape::Rect { center, size: size.map_or(DVec2::splat(100.0), DVec2::from) },
+                "circle" => ZoneShape::Circle { center, radius: radius.unwrap_or(50.0) },
+                _ => return Err(err(ErrorCode::BadRequest, "shape must be rect or circle")),
+            };
+            let command = crate::edit::set_zone(ctx.doc, p.id, index, Some(shape), name.as_deref())
+                .ok_or_else(|| err(ErrorCode::Refused, "that zone is not valid on this platform (size or position)"))?;
+            (command, format!("Agent: add zone {} on {}", index + 1, p.name), Some(SelectionTarget::Platform(p.id)))
+        }
+        WriteRequest::ZoneEdit { platform, zone, center, size, radius, name } => {
+            let p = platform_of(ctx, *platform)?;
+            let i = zone_index(p, *zone)?;
+            let old = p.hole_grid.as_ref().map(|g| g.exclusions[i].shape).ok_or_else(|| err(ErrorCode::NotFound, "no zones"))?;
+            let shape = match old {
+                ZoneShape::Rect { center: c, size: s } if radius.is_none() => {
+                    ZoneShape::Rect { center: center.map_or(c, DVec2::from), size: size.map_or(s, DVec2::from) }
+                }
+                ZoneShape::Circle { center: c, radius: r } if size.is_none() => {
+                    ZoneShape::Circle { center: center.map_or(c, DVec2::from), radius: radius.unwrap_or(r) }
+                }
+                _ => return Err(err(ErrorCode::BadRequest, "a rect zone takes size, a circle zone takes radius")),
+            };
+            let command = crate::edit::set_zone(ctx.doc, p.id, i, Some(shape), name.as_deref())
+                .ok_or_else(|| err(ErrorCode::Refused, "that zone is not valid on this platform (size or position)"))?;
+            (command, format!("Agent: edit zone {zone} on {}", p.name), Some(SelectionTarget::Platform(p.id)))
+        }
+        WriteRequest::ZoneRemove { platform, zone } => {
+            let p = platform_of(ctx, *platform)?;
+            let i = zone_index(p, *zone)?;
+            let label = format!("Agent: delete zone {zone} on {}", p.name);
+            let (command, _) = edit_command(ctx, Some(SelectionTarget::Platform(p.id)), &format!("platform.zone.{i}.delete"))?;
+            (command, label, Some(SelectionTarget::Platform(p.id)))
+        }
+        WriteRequest::RoomSet { width, depth, height, thickness } => {
+            let mut room = ctx.doc.room.clone();
+            let mut moved = 0;
+            if width.is_some() || depth.is_some() {
+                let size = room
+                    .is_centered_rectangle()
+                    .ok_or_else(|| err(ErrorCode::Refused, "the room is not a centred rectangle; change its corners by hand"))?;
+                let (r, fixes) = room.with_rectangle(DVec2::new(width.unwrap_or(size.x), depth.unwrap_or(size.y))).map_err(|e| err(ErrorCode::Refused, e.to_string()))?;
+                (room, moved) = (r, fixes.len());
+            }
+            if height.is_some() || thickness.is_some() {
+                let (r, fixes) = room
+                    .with_dimensions(height.unwrap_or(room.wall_height), thickness.unwrap_or(room.wall_thickness))
+                    .map_err(|e| err(ErrorCode::Refused, e.to_string()))?;
+                (room, moved) = (r, moved + fixes.len());
+            }
+            if room == ctx.doc.room {
+                return Err(err(ErrorCode::BadRequest, "room_set needs width, depth, height or thickness that differ from now"));
+            }
+            let fit = if moved > 0 { format!(" ({moved} doors or windows moved to fit)") } else { String::new() };
+            (Command::SetRoom(Box::new(room)), format!("Agent: change the room{fit}"), None)
+        }
+        WriteRequest::RoomWalls { on } => {
+            if ctx.doc.room.walls == *on {
+                return Err(err(ErrorCode::Refused, if *on { "the room is already shown" } else { "the room is already removed" }));
+            }
+            let (command, label) = edit_command(ctx, Some(SelectionTarget::Room), "room.walls")?;
+            (command, format!("Agent: {label}"), None)
+        }
+        WriteRequest::PlatformAdd { preset, position, rotation, on } => {
+            let on = on.map(|p| platform_of(ctx, p).map(|p| SelectionTarget::Platform(p.id))).transpose()?;
+            let (mut command, label) = edit_command(ctx, on, &format!("platform.add.{preset}"))?;
+            if let Command::AddPlatform { platform, .. } = &mut command {
+                if let Some(p) = position {
+                    platform.position = DVec2::from(*p);
+                }
+                if let Some(deg) = rotation {
+                    platform.rotation_z = deg.to_radians();
+                }
+            }
+            let select = match &command {
+                Command::AddPlatform { platform, .. } => Some(SelectionTarget::Platform(platform.id)),
+                _ => None,
+            };
+            (command, format!("Agent: {label}"), select)
+        }
         WriteRequest::Undo | WriteRequest::Redo => {
             return Err(err(ErrorCode::BadRequest, "undo and redo are handled by the app"));
         }
@@ -264,6 +379,27 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
     };
     command.clone().apply(&mut ctx.doc.clone()).map_err(|e| err(ErrorCode::Refused, e.to_string()))?;
     Ok(Resolved { command, label, select })
+}
+
+fn platform_of<'a>(ctx: &'a Ctx, id: u64) -> Result<&'a lab_core::Platform, LiveError> {
+    ctx.doc.platform(PlatformId(id)).ok_or_else(|| err(ErrorCode::NotFound, format!("no platform {id}")))
+}
+
+/// Zone number `zone` (1 = first) of `p` as an index.
+fn zone_index(p: &lab_core::Platform, zone: usize) -> Result<usize, LiveError> {
+    let n = p.hole_grid.as_ref().map_or(0, |g| g.exclusions.len());
+    (zone >= 1 && zone <= n).then(|| zone - 1).ok_or_else(|| err(ErrorCode::NotFound, format!("{} has no zone {zone} ({n} zones)", p.name)))
+}
+
+/// The inspector's or ribbon's own edit for `action`, with `selection` and millimetres (not the
+/// user's display unit): its command and label.
+fn edit_command(ctx: &Ctx, selection: Option<SelectionTarget>, action: &str) -> Result<(Command, String), LiveError> {
+    let cx = crate::edit::EditContext { doc: ctx.doc, selection, units: lab_core::LengthUnit::Millimetre };
+    match crate::edit::action_edit(&cx, action) {
+        Ok(crate::edit::EditOutcome::Command { command, label, .. }) => Ok((command, label)),
+        Ok(_) => Err(err(ErrorCode::Refused, "nothing to change")),
+        Err(e) => Err(err(ErrorCode::Refused, e.to_string())),
+    }
 }
 
 fn place(args: &PlaceArgs, ctx: &Ctx) -> Result<(Command, String, Option<SelectionTarget>), LiveError> {
@@ -680,6 +816,7 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         table: PlatformId,
         holes: Rc<HoleSet>,
         bundles: Vec<lab_file::Bundle>,
+        trace: lab_optics::Trace,
     }
 
     impl World {
@@ -687,15 +824,14 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
             let doc = lab_core::sample::demo_document();
             let table = doc.platforms[0].id;
             let holes = Rc::new(lab_core::compute_holes(&doc.platforms[0]).unwrap());
-            World { doc, catalog: catalog(), table, holes, bundles: Vec::new() }
+            World { doc, catalog: catalog(), table, holes, bundles: Vec::new(), trace: Default::default() }
         }
         fn run(&self, req: WriteRequest) -> Result<Resolved, LiveError> {
             self.run_with(req, &NoFeatures)
         }
         fn run_with(&self, req: WriteRequest, features: &dyn FeatureLookup) -> Result<Resolved, LiveError> {
             let holes = |_: PlatformId| Some(self.holes.clone());
-            let trace = lab_optics::Trace::default();
-            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &trace, bundles: &self.bundles })
+            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &self.trace, bundles: &self.bundles })
         }
         fn free_id(&self) -> u64 {
             self.doc.next_free_id()
@@ -731,6 +867,76 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         assert!((node.position.truncate() - want).length() < 1e-9, "{:?} vs {want:?}", node.position);
         assert!(r.label.starts_with("Agent: place "), "{}", r.label);
         assert_eq!(r.select, Some(SelectionTarget::Node(node.id)));
+    }
+
+    /// Pins go through the Beam Camera's own list edits as one SetBeamPins step labelled "Agent:";
+    /// a point off the beams, a second pin on the same point and a missing pin are refused.
+    #[test]
+    fn pins_add_rename_remove() {
+        let mut w = World::new();
+        w.trace = lab_optics::trace_document(&w.doc, &|p| w.catalog.get(p).cloned());
+        let key = crate::beam_paths::key(&w.trace, &crate::beam_paths::paths(&w.trace)[0]);
+        let add = |path: Option<String>, point: Option<[f64; 3]>| WriteRequest::PinAdd { point, z: path.as_ref().map(|_| 30.0), path, name: Some("After".into()) };
+        let r = w.run(add(Some(key.clone()), None)).unwrap();
+        assert_eq!(r.label, "Agent: pin beam point");
+        let Command::SetBeamPins(pins) = r.command.clone() else { panic!("{:?}", r.command) };
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].name, "After");
+        r.command.apply(&mut w.doc).unwrap();
+        let at = w.doc.beam_pins[0].at;
+        assert_eq!(w.run(add(None, Some(at.into()))).err().unwrap().code, ErrorCode::Refused, "already pinned");
+        assert_eq!(w.run(add(None, Some((at + DVec3::Z * 50.0).into()))).err().unwrap().code, ErrorCode::Refused, "off the beams");
+        let r = w.run(WriteRequest::PinRename { pin: 1, name: "Waist".into() }).unwrap();
+        assert!(matches!(&r.command, Command::SetBeamPins(p) if p[0].name == "Waist"));
+        let r = w.run(WriteRequest::PinRemove { pin: 1 }).unwrap();
+        assert!(matches!(&r.command, Command::SetBeamPins(p) if p.is_empty()));
+        assert_eq!(w.run(WriteRequest::PinRemove { pin: 2 }).err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(w.run(WriteRequest::PinRemove { pin: 0 }).err().unwrap().code, ErrorCode::NotFound);
+    }
+
+    /// Zones go through set_zone (the zone drag's function) and the inspector's delete, room
+    /// edits through the Room's own sizing, platforms through the scene dock's add, all in mm.
+    #[test]
+    fn layout_writes() {
+        let mut w = World::new();
+        let t = w.table.0;
+        let step = |w: &mut World, req: WriteRequest| {
+            let r = w.run(req).unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(r.label.starts_with("Agent: "), "{}", r.label);
+            r.command.clone().apply(&mut w.doc).unwrap();
+            r
+        };
+        let zones = |w: &World| w.doc.platform(w.table).unwrap().hole_grid.as_ref().unwrap().exclusions.clone();
+        let n = zones(&w).len();
+        step(&mut w, WriteRequest::ZoneAdd { platform: t, shape: "circle".into(), center: Some([0.0, 0.0]), size: None, radius: Some(40.0), name: Some("Pump".into()) });
+        assert_eq!(zones(&w).len(), n + 1);
+        assert_eq!(zones(&w)[n].name, "Pump");
+        assert_eq!(zones(&w)[n].shape, ZoneShape::Circle { center: DVec2::ZERO, radius: 40.0 });
+        step(&mut w, WriteRequest::ZoneEdit { platform: t, zone: n + 1, center: Some([10.0, 0.0]), size: None, radius: None, name: None });
+        assert_eq!(zones(&w)[n].shape, ZoneShape::Circle { center: DVec2::new(10.0, 0.0), radius: 40.0 });
+        let bad = WriteRequest::ZoneEdit { platform: t, zone: n + 1, center: None, size: Some([1.0, 1.0]), radius: None, name: None };
+        assert_eq!(w.run(bad).err().unwrap().code, ErrorCode::BadRequest);
+        assert_eq!(w.run(WriteRequest::ZoneRemove { platform: t, zone: n + 2 }).err().unwrap().code, ErrorCode::NotFound);
+        step(&mut w, WriteRequest::ZoneRemove { platform: t, zone: n + 1 });
+        assert_eq!(zones(&w).len(), n);
+        assert_eq!(w.run(WriteRequest::ZoneAdd { platform: t, shape: "star".into(), center: None, size: None, radius: None, name: None }).err().unwrap().code, ErrorCode::BadRequest);
+
+        let walls = w.doc.room.walls;
+        step(&mut w, WriteRequest::RoomWalls { on: !walls });
+        assert_eq!(w.doc.room.walls, !walls);
+        assert_eq!(w.run(WriteRequest::RoomWalls { on: !walls }).err().unwrap().code, ErrorCode::Refused, "a retry does not flip it back");
+        let size = w.doc.room.is_centered_rectangle().unwrap();
+        step(&mut w, WriteRequest::RoomSet { width: Some(size.x + 500.0), depth: None, height: Some(3200.0), thickness: None });
+        assert_eq!(w.doc.room.is_centered_rectangle().unwrap().x, size.x + 500.0);
+        assert_eq!(w.doc.room.wall_height, 3200.0);
+
+        let preset = lab_core::presets::PRESETS[0].id;
+        let platforms = w.doc.platforms.len();
+        let r = step(&mut w, WriteRequest::PlatformAdd { preset: preset.into(), position: Some([4000.0, 0.0]), rotation: Some(90.0), on: None });
+        let p = w.doc.platforms.last().unwrap();
+        assert_eq!((w.doc.platforms.len(), p.position, r.select), (platforms + 1, DVec2::new(4000.0, 0.0), Some(SelectionTarget::Platform(p.id))));
+        assert!((p.rotation_z - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        assert_eq!(w.run(WriteRequest::PlatformAdd { preset: "nope".into(), position: None, rotation: None, on: None }).err().unwrap().code, ErrorCode::Refused);
     }
 
     #[test]

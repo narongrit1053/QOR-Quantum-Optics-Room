@@ -650,6 +650,7 @@ fn frame_bounds(target: FrameTarget, selected: Option<SelectionTarget>, sources:
     match target {
         FrameTarget::Platform(id) => platform_box(doc, id),
         FrameTarget::Room => Some(room_box(doc)),
+        FrameTarget::Node(id) => node_box(sources, id),
         // Nothing selected: frame everything.
         FrameTarget::Selection if selected.is_none() => frame_bounds(FrameTarget::All, None, sources),
         FrameTarget::Selection => match selected? {

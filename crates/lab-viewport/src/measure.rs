@@ -8,7 +8,7 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-use lab_core::{Document, NodeId, PlatformId, SelectionTarget, compute_holes};
+use lab_core::{Document, PlatformId, SelectionTarget, compute_holes};
 
 use crate::camera::{Clicks, OrbitCamera, PointerState, camera_at, handle_input};
 use crate::host::{EventSender, PendingRequests, ViewportSize};
@@ -61,14 +61,6 @@ impl Plugin for MeasurePlugin {
     }
 }
 
-/// A node's origin in the room frame (mm).
-pub(crate) fn node_room_pos(doc: &Document, id: NodeId) -> Option<DVec3> {
-    let (pos, _) = doc.node_pose(id)?;
-    Some(match doc.root_platform(id).and_then(|p| doc.platform_pose(p)) {
-        Some((origin, angle)) => origin + DQuat::from_rotation_z(angle) * pos,
-        None => pos,
-    })
-}
 
 /// The nearest hole of platform `pid` to the room point `point`, in the room frame (on the top
 /// surface, where parts seat).
@@ -164,7 +156,7 @@ fn measure_input(
         let origin = doc
             .nodes
             .iter()
-            .filter_map(|n| node_room_pos(doc, n.id))
+            .filter_map(|n| doc.node_room_pos(n.id))
             .filter_map(|p| near(p).map(|d| (d, p)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, p)) = origin {

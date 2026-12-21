@@ -54,6 +54,48 @@ pub fn next_pin_name(pins: &[BeamPin]) -> String {
     (1..).map(|n| format!("Pin {n}")).find(|name| pins.iter().all(|p| p.name != *name)).unwrap_or_default()
 }
 
+/// More pins than this do not fit the Beam Camera panel.
+pub const MAX_PINS: usize = 8;
+
+/// The pins with a new one at `at` (named `name`, or the next "Pin n"). `Ok(None)`: a pin is
+/// already there; `Err`: the list is full.
+pub fn pin_added(pins: &[BeamPin], at: DVec3, name: Option<&str>) -> Result<Option<Vec<BeamPin>>, String> {
+    if pins.len() >= MAX_PINS {
+        return Err(format!("Up to {MAX_PINS} pins. Delete one to pin another."));
+    }
+    if pins.iter().any(|p| p.at.distance(at) < 1e-6) {
+        return Ok(None);
+    }
+    let mut out = pins.to_vec();
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| next_pin_name(pins), str::to_owned);
+    out.push(BeamPin { name, at });
+    Ok(Some(out))
+}
+
+/// The pins without pin `i`; `None` when there is no pin `i`.
+pub fn pin_removed(pins: &[BeamPin], i: usize) -> Option<Vec<BeamPin>> {
+    let mut out = pins.to_vec();
+    (i < out.len()).then(|| {
+        out.remove(i);
+        out
+    })
+}
+
+/// The pins with pin `i` renamed. `Ok(None)`: the name is unchanged; `Err`: no pin `i` or an empty name.
+pub fn pin_renamed(pins: &[BeamPin], i: usize, text: &str) -> Result<Option<Vec<BeamPin>>, String> {
+    let name = text.trim();
+    let mut out = pins.to_vec();
+    let pin = out.get_mut(i).ok_or_else(|| format!("no pin {}", i + 1))?;
+    if name.is_empty() {
+        return Err("a pin needs a name".into());
+    }
+    if pin.name == name {
+        return Ok(None);
+    }
+    pin.name = name.into();
+    Ok(Some(out))
+}
+
 /// The 1-2-5 step at or above `x` (> 0).
 fn nice_up(x: f64) -> f64 {
     let base = 10f64.powf(x.log10().floor());
@@ -199,5 +241,22 @@ mod tests {
         assert_eq!(next_pin_name(&[]), "Pin 1");
         assert_eq!(next_pin_name(&[pin("Pin 1"), pin("Pin 3")]), "Pin 2");
         assert_eq!(next_pin_name(&[pin("After L1")]), "Pin 1");
+    }
+
+    #[test]
+    fn pin_list_edits() {
+        let at = |x: f64| DVec3::new(x, 0.0, 0.0);
+        let one = pin_added(&[], at(1.0), None).unwrap().unwrap();
+        assert_eq!(one[0].name, "Pin 1");
+        assert_eq!(pin_added(&one, at(1.0), None), Ok(None), "a pin is already there");
+        let two = pin_added(&one, at(2.0), Some(" After L1 ")).unwrap().unwrap();
+        assert_eq!(two[1].name, "After L1");
+        let full: Vec<BeamPin> = (0..MAX_PINS).map(|i| BeamPin { name: format!("P{i}"), at: at(i as f64) }).collect();
+        assert!(pin_added(&full, at(99.0), None).is_err());
+        assert_eq!(pin_removed(&two, 0).unwrap(), two[1..].to_vec());
+        assert!(pin_removed(&two, 2).is_none());
+        assert_eq!(pin_renamed(&two, 0, "Pin 1"), Ok(None));
+        assert_eq!(pin_renamed(&two, 0, "Waist").unwrap().unwrap()[0].name, "Waist");
+        assert!(pin_renamed(&two, 0, "  ").is_err() && pin_renamed(&two, 5, "x").is_err());
     }
 }

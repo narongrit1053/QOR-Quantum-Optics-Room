@@ -7,11 +7,11 @@
 
 import { Theme } from "theme.slint";
 import "../../../library/fonts/Inter-VariableFont.ttf";
-import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, BeamPinRow, BeamPinMark, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
+import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, BeamPinRow, BeamPinMark, PaletteItem, CatalogRow, PartListRow, CompareRow, ChangelogLine, PreflightRow, SvgPartRow, AgentLogRow } from "types.slint";
 import { Panel, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { PropertiesDock, PlatformInspector, RoomInspector } from "inspector.slint";
-import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, BeamCameraPanel, BeamPinMarks, DragValueField } from "overlays.slint";
+import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, BeamCameraPanel, BeamPinMarks, DragValueField, AgentPanel } from "overlays.slint";
 import { ImportDialog } from "import.slint";
 import { CatalogBook } from "catalog_book.slint";
 import { ViewCube, CubeFaceRow } from "view_cube.slint";
@@ -35,7 +35,7 @@ import { DiagramView, DiagramLeftDock, DiagramPropsDock, DiagramBottomDock, Diag
 
 export { Theme }
 export { DockCard, ProfileTrace, ProfileOptic, ProfileLabel, ProfileTick, ProfilePower, ProfileRow }
-export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, BeamPinRow, BeamPinMark, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow } from "types.slint";
+export { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, ConstraintRow, CornerRow, ZoneRow, DoorRow, WallChoice, OutlinePreview, PreviewLabel, PresetRow, OverlayItem, BeamPinRow, BeamPinMark, PaletteItem, CatalogRow, PartListRow, ChangelogLine, PreflightRow, SvgPartRow, AgentLogRow } from "types.slint";
 // Globals, so Rust can read the edit state and move focus to a field by id.
 export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
@@ -89,6 +89,11 @@ export component AppWindow inherits Window {
     // Live control badge text; empty hides it.
     in property <string> agent-status;
     callback agent-badge-clicked();
+    // The AI agent activity panel.
+    in-out property <bool> agent-panel-open;
+    in property <[AgentLogRow]> agent-log;
+    in property <bool> agent-stopped;
+    in property <bool> agent-enabled;
     in property <[LibraryRow]> library;
     in property <[SceneRow]> scene;
     // Left dock: Scene tab rows (lab-app scene_dock) and the open tab (0 Scene, 1 Library).
@@ -964,6 +969,17 @@ export component AppWindow inherits Window {
                 compare-text: root.beam-compare-text;
                 action(id) => { root.action(id); }
                 rename(id, text) => { return root.field-committed(id, text); }
+            }
+
+            if root.agent-panel-open: AgentPanel {
+                x: parent.width - self.width - 150px; // left of the view cube, which draws on top
+                y: 120px;
+                area-width: parent.width;
+                area-height: parent.height;
+                rows: root.agent-log;
+                stopped: root.agent-stopped;
+                enabled: root.agent-enabled;
+                action(id) => { root.action(id); }
             }
 
             if root.drag-value-open: DragValueField {

@@ -368,6 +368,15 @@ impl Document {
         }
     }
 
+    /// A node's origin in the room frame (mm): where the Measure tool snaps on a part.
+    pub fn node_room_pos(&self, id: NodeId) -> Option<DVec3> {
+        let (pos, _) = self.node_pose(id)?;
+        Some(match self.root_platform(id).and_then(|p| self.platform_pose(p)) {
+            Some((origin, angle)) => origin + DQuat::from_rotation_z(angle) * pos,
+            None => pos,
+        })
+    }
+
     /// Room-frame origin of the platform frame (on its top surface) and its rotation about Z,
     /// composing `OnPlatform` chains. `None` for unknown platforms and broken chains.
     pub fn platform_pose(&self, id: PlatformId) -> Option<(DVec3, f64)> {

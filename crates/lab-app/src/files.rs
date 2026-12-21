@@ -145,7 +145,7 @@ pub fn handle_sheet_button(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: 
                         save(ui, app, models, then);
                     }
                     1 => perform(ui, app, models, action),
-                    _ => {} // Cancel
+                    _ => crate::agent::file_cancelled(),
                 }
             }
         }
@@ -161,7 +161,7 @@ pub fn handle_sheet_button(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: 
                 Some(choice) => answer_recovery(ui, app, models, choice),
             }
         }
-        Some(SheetKind::Message | SheetKind::DeleteBundle) | None => {}
+        Some(SheetKind::Message | SheetKind::DeleteBundle | SheetKind::AgentConfirm) | None => {}
     }
     show_next_recovery(ui, app);
 }
@@ -169,8 +169,14 @@ pub fn handle_sheet_button(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: 
 /// Handles a result from the I/O worker.
 pub fn handle_io_result(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, result: IoResult) {
     match result {
-        IoResult::Saved { ticket, location, result } => on_saved(ui, app, models, ticket, location, result),
-        IoResult::Loaded { ticket, result } => on_loaded(ui, app, models, ticket, result),
+        IoResult::Saved { ticket, location, result } => {
+            crate::agent::file_io_done(result.is_ok());
+            on_saved(ui, app, models, ticket, location, result)
+        }
+        IoResult::Loaded { ticket, result } => {
+            crate::agent::file_io_done(result.is_ok());
+            on_loaded(ui, app, models, ticket, result)
+        }
         IoResult::Autosaved { ticket, result } => on_autosaved(ui, app, ticket, result),
     }
 }
@@ -353,9 +359,13 @@ fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
         let Some(ui) = ui_weak.upgrade() else { return };
         match result {
             DialogResult::Chosen(path) => load_path(&ui, &a, &m, path),
-            DialogResult::Cancelled | DialogResult::ChosenMany(_) => set_busy(&ui, &a, &m, false, ""),
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => {
+                set_busy(&ui, &a, &m, false, "");
+                crate::agent::file_cancelled();
+            }
             DialogResult::Failed(message) => {
                 set_busy(&ui, &a, &m, false, "");
+                crate::agent::file_io_done(false);
                 show_message(&ui, &a, "Couldn't show the Open dialog", &message);
             }
         }
@@ -471,8 +481,11 @@ fn save_as(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, f
         match result {
             DialogResult::Chosen(path) => submit_save(&ui, &a, &m, ProjectLocation { path, format }, then),
             // Cancelling also cancels what the save was for (New, Open, closing the window).
-            DialogResult::Cancelled | DialogResult::ChosenMany(_) => {}
-            DialogResult::Failed(message) => show_message(&ui, &a, "Couldn't show the Save dialog", &message),
+            DialogResult::Cancelled | DialogResult::ChosenMany(_) => crate::agent::file_cancelled(),
+            DialogResult::Failed(message) => {
+                crate::agent::file_io_done(false);
+                show_message(&ui, &a, "Couldn't show the Save dialog", &message);
+            }
         }
     });
 }
@@ -715,7 +728,7 @@ fn answer_recovery(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiMo
 }
 
 /// "HH:MM" in local time.
-fn clock_time(time: SystemTime) -> String {
+pub(crate) fn clock_time(time: SystemTime) -> String {
     let [_, _, _, hour, minute] = local_parts(time);
     format!("{hour:02}:{minute:02}")
 }

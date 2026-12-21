@@ -20,6 +20,7 @@ pub enum Request {
     Read(ReadRequest),
     Write(WriteRequest),
     App(AppRequest),
+    View(ViewRequest),
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -35,6 +36,25 @@ pub enum ReadRequest {
     Beams,
     Bundles,
     Snapshot { path: Option<PathBuf>, width: Option<u32>, height: Option<u32> },
+    /// The path tree of every beam (the Beam profile dock's menu), each end with its path key.
+    BeamPaths,
+    /// One path's caustic: `path` key, or the strongest path through `node`, or the first path.
+    BeamProfile { path: Option<String>, node: Option<u64>, samples: Option<usize> },
+    /// The beam at a world `point`, or at optical distance `z` along `path`.
+    BeamAt { point: Option<[f64; 3]>, path: Option<String>, z: Option<f64> },
+    BeamPins,
+    /// Straight-line distance between two parts' origins (where the Measure tool snaps) or points.
+    Measure { a: MeasureEnd, b: MeasureEnd },
+    /// Platform presets for `platform_add`.
+    Presets,
+}
+
+/// A node id, or a room point `[x,y,z]`.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum MeasureEnd {
+    Node(u64),
+    Point([f64; 3]),
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -51,6 +71,30 @@ pub enum WriteRequest {
     Remove { nodes: Vec<u64> },
     /// Turns a mirror so its reflected beam hits `target` (a node), `hole` (with optional `platform`), or `point` (world mm).
     AimMirror { node: u64, target: Option<u64>, point: Option<[f64; 3]>, hole: Option<HoleArg>, platform: Option<u64> },
+    /// A Beam Camera pin at a world `point` on a beam, or at `z` along `path`.
+    PinAdd { point: Option<[f64; 3]>, path: Option<String>, z: Option<f64>, name: Option<String> },
+    /// `pin` is the number shown in the Beam Camera panel (1 = first).
+    PinRemove { pin: usize },
+    PinRename { pin: usize, name: String },
+    /// A hole-free zone on a platform: `shape` "rect" or "circle", platform-local mm.
+    ZoneAdd {
+        platform: u64,
+        shape: String,
+        center: Option<[f64; 2]>,
+        size: Option<[f64; 2]>,
+        radius: Option<f64>,
+        name: Option<String>,
+    },
+    /// `zone` is the zone number (1 = first).
+    ZoneEdit { platform: u64, zone: usize, center: Option<[f64; 2]>, size: Option<[f64; 2]>, radius: Option<f64>, name: Option<String> },
+    ZoneRemove { platform: u64, zone: usize },
+    /// Room size (a centred rectangle) and walls, mm.
+    RoomSet { width: Option<f64>, depth: Option<f64>, height: Option<f64>, thickness: Option<f64> },
+    /// Shows (true) or removes (false) the room's floor and walls.
+    RoomWalls { on: bool },
+    /// A table or breadboard from a preset (see `presets`), optionally at room `position` [x,y],
+    /// turned `rotation` degrees, or on platform `on`.
+    PlatformAdd { preset: String, position: Option<[f64; 2]>, rotation: Option<f64>, on: Option<u64> },
     Undo,
     Redo,
 }
@@ -66,6 +110,24 @@ pub enum AppRequest {
     BookRemove { parts: Vec<String> },
     BookImport,
     Reload,
+    /// new, open, save, save_as or export_svg: asks the user in the app first; answers at once
+    /// with an id, then poll `file_status`.
+    File { action: String },
+    FileStatus,
+}
+
+/// What the user sees (view mode, camera, selection, the Beam profile dock): no undo entry, no doc
+/// token, not paced; refused as busy while the user is in the middle of something.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
+pub enum ViewRequest {
+    /// `mode`: "3d", "top", "split" or "2d" (the 2D Diagram).
+    SetView { mode: String },
+    Frame { node: Option<u64>, platform: Option<u64>, all: Option<bool> },
+    /// `stack`: the whole stack of the one node; `clear`: select nothing.
+    Select { nodes: Option<Vec<u64>>, platform: Option<u64>, stack: Option<bool>, clear: Option<bool> },
+    /// Opens the Beam profile dock on path `path` and outlines it in yellow in the view.
+    ShowPath { path: String, overlay: Option<bool> },
 }
 
 impl Request {
@@ -84,6 +146,12 @@ impl Request {
                 ReadRequest::Beams => "beams",
                 ReadRequest::Bundles => "bundles",
                 ReadRequest::Snapshot { .. } => "snapshot",
+                ReadRequest::BeamPaths => "beam_paths",
+                ReadRequest::BeamProfile { .. } => "beam_profile",
+                ReadRequest::BeamAt { .. } => "beam_at",
+                ReadRequest::BeamPins => "beam_pins",
+                ReadRequest::Measure { .. } => "measure",
+                ReadRequest::Presets => "presets",
             },
             Self::Write(w) => match w {
                 WriteRequest::Place(_) => "place",
@@ -96,6 +164,15 @@ impl Request {
                 WriteRequest::Note { .. } => "note",
                 WriteRequest::Remove { .. } => "remove",
                 WriteRequest::AimMirror { .. } => "aim_mirror",
+                WriteRequest::PinAdd { .. } => "pin_add",
+                WriteRequest::PinRemove { .. } => "pin_remove",
+                WriteRequest::PinRename { .. } => "pin_rename",
+                WriteRequest::ZoneAdd { .. } => "zone_add",
+                WriteRequest::ZoneEdit { .. } => "zone_edit",
+                WriteRequest::ZoneRemove { .. } => "zone_remove",
+                WriteRequest::RoomSet { .. } => "room_set",
+                WriteRequest::RoomWalls { .. } => "room_walls",
+                WriteRequest::PlatformAdd { .. } => "platform_add",
                 WriteRequest::Undo => "undo",
                 WriteRequest::Redo => "redo",
             },
@@ -106,6 +183,14 @@ impl Request {
                 AppRequest::BookRemove { .. } => "book_remove",
                 AppRequest::BookImport => "book_import",
                 AppRequest::Reload => "reload",
+                AppRequest::File { .. } => "file",
+                AppRequest::FileStatus => "file_status",
+            },
+            Self::View(v) => match v {
+                ViewRequest::SetView { .. } => "set_view",
+                ViewRequest::Frame { .. } => "frame",
+                ViewRequest::Select { .. } => "select",
+                ViewRequest::ShowPath { .. } => "show_path",
             },
         }
     }
@@ -114,7 +199,7 @@ impl Request {
 impl AppRequest {
     /// False for the reads, which are answered even while LabSetup is busy.
     pub fn mutates(&self) -> bool {
-        !matches!(self, Self::Book { .. } | Self::BookList)
+        !matches!(self, Self::Book { .. } | Self::BookList | Self::FileStatus)
     }
 }
 
@@ -277,6 +362,12 @@ const ARGS: &[(&str, &[&str])] = &[
     ("features", &["node"]),
     ("beams", &[]),
     ("snapshot", &["path", "width", "height"]),
+    ("beam_paths", &[]),
+    ("beam_profile", &["path", "node", "samples"]),
+    ("beam_at", &["point", "path", "z"]),
+    ("beam_pins", &[]),
+    ("measure", &["a", "b"]),
+    ("presets", &[]),
     (
         "place",
         &[
@@ -292,6 +383,15 @@ const ARGS: &[(&str, &[&str])] = &[
     ("note", &["node", "text"]),
     ("remove", &["nodes"]),
     ("aim_mirror", &["node", "target", "point", "hole", "platform"]),
+    ("pin_add", &["point", "path", "z", "name"]),
+    ("pin_remove", &["pin"]),
+    ("pin_rename", &["pin", "name"]),
+    ("zone_add", &["platform", "shape", "center", "size", "radius", "name"]),
+    ("zone_edit", &["platform", "zone", "center", "size", "radius", "name"]),
+    ("zone_remove", &["platform", "zone"]),
+    ("room_set", &["width", "depth", "height", "thickness"]),
+    ("room_walls", &["on"]),
+    ("platform_add", &["preset", "position", "rotation", "on"]),
     ("undo", &[]),
     ("redo", &[]),
     ("book", &["search", "limit"]),
@@ -300,6 +400,12 @@ const ARGS: &[(&str, &[&str])] = &[
     ("book_remove", &["parts"]),
     ("book_import", &[]),
     ("reload", &[]),
+    ("file", &["action"]),
+    ("file_status", &[]),
+    ("set_view", &["mode"]),
+    ("frame", &["node", "platform", "all"]),
+    ("select", &["nodes", "platform", "stack", "clear"]),
+    ("show_path", &["path", "overlay"]),
 ];
 const CONSTRAINT_ARGS: &[&str] = &["child", "parent", "kind", "offset", "angle", "flip", "lock_rotation"];
 
@@ -323,14 +429,20 @@ pub fn parse_line(line: &str) -> Result<Envelope, LiveError> {
     };
     let cmd = obj.get("cmd").ok_or_else(|| LiveError::bad("missing field \"cmd\""))?;
     let args = obj.get("args");
-    let request = match (decode::<ReadRequest>(cmd, args), decode::<WriteRequest>(cmd, args), decode::<AppRequest>(cmd, args)) {
+    let request = match (
+        decode::<ReadRequest>(cmd, args),
+        decode::<WriteRequest>(cmd, args),
+        decode::<AppRequest>(cmd, args),
+        decode::<ViewRequest>(cmd, args),
+    ) {
         (Ok(r), ..) => Request::Read(r),
-        (_, Ok(w), _) => Request::Write(w),
-        (.., Ok(a)) => Request::App(a),
+        (_, Ok(w), ..) => Request::Write(w),
+        (_, _, Ok(a), _) => Request::App(a),
+        (.., Ok(v)) => Request::View(v),
         // Each enum rejects the others' commands as unknown; report the one that knew it.
-        (Err(re), Err(we), Err(ae)) => {
+        (Err(re), Err(we), Err(ae), Err(ve)) => {
             let unknown = |e: &serde_json::Error| e.to_string().contains("unknown variant");
-            let e = [re, ae].into_iter().find(|e| !unknown(e)).unwrap_or(we);
+            let e = [re, ae, ve].into_iter().find(|e| !unknown(e)).unwrap_or(we);
             return Err(LiveError::bad(e.to_string()));
         }
     };
@@ -392,6 +504,9 @@ mod tests {
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert!(!AppRequest::BookList.mutates());
         assert!(AppRequest::BookImport.mutates());
+        assert_eq!(p(r#"{"v":1,"cmd":"file","args":{"action":"save"}}"#), Request::App(AppRequest::File { action: "save".into() }));
+        assert_eq!(p(r#"{"v":1,"cmd":"file_status"}"#), Request::App(AppRequest::FileStatus));
+        assert!(!AppRequest::FileStatus.mutates());
     }
 
     #[test]
@@ -517,8 +632,69 @@ mod tests {
                 platform: None,
             })
         );
+        assert_eq!(p(r#"{"v":1,"cmd":"beam_paths"}"#), r(ReadRequest::BeamPaths));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"beam_profile","args":{"path":"1:5a,x"}}"#),
+            r(ReadRequest::BeamProfile { path: Some("1:5a,x".into()), node: None, samples: None })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"beam_at","args":{"point":[1,2,3]}}"#),
+            r(ReadRequest::BeamAt { point: Some([1.0, 2.0, 3.0]), path: None, z: None })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"beam_pins"}"#), r(ReadRequest::BeamPins));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"pin_add","args":{"path":"k","z":5,"name":"n"}}"#),
+            w(WriteRequest::PinAdd { point: None, path: Some("k".into()), z: Some(5.0), name: Some("n".into()) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"pin_remove","args":{"pin":2}}"#), w(WriteRequest::PinRemove { pin: 2 }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"pin_rename","args":{"pin":1,"name":"W"}}"#),
+            w(WriteRequest::PinRename { pin: 1, name: "W".into() })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"measure","args":{"a":5,"b":[1,2,3]}}"#),
+            r(ReadRequest::Measure { a: MeasureEnd::Node(5), b: MeasureEnd::Point([1.0, 2.0, 3.0]) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"presets"}"#), r(ReadRequest::Presets));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"zone_add","args":{"platform":1,"shape":"circle","center":[0,0],"radius":40}}"#),
+            w(WriteRequest::ZoneAdd { platform: 1, shape: "circle".into(), center: Some([0.0, 0.0]), size: None, radius: Some(40.0), name: None })
+        );
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"zone_edit","args":{"platform":1,"zone":2,"name":"Pump"}}"#),
+            w(WriteRequest::ZoneEdit { platform: 1, zone: 2, center: None, size: None, radius: None, name: Some("Pump".into()) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"zone_remove","args":{"platform":1,"zone":1}}"#), w(WriteRequest::ZoneRemove { platform: 1, zone: 1 }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"room_set","args":{"width":7000}}"#),
+            w(WriteRequest::RoomSet { width: Some(7000.0), depth: None, height: None, thickness: None })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"room_walls","args":{"on":true}}"#), w(WriteRequest::RoomWalls { on: true }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"platform_add","args":{"preset":"x","position":[1,2]}}"#),
+            w(WriteRequest::PlatformAdd { preset: "x".into(), position: Some([1.0, 2.0]), rotation: None, on: None })
+        );
         assert_eq!(p(r#"{"v":1,"cmd":"undo"}"#), w(WriteRequest::Undo));
         assert_eq!(p(r#"{"v":1,"cmd":"redo"}"#), w(WriteRequest::Redo));
+    }
+
+    #[test]
+    fn view_requests_parse() {
+        let v = |s: &str| match p(s) {
+            Request::View(v) => v,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(v(r#"{"v":1,"cmd":"set_view","args":{"mode":"top"}}"#), ViewRequest::SetView { mode: "top".into() });
+        assert_eq!(v(r#"{"v":1,"cmd":"frame","args":{"node":5}}"#), ViewRequest::Frame { node: Some(5), platform: None, all: None });
+        assert_eq!(
+            v(r#"{"v":1,"cmd":"select","args":{"nodes":[5],"stack":true}}"#),
+            ViewRequest::Select { nodes: Some(vec![5]), platform: None, stack: Some(true), clear: None }
+        );
+        assert_eq!(v(r#"{"v":1,"cmd":"show_path","args":{"path":"1:x"}}"#), ViewRequest::ShowPath { path: "1:x".into(), overlay: None });
+        let e = parse_line(r#"{"v":1,"cmd":"set_view","args":{"mode":"top","zoom":2}}"#).unwrap_err();
+        assert!(e.message.contains("'zoom' for set_view"), "{}", e.message);
+        let e = parse_line(r#"{"v":1,"cmd":"show_path"}"#).unwrap_err();
+        assert!(e.message.contains("path"), "{}", e.message);
     }
 
     #[test]

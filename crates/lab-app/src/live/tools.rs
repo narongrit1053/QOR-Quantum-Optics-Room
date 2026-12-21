@@ -8,6 +8,7 @@ pub enum Group {
     Read,
     Write,
     App,
+    View,
 }
 
 pub struct Tool {
@@ -152,6 +153,65 @@ const TOOLS: &[Tool] = &[
                 &[],
             )
         },
+    },
+    Tool {
+        cmd: "beam-paths",
+        group: Group::Read,
+        usage: "",
+        summary: "every beam path as a tree that branches at each splitter (T/R, p/s, power %, length); each end has a path key",
+        example: "live beam-paths",
+        example_args: empty,
+        schema: none,
+    },
+    Tool {
+        cmd: "beam-profile",
+        group: Group::Read,
+        usage: "[--path KEY | --node ID] [--samples N]",
+        summary: "one path's beam: radius samples [z,w] along it, waists (w0, zR), each optic's aperture fill, power and polarization steps, other splitter outputs",
+        example: "live beam-profile --path \"1:5out,x\" --samples 40",
+        example_args: || json!({"path": "1:5out,x", "samples": 40}),
+        schema: || {
+            obj(
+                json!({"path": text("path key from beam_paths"), "node": int("or: the strongest path through this part"), "samples": int("radius samples, default 50")}),
+                &[],
+            )
+        },
+    },
+    Tool {
+        cmd: "beam-at",
+        group: Group::Read,
+        usage: "(--point \"[x,y,z]\" | --path KEY --z MM)",
+        summary: "the beam at a point (within 2 mm) or z mm along a path: 1/e2 diameter, power share of the source, height, curvature, pass",
+        example: "live beam-at --path \"1:5out,x\" --z 250",
+        example_args: || json!({"path": "1:5out,x", "z": 250}),
+        schema: || obj(json!({"point": vec3("[x,y,z] mm on a beam"), "path": text("path key"), "z": num("mm along the path")}), &[]),
+    },
+    Tool {
+        cmd: "beam-pins",
+        group: Group::Read,
+        usage: "",
+        summary: "the Beam Camera pins with the beam at each",
+        example: "live beam-pins",
+        example_args: empty,
+        schema: none,
+    },
+    Tool {
+        cmd: "measure",
+        group: Group::Read,
+        usage: "--a NODE|\"[x,y,z]\" --b NODE|\"[x,y,z]\"",
+        summary: "distance between two parts' origins (as the Measure tool snaps) or room points: distance, dx, dy, dz",
+        example: "live measure --a 5 --b 7",
+        example_args: || json!({"a": 5, "b": 7}),
+        schema: || obj(json!({"a": json!({"description": "node id, or [x,y,z] mm"}), "b": json!({"description": "node id, or [x,y,z] mm"})}), &["a", "b"]),
+    },
+    Tool {
+        cmd: "presets",
+        group: Group::Read,
+        usage: "",
+        summary: "table and breadboard presets for platform-add",
+        example: "live presets",
+        example_args: empty,
+        schema: none,
     },
     // Writes
     Tool {
@@ -308,6 +368,123 @@ const TOOLS: &[Tool] = &[
         }), &["node"]),
     },
     Tool {
+        cmd: "pin-add",
+        group: Group::Write,
+        usage: "(--point \"[x,y,z]\" | --path KEY --z MM) [--name TEXT]",
+        summary: "add a Beam Camera pin on a beam (up to 8)",
+        example: "live pin-add --path \"1:5out,x\" --z 250 --name \"After L1\" --doc TOKEN",
+        example_args: || json!({"path": "1:5out,x", "z": 250, "name": "After L1"}),
+        schema: || {
+            obj(json!({"point": vec3("[x,y,z] mm on a beam"), "path": text("path key"), "z": num("mm along the path"), "name": text("pin name")}), &[])
+        },
+    },
+    Tool {
+        cmd: "pin-remove",
+        group: Group::Write,
+        usage: "--pin N",
+        summary: "delete a Beam Camera pin",
+        example: "live pin-remove --pin 2 --doc TOKEN",
+        example_args: || json!({"pin": 2}),
+        schema: || obj(json!({"pin": int("pin number, 1 = first")}), &["pin"]),
+    },
+    Tool {
+        cmd: "pin-rename",
+        group: Group::Write,
+        usage: "--pin N --name TEXT",
+        summary: "rename a Beam Camera pin",
+        example: "live pin-rename --pin 1 --name Waist --doc TOKEN",
+        example_args: || json!({"pin": 1, "name": "Waist"}),
+        schema: || obj(json!({"pin": int("pin number, 1 = first"), "name": text("new name")}), &["pin", "name"]),
+    },
+    Tool {
+        cmd: "zone-add",
+        group: Group::Write,
+        usage: "--platform ID --shape rect|circle [--center \"[x,y]\"] [--size \"[w,h]\" | --radius MM] [--name TEXT]",
+        summary: "a zone without holes on a platform, platform-local mm (default: 100 x 100 or r 50 at the centre)",
+        example: "live zone-add --platform 1 --shape rect --center \"[200,0]\" --size \"[150,100]\" --name Pump --doc TOKEN",
+        example_args: || json!({"platform": 1, "shape": "rect", "center": [200, 0], "size": [150, 100], "name": "Pump"}),
+        schema: || {
+            obj(
+                json!({
+                    "platform": int("platform id"),
+                    "shape": text("rect or circle"),
+                    "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] platform-local mm"},
+                    "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[w,h] mm of a rect"},
+                    "radius": num("mm of a circle"),
+                    "name": text("zone name"),
+                }),
+                &["platform", "shape"],
+            )
+        },
+    },
+    Tool {
+        cmd: "zone-edit",
+        group: Group::Write,
+        usage: "--platform ID --zone N [--center \"[x,y]\"] [--size \"[w,h]\" | --radius MM] [--name TEXT]",
+        summary: "move, resize or rename a zone (numbers as in platforms)",
+        example: "live zone-edit --platform 1 --zone 1 --center \"[250,0]\" --doc TOKEN",
+        example_args: || json!({"platform": 1, "zone": 1, "center": [250, 0]}),
+        schema: || {
+            obj(
+                json!({
+                    "platform": int("platform id"),
+                    "zone": int("zone number, 1 = first"),
+                    "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] platform-local mm"},
+                    "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[w,h] mm of a rect"},
+                    "radius": num("mm of a circle"),
+                    "name": text("zone name"),
+                }),
+                &["platform", "zone"],
+            )
+        },
+    },
+    Tool {
+        cmd: "zone-remove",
+        group: Group::Write,
+        usage: "--platform ID --zone N",
+        summary: "delete a zone (later zones move up one number)",
+        example: "live zone-remove --platform 1 --zone 1 --doc TOKEN",
+        example_args: || json!({"platform": 1, "zone": 1}),
+        schema: || obj(json!({"platform": int("platform id"), "zone": int("zone number, 1 = first")}), &["platform", "zone"]),
+    },
+    Tool {
+        cmd: "room-set",
+        group: Group::Write,
+        usage: "[--width MM] [--depth MM] [--height MM] [--thickness MM]",
+        summary: "room size (a centred rectangle) and wall height and thickness, in one step",
+        example: "live room-set --width 7000 --depth 5000 --doc TOKEN",
+        example_args: || json!({"width": 7000, "depth": 5000}),
+        schema: || obj(json!({"width": num("mm along x"), "depth": num("mm along y"), "height": num("wall height mm"), "thickness": num("wall thickness mm")}), &[]),
+    },
+    Tool {
+        cmd: "room-walls",
+        group: Group::Write,
+        usage: "--on true|false",
+        summary: "add (true) or remove (false) the room's floor and walls",
+        example: "live room-walls --on true --doc TOKEN",
+        example_args: || json!({"on": true}),
+        schema: || obj(json!({"on": {"type": "boolean", "description": "true adds the room"}}), &["on"]),
+    },
+    Tool {
+        cmd: "platform-add",
+        group: Group::Write,
+        usage: "--preset ID [--position \"[x,y]\"] [--rotation DEG] [--on PLATFORM]",
+        summary: "add a table or breadboard from a preset (see presets), at a room position or on another platform",
+        example: "live platform-add --preset table-m-1500x1200 --position \"[0,2000]\" --doc TOKEN",
+        example_args: || json!({"preset": "table-m-1500x1200", "position": [0, 2000]}),
+        schema: || {
+            obj(
+                json!({
+                    "preset": text("preset id from presets"),
+                    "position": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x,y] room mm"},
+                    "rotation": num("degrees about the vertical"),
+                    "on": int("platform to stand on"),
+                }),
+                &["preset"],
+            )
+        },
+    },
+    Tool {
         cmd: "undo",
         group: Group::Write,
         usage: "",
@@ -380,6 +557,71 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    Tool {
+        cmd: "file",
+        group: Group::App,
+        usage: "--action new|open|save|save_as|export_svg",
+        summary: "ask the user to allow a File action (they get Allow / Deny in LabSetup, then pick the file); returns at once, poll file-status",
+        example: "live file --action save",
+        example_args: || json!({"action": "save"}),
+        schema: || obj(json!({"action": text("new, open, save, save_as or export_svg")}), &["action"]),
+    },
+    Tool {
+        cmd: "file-status",
+        group: Group::App,
+        usage: "",
+        summary: "the last file request: asking, running or done; refused when the user denied it or did not answer",
+        example: "live file-status",
+        example_args: empty,
+        schema: none,
+    },
+    // What the user sees
+    Tool {
+        cmd: "set-view",
+        group: Group::View,
+        usage: "--mode 3d|top|split|2d",
+        summary: "switch the view: 3D, Top, Split, or the 2D Diagram",
+        example: "live set-view --mode top",
+        example_args: || json!({"mode": "top"}),
+        schema: || obj(json!({"mode": text("3d, top, split or 2d")}), &["mode"]),
+    },
+    Tool {
+        cmd: "frame",
+        group: Group::View,
+        usage: "(--node ID | --platform ID | --all true)",
+        summary: "move the camera to fit a part, a platform or everything (the selection stays)",
+        example: "live frame --node 5",
+        example_args: || json!({"node": 5}),
+        schema: || obj(json!({"node": int("part to fit"), "platform": int("platform to fit"), "all": {"type": "boolean", "description": "fit everything"}}), &[]),
+    },
+    Tool {
+        cmd: "select",
+        group: Group::View,
+        usage: "(--nodes \"[ID,...]\" [--stack true] | --platform ID | --clear true)",
+        summary: "select parts as a click would (this replaces the user's selection); stack: the whole stack of one part",
+        example: "live select --nodes \"[5,6]\"",
+        example_args: || json!({"nodes": [5, 6]}),
+        schema: || {
+            obj(
+                json!({
+                    "nodes": {"type": "array", "items": {"type": "integer"}, "description": "node ids"},
+                    "platform": int("platform id"),
+                    "stack": {"type": "boolean", "description": "the whole stack of the one node"},
+                    "clear": {"type": "boolean", "description": "select nothing"},
+                }),
+                &[],
+            )
+        },
+    },
+    Tool {
+        cmd: "show-path",
+        group: Group::View,
+        usage: "--path KEY [--overlay true|false]",
+        summary: "open the Beam profile dock on a path and outline that path in yellow in the view, to show the user",
+        example: "live show-path --path \"1:5out,x\"",
+        example_args: || json!({"path": "1:5out,x"}),
+        schema: || obj(json!({"path": text("path key from beam_paths"), "overlay": {"type": "boolean", "description": "draw every path together"}}), &["path"]),
+    },
 ];
 
 pub fn tools() -> &'static [Tool] {
@@ -407,6 +649,8 @@ pub fn request_line(cmd: &str, args: Map<String, Value>, doc: Option<&str>) -> S
 const PREAMBLE: &str = r#"labsetup-cli live <command> [--pid N] [--doc TOKEN] [--json ARGS] [--arg-name value ...]
 
 Read `status` first and pass its doc token with --doc on writes. Use `features <node>` before `constrain`. Units are mm and degrees.
+Measure the beam (`beam-profile`, `beam-at`) before saying a setup works; `show-path` and `frame` show the user.
+`file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume.
 
 Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
 a JSON number, array or object (--position "[10,0,0]", --to '{"node":4}') is sent as one, anything else as a
@@ -423,8 +667,9 @@ pub fn help_text() -> String {
         (Group::Write, "Writes (each is one undo step, labelled \"Agent: ...\"):"),
         (
             Group::App,
-            "Downloadable catalog and reloading (no undo step, no --doc needed; book-add, book-remove, book-import\nand reload are refused as busy while LabSetup is busy, importing or updating the catalog):",
+            "Catalog, reloading and files (no undo step, no --doc needed; book-add, book-remove, book-import, reload\nand file are refused as busy while LabSetup is busy, importing or updating the catalog):",
         ),
+        (Group::View, "What the user sees (no undo step, no --doc needed; busy while the user is in the middle of something):"),
     ] {
         h.push_str("\n\n");
         h.push_str(title);
@@ -444,8 +689,12 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror", "undo", "redo",
-        "book", "book_list", "book_add", "book_remove", "book_import", "reload",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
+        "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
+        "undo", "redo",
+        "book", "book_list", "book_add", "book_remove", "book_import", "reload", "file", "file_status",
+        "set_view", "frame", "select", "show_path",
     ];
 
     #[test]

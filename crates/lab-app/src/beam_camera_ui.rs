@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lab_app::beam_camera::{FRAME_H, FRAME_W, Spot, frame_width_mm, next_pin_name, render, scale_bar_mm, spot_at};
+use lab_app::beam_camera::{FRAME_H, FRAME_W, Spot, frame_width_mm, pin_added, pin_removed, pin_renamed, render, scale_bar_mm, spot_at};
 use lab_core::glam::DVec3;
 use lab_core::units::format_length_with_unit;
 use lab_core::{BeamPin, Command, LengthUnit};
@@ -17,8 +17,6 @@ use crate::app_state::AppState;
 use crate::beams::power_label;
 use crate::ui_models::UiModels;
 
-/// More pins than this do not fit the panel.
-const MAX_PINS: usize = 8;
 /// Comparison thumbnails, px.
 const THUMB_W: u32 = 104;
 const THUMB_H: u32 = 65;
@@ -200,26 +198,17 @@ pub fn pin(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, a
     let Some(at) = at.or_else(|| STATE.with(|s| s.borrow().probe)) else { return };
     let pins = {
         let a = app.borrow();
-        let mut pins = a.session.doc.beam_pins.clone();
-        if pins.len() >= MAX_PINS {
-            crate::controller::show_toast(ui, &a, &format!("Up to {MAX_PINS} pins. Delete one to pin another."), false);
-            return;
+        match pin_added(&a.session.doc.beam_pins, at, None) {
+            Ok(Some(pins)) => pins,
+            Ok(None) => return,
+            Err(message) => return crate::controller::show_toast(ui, &a, &message, false),
         }
-        if pins.iter().any(|p| p.at.distance(at) < 1e-6) {
-            return;
-        }
-        pins.push(BeamPin { name: next_pin_name(&pins), at });
-        pins
     };
     set_pins(ui, app, models, pins, "Pin beam point");
 }
 
 pub fn delete(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, i: usize) {
-    let mut pins = app.borrow().session.doc.beam_pins.clone();
-    if i >= pins.len() {
-        return;
-    }
-    pins.remove(i);
+    let Some(pins) = pin_removed(&app.borrow().session.doc.beam_pins, i) else { return };
     // Ticks follow their pins.
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -235,17 +224,12 @@ pub fn delete(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
 
 /// Renames pin `i`; false refuses an empty name.
 pub fn rename(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, i: usize, text: &str) -> bool {
-    let name = text.trim();
-    let mut pins = app.borrow().session.doc.beam_pins.clone();
-    let Some(pin) = pins.get_mut(i) else { return false };
-    if name.is_empty() {
-        return false;
+    let renamed = pin_renamed(&app.borrow().session.doc.beam_pins, i, text);
+    match renamed {
+        Ok(Some(pins)) => set_pins(ui, app, models, pins, "Rename pin"),
+        Ok(None) => {}
+        Err(_) => return false,
     }
-    if pin.name == name {
-        return true;
-    }
-    pin.name = name.into();
-    set_pins(ui, app, models, pins, "Rename pin");
     true
 }
 

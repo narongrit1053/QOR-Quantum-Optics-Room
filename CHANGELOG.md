@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.21
+
+- **AI agents can measure the beam.** New live and MCP tools read the beam paths, a path's profile (waists, optics, tightest aperture, power and sampled widths), the beam at a point or distance, and add, rename or remove Beam Camera pins.
+- **AI agents can show you things.** Switch between 3D, Top, Split and the 2D Diagram, frame a part or platform, select parts or a whole stack, and open a beam path in the Beam profile dock with its yellow outline. These take no undo step.
+- **AI agents can lay out the table.** Measure between parts or points, list platform presets, add, edit or remove zones, resize the room, turn walls on or off and add a platform. Each is one undo step labelled "Agent: ...".
+- **File actions ask you first.** An agent can ask to start a new project, open, save, save as or export SVG; LabSetup shows *Allow* or *Deny*, and nothing happens if you deny or don't answer in 2 minutes. You still pick the file yourself; if you cancel that window, the agent is told you cancelled.
+- **AI agent activity panel.** Click the agent badge to see each request (time, tool, short arguments, ok or error). *Stop* refuses every further request ("stopped by user") until you press *Resume*; the Settings switch is unchanged.
+- **Agent instructions.** Agents are told to measure the beam before saying a setup works, to use the path outline and framing to show you, and that file actions need your approval.
+
 ## v0.0.20
 
 - **New projects start without a room.** Add one with *Room* on the Room tab; adding a door or window adds the room too. Projects that already have a room open unchanged.

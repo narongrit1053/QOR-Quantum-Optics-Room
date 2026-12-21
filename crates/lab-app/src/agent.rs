@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lab_app::live::features::FeatureLookup;
 use lab_app::live::protocol::{
-    AppRequest, Envelope, ErrorCode, LiveError, ReadRequest, Request, WriteRequest, err_line, ok_line, parse_line,
+    AppRequest, Envelope, ErrorCode, LiveError, ReadRequest, Request, ViewRequest, WriteRequest, err_line, ok_line, parse_line,
 };
 use lab_app::live::read::{StatusInfo, read};
 use lab_app::live::resolve::{Ctx, quat_to_euler_deg, resolve};
@@ -41,6 +41,8 @@ pub struct Agent {
     pub last_label: Option<String>,
     /// Repeating 1 s check that hides the badge; runs only while the badge is shown.
     badge_timer: slint::Timer,
+    /// The user pressed Stop in the activity panel: every request is refused until Resume.
+    stopped: bool,
 }
 
 impl Agent {
@@ -55,7 +57,125 @@ impl Agent {
 struct Queued {
     doc: Option<String>,
     request: WriteRequest,
-    reply: Sender<String>,
+    reply: Reply,
+}
+
+/// The one way a reply leaves the app; it also records the outcome in the activity panel.
+struct Reply {
+    tx: Sender<String>,
+    entry: u64,
+}
+
+impl Reply {
+    /// Logs the request line as a new entry.
+    fn new(tx: Sender<String>, line: &str) -> Self {
+        let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+        let tool = v["cmd"].as_str().unwrap_or("?").to_string();
+        let mut args = v.get("args").map_or(String::new(), Value::to_string);
+        if args.chars().count() > 80 {
+            args = args.chars().take(79).collect::<String>() + "…";
+        }
+        let time = crate::files::clock_time(std::time::SystemTime::now());
+        let entry = LOG.with(|l| {
+            let mut l = l.borrow_mut();
+            let id = l.back().map_or(1, |e: &LogEntry| e.id + 1);
+            l.push_back(LogEntry { id, time, tool, args, result: None });
+            if l.len() > MAX_LOG {
+                l.pop_front();
+            }
+            id
+        });
+        show_log();
+        Self { tx, entry }
+    }
+
+    fn send(&self, line: String) {
+        let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let result = match v["ok"].as_bool() {
+            Some(true) => (true, "ok".to_string()),
+            _ => (false, v["error"]["code"].as_str().unwrap_or("error").to_string()),
+        };
+        LOG.with(|l| {
+            if let Some(e) = l.borrow_mut().iter_mut().find(|e| e.id == self.entry) {
+                e.result = Some(result);
+            }
+        });
+        show_log();
+        let _ = self.tx.send(line);
+    }
+}
+
+/// Requests kept in the activity panel.
+const MAX_LOG: usize = 200;
+
+struct LogEntry {
+    id: u64,
+    time: String,
+    tool: String,
+    args: String,
+    /// ok, and "ok" or the error code; `None` while it waits.
+    result: Option<(bool, String)>,
+}
+
+/// Fills the panel on the next turn: replies are sent while `AppState` may be borrowed.
+fn show_log() {
+    slint::Timer::single_shot(Duration::ZERO, || {
+        let Some((ui, app, _)) = context() else { return };
+        let rows: Vec<lab_ui::AgentLogRow> = LOG.with(|l| {
+            l.borrow()
+                .iter()
+                .rev()
+                .map(|e| lab_ui::AgentLogRow {
+                    time: e.time.as_str().into(),
+                    tool: e.tool.as_str().into(),
+                    args: e.args.as_str().into(),
+                    ok: e.result.as_ref().is_none_or(|r| r.0),
+                    result: e.result.as_ref().map_or("waiting", |r| r.1.as_str()).into(),
+                })
+                .collect()
+        });
+        ui.set_agent_log(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let a = app.borrow();
+        ui.set_agent_enabled(a.agent.is_some());
+        ui.set_agent_stopped(a.agent.as_ref().is_some_and(|g| g.stopped));
+    });
+}
+
+/// The panel's Stop and Resume, and opening or closing it (the badge).
+pub fn panel_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, id: &str) {
+    match id {
+        "agent.panel" => ui.set_agent_panel_open(!ui.get_agent_panel_open()),
+        "agent.stop" => stop_requests(ui, app),
+        "agent.resume" => {
+            if let Some(agent) = app.borrow_mut().agent.as_mut() {
+                agent.stopped = false;
+            }
+            refresh_badge(ui, app, false);
+        }
+        _ => {}
+    }
+    show_log();
+}
+
+fn stopped_error() -> LiveError {
+    LiveError::new(ErrorCode::Refused, "stopped by user: the user pressed Stop in LabSetup's AI agent panel; ask them to press Resume")
+}
+
+/// Stop: refuses queued writes and an open file question; the Settings toggle stays on.
+fn stop_requests(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
+    let queue = {
+        let mut a = app.borrow_mut();
+        let Some(agent) = a.agent.as_mut() else { return };
+        agent.stopped = true;
+        agent.timer.stop();
+        std::mem::take(&mut agent.queue)
+    };
+    let token = app.borrow().doc_token.to_string();
+    for q in queue {
+        q.reply.send(err_line(&token, &stopped_error()));
+    }
+    end_confirm(ui, app, "stopped");
+    refresh_badge(ui, app, false);
 }
 
 type Context = (slint::Weak<AppWindow>, Rc<RefCell<AppState>>, Rc<UiModels>);
@@ -65,6 +185,8 @@ thread_local! {
     static CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };
     /// Detected features by `(part id, node params as JSON)`.
     static FEATURES: RefCell<HashMap<(String, String), Vec<Feature>>> = RefCell::new(HashMap::new());
+    /// The activity panel's requests, oldest first (outside `AppState`: replies are sent while it is borrowed).
+    static LOG: RefCell<VecDeque<LogEntry>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn context() -> Option<(AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>)> {
@@ -81,8 +203,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         let app = app.clone();
         move || {
             if let Some(ui) = ui.upgrade() {
-                // Same path as the menu, so the sheet shows the current values.
-                crate::settings_ui::open(&ui, &app.borrow());
+                panel_action(&ui, &app, "agent.panel");
             }
         }
     });
@@ -110,6 +231,7 @@ pub fn set_enabled(ui: &AppWindow, app: &Rc<RefCell<AppState>>, _models: &Rc<UiM
                 timer: slint::Timer::default(),
                 last_label: None,
                 badge_timer: slint::Timer::default(),
+                stopped: false,
             });
         }
         Err(error) => {
@@ -130,11 +252,13 @@ fn stop(ui: &AppWindow, app: &Rc<RefCell<AppState>>, why: LiveError) {
     let Some(agent) = app.borrow_mut().agent.take() else { return };
     let token = app.borrow().doc_token.to_string();
     for q in agent.queue {
-        let _ = q.reply.send(err_line(&token, &why));
+        q.reply.send(err_line(&token, &why));
     }
     #[cfg(windows)]
     agent.server.stop();
     ui.set_agent_status("".into());
+    end_confirm(ui, app, "stopped");
+    show_log();
 }
 
 fn closing() -> LiveError {
@@ -188,8 +312,10 @@ fn disabled() -> LiveError {
 fn admit(env: &Envelope, token: u64, busy: bool) -> Result<(), LiveError> {
     match &env.request {
         Request::Read(_) => return Ok(()),
-        // App requests don't touch the document: no token check.
+        // App and view requests don't touch the document: no token check.
         Request::App(r) if !r.mutates() || !busy => return Ok(()),
+        Request::View(_) if !busy => return Ok(()),
+        Request::View(_) => return Err(LiveError::new(ErrorCode::Busy, "the user is in the middle of something; retry shortly")),
         _ => {}
     }
     if env.doc.as_ref().is_some_and(|d| *d != token.to_string()) {
@@ -223,16 +349,19 @@ impl Pacer {
 
 /// Runs on the UI thread for each request line; sends exactly one reply line.
 fn on_line(line: String, reply: Sender<String>) {
+    let reply = Reply::new(reply, &line);
     let Some((ui, app, models)) = context() else {
-        let _ = reply.send(err_line("", &disabled()));
+        reply.send(err_line("", &disabled()));
         return;
     };
     let token = app.borrow().doc_token;
-    let fail = |e: LiveError| {
-        let _ = reply.send(err_line(&token.to_string(), &e));
+    let fail = |e: LiveError| reply.send(err_line(&token.to_string(), &e));
+    let stopped = match app.borrow().agent.as_ref() {
+        None => return fail(disabled()), // raced a disable
+        Some(agent) => agent.stopped,
     };
-    if app.borrow().agent.is_none() {
-        return fail(disabled()); // raced a disable
+    if stopped {
+        return fail(stopped_error());
     }
     let env = match parse_line(&line) {
         Ok(env) => env,
@@ -258,12 +387,18 @@ fn on_line(line: String, reply: Sender<String>) {
                 path: a.session.location.as_ref().map(|l| l.path.clone()),
                 dirty: a.session.is_dirty(),
                 undo_label: a.session.history.undo_label().map(str::to_owned),
+                view: view_name(&ui).into(),
+                selection: selection_json(&a),
             };
-            let _ = reply.send(answer(&a, with_ctx(&a, |ctx| read(&r, ctx, &status))));
+            reply.send(answer(&a, with_ctx(&a, |ctx| read(&r, ctx, &status))));
         }
         Request::App(r) => {
             let line = app_request(&ui, &app, &models, r);
-            let _ = reply.send(line);
+            reply.send(line);
+        }
+        Request::View(r) => {
+            let result = view_request(&ui, &app, &models, r);
+            reply.send(answer(&app.borrow(), result));
         }
         Request::Write(request) => {
             if let Some(agent) = app.borrow_mut().agent.as_mut() {
@@ -307,6 +442,8 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
             Ok(count) => Ok(json!({"started": count > 0, "count": count})),
             Err(message) => Err(LiveError::new(ErrorCode::Busy, message)),
         },
+        AppRequest::File { action } => file_request(ui, app, &action),
+        AppRequest::FileStatus => file_status(&app.borrow()),
         AppRequest::Reload => {
             let skipped = crate::catalog_book::resync(ui);
             let warnings = crate::library::reload_catalog(&mut app.borrow_mut(), models);
@@ -320,6 +457,252 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         }
     };
     answer(&app.borrow(), result)
+}
+
+/// A file action the agent asked for: `state` is asking, running, done, failed, denied,
+/// timed_out, stopped or cancelled.
+#[derive(Clone, Debug, PartialEq)]
+struct FileJob {
+    id: u32,
+    action: String,
+    state: &'static str,
+    /// The doc token when the user allowed it (new and open are done when it changes).
+    token: u64,
+}
+
+thread_local! {
+    static FILE_JOB: RefCell<Option<FileJob>> = const { RefCell::new(None) };
+    /// Closes an unanswered confirm.
+    static CONFIRM_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// How long the user has to answer the confirm.
+const CONFIRM_WAIT: Duration = Duration::from_secs(120);
+
+/// Agent action, File menu action, what the confirm says it wants to do.
+const FILE_ACTIONS: &[(&str, &str, &str)] = &[
+    ("new", "file.new", "start a new project"),
+    ("open", "file.open", "open another project"),
+    ("save", "file.save", "save"),
+    ("save_as", "file.save_as", "save a copy of"),
+    ("export_svg", "file.export_svg", "export the top view as SVG of"),
+];
+
+fn set_job(f: impl FnOnce(&mut Option<FileJob>)) {
+    FILE_JOB.with(|j| f(&mut j.borrow_mut()));
+}
+
+/// Asks the user in the app; the File menu's own action runs only on Allow. Answers at once.
+fn file_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, action: &str) -> Result<Value, LiveError> {
+    if action == "export_pdf" {
+        return Err(LiveError::new(ErrorCode::Refused, "LabSetup has no PDF export; use export_svg"));
+    }
+    let Some(&(_, _, verb)) = FILE_ACTIONS.iter().find(|a| a.0 == action) else {
+        return Err(LiveError::new(ErrorCode::BadRequest, "action must be new, open, save, save_as or export_svg"));
+    };
+    if FILE_JOB.with(|j| j.borrow().as_ref().is_some_and(|j| j.state == "asking")) || is_busy(&app.borrow(), ui_busy(ui)) {
+        return Err(LiveError::new(ErrorCode::Busy, "the user is busy or still answering a request; retry shortly"));
+    }
+    let id = FILE_JOB.with(|j| j.borrow().as_ref().map_or(1, |j| j.id + 1));
+    let what = match action {
+        "new" | "open" => verb.to_string(),
+        _ => format!("{verb} “{}”", app.borrow().session.title()),
+    };
+    controller::show_sheet(
+        ui,
+        &mut app.borrow_mut(),
+        crate::app_state::SheetKind::AgentConfirm,
+        &format!("An AI agent wants to {what}"),
+        "Nothing happens unless you allow it. You still choose the file in the next window.",
+        &["Allow", "Deny"],
+        1,
+        -1,
+    );
+    set_job(|j| *j = Some(FileJob { id, action: action.into(), state: "asking", token: 0 }));
+    CONFIRM_TIMER.with(|t| {
+        t.start(slint::TimerMode::SingleShot, CONFIRM_WAIT, move || {
+            let Some((ui, app, _)) = context() else { return };
+            end_confirm(&ui, &app, "timed_out");
+        })
+    });
+    Ok(json!({"id": id, "state": "asking"}))
+}
+
+/// Closes an open confirm with `state` (no answer: timed_out; Stop: stopped).
+fn end_confirm(ui: &AppWindow, app: &Rc<RefCell<AppState>>, state: &'static str) {
+    let asking = FILE_JOB.with(|j| j.borrow().as_ref().is_some_and(|j| j.state == "asking"));
+    if !asking {
+        return;
+    }
+    CONFIRM_TIMER.with(|t| t.stop());
+    set_job(|j| j.as_mut().unwrap().state = state);
+    let mut a = app.borrow_mut();
+    if a.sheet == Some(crate::app_state::SheetKind::AgentConfirm) {
+        controller::close_sheet(ui, &mut a);
+    }
+}
+
+/// The confirm's Allow (true) or Deny.
+pub fn on_confirm(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, allow: bool) {
+    controller::close_sheet(ui, &mut app.borrow_mut());
+    CONFIRM_TIMER.with(|t| t.stop());
+    let Some(job) = FILE_JOB.with(|j| j.borrow().clone()).filter(|j| j.state == "asking") else { return };
+    if !allow {
+        return set_job(|j| j.as_mut().unwrap().state = "denied");
+    }
+    // The export panel opens and the user finishes there; the rest end in a save or a load.
+    let state = if job.action == "export_svg" { "done" } else { "running" };
+    let token = app.borrow().doc_token;
+    set_job(|j| *j = Some(FileJob { state, token, ..job.clone() }));
+    let id = FILE_ACTIONS.iter().find(|a| a.0 == job.action).map_or("", |a| a.1);
+    crate::files::handle_file_action(ui, app, models, id);
+}
+
+/// A save or load ended (`files::handle_io_result`).
+pub fn file_io_done(ok: bool) {
+    end_running(if ok { "done" } else { "failed" });
+}
+
+/// The user cancelled the Open or Save window, or the "Save changes?" question.
+pub fn file_cancelled() {
+    end_running("cancelled");
+}
+
+fn end_running(state: &'static str) {
+    set_job(|j| {
+        if let Some(j) = j.as_mut().filter(|j| j.state == "running") {
+            j.state = state;
+        }
+    });
+}
+
+fn file_status(a: &AppState) -> Result<Value, LiveError> {
+    let mut job = FILE_JOB.with(|j| j.borrow().clone()).ok_or_else(|| LiveError::new(ErrorCode::NotFound, "no file request yet"))?;
+    if job.state == "running" && matches!(job.action.as_str(), "new" | "open") && a.doc_token != job.token {
+        job.state = "done";
+        set_job(|j| *j = Some(job.clone()));
+    }
+    let refused = |m: &str| Err(LiveError::new(ErrorCode::Refused, format!("file request {}: {m}", job.id)));
+    match job.state {
+        "denied" => refused("the user denied it"),
+        "timed_out" => refused("the user did not answer in 2 minutes"),
+        "stopped" => refused("the user stopped AI control"),
+        "cancelled" => refused("the user cancelled it"),
+        state => {
+            let note = match (state, job.action.as_str()) {
+                ("running", _) => "waiting for the user in the file window",
+                ("done", "export_svg") => "the SVG export panel is open; the user picks where to save",
+                ("done", "new" | "open") => "another project is open: read status again for its doc token",
+                _ => "",
+            };
+            Ok(json!({"id": job.id, "action": job.action, "state": state, "note": note, "title": a.session.title(), "dirty": a.session.is_dirty()}))
+        }
+    }
+}
+
+fn view_name(ui: &AppWindow) -> &'static str {
+    match (ui.get_workspace(), ui.get_view_mode()) {
+        (1, _) => "2d",
+        (_, 1) => "top",
+        (_, 2) => "split",
+        _ => "3d",
+    }
+}
+
+fn selection_json(a: &AppState) -> Value {
+    use lab_core::SelectionTarget;
+    let primary = match a.session.selection {
+        Some(SelectionTarget::Node(id)) => json!({"node": id.0}),
+        Some(SelectionTarget::Platform(id)) => json!({"platform": id.0}),
+        Some(SelectionTarget::Room) => json!("room"),
+        None => Value::Null,
+    };
+    json!({"primary": primary, "extra": a.session.extra.iter().map(|n| n.0).collect::<Vec<_>>()})
+}
+
+/// What the user sees, through the same actions as the ribbon, the scene list and the path menu.
+fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, r: ViewRequest) -> Result<Value, LiveError> {
+    let bad = |m: &str| Err(LiveError::new(ErrorCode::BadRequest, m));
+    let missing = |m: String| LiveError::new(ErrorCode::NotFound, m);
+    match r {
+        ViewRequest::SetView { mode } => {
+            let ids: &[&str] = match mode.as_str() {
+                "3d" => &["workspace.layout", "view.3d"],
+                "top" => &["workspace.layout", "view.top"],
+                "split" => &["workspace.layout", "view.split"],
+                "2d" => &["workspace.diagram"],
+                _ => return bad("mode must be 3d, top, split or 2d"),
+            };
+            for id in ids {
+                controller::run_action(ui, app, models, id);
+            }
+            Ok(json!({"view": view_name(ui)}))
+        }
+        ViewRequest::Frame { node, platform, all } => {
+            let a = app.borrow();
+            let target = match (node, platform, all.unwrap_or(false)) {
+                (Some(n), None, false) => {
+                    a.session.doc.node(lab_core::NodeId(n)).ok_or_else(|| missing(format!("no node {n}")))?;
+                    lab_viewport::FrameTarget::Node(lab_core::NodeId(n))
+                }
+                (None, Some(p), false) => {
+                    a.session.doc.platform(lab_core::PlatformId(p)).ok_or_else(|| missing(format!("no platform {p}")))?;
+                    lab_viewport::FrameTarget::Platform(lab_core::PlatformId(p))
+                }
+                (None, None, true) => lab_viewport::FrameTarget::All,
+                _ => return bad("frame needs one of node, platform or all: true"),
+            };
+            if ui.get_workspace() == 1 {
+                return Err(LiveError::new(ErrorCode::Refused, "frame works in the 3D layout; set_view 3d or top first"));
+            }
+            a.send(lab_viewport::ViewportRequest::Frame(target));
+            Ok(json!({"view": view_name(ui)}))
+        }
+        ViewRequest::Select { nodes, platform, stack, clear } => {
+            let sel = {
+                let a = app.borrow();
+                let doc = &a.session.doc;
+                match (nodes.unwrap_or_default().as_slice(), platform, clear.unwrap_or(false)) {
+                    ([], None, true) => lab_app::multi_select::Sel::default(),
+                    ([], Some(p), false) => {
+                        doc.platform(lab_core::PlatformId(p)).ok_or_else(|| missing(format!("no platform {p}")))?;
+                        lab_app::multi_select::Sel { primary: Some(lab_core::SelectionTarget::Platform(lab_core::PlatformId(p))), extra: Vec::new() }
+                    }
+                    (ids, None, false) if !ids.is_empty() => {
+                        let ids: Vec<lab_core::NodeId> = ids.iter().map(|&n| lab_core::NodeId(n)).collect();
+                        if let Some(n) = ids.iter().find(|&&n| doc.node(n).is_none()) {
+                            return Err(missing(format!("no node {}", n.0)));
+                        }
+                        match (stack.unwrap_or(false), ids.as_slice()) {
+                            (false, _) => lab_app::multi_select::Sel::from_nodes(&ids),
+                            (true, [one]) => lab_app::multi_select::stack(doc, *one),
+                            (true, _) => return bad("stack selects the stack of one node"),
+                        }
+                    }
+                    _ => return bad("select needs nodes, platform, or clear: true"),
+                }
+            };
+            controller::select_sel(ui, app, models, sel);
+            Ok(json!({"selection": selection_json(&app.borrow())}))
+        }
+        ViewRequest::ShowPath { path, overlay } => {
+            let title = {
+                let a = app.borrow();
+                with_ctx(&a, |ctx| {
+                    let segs = lab_app::live::read::path_segs(ctx, Some(&path), None)?;
+                    lab_app::live::read::view(ctx, &segs).map(|v| v.title)
+                })?
+            };
+            crate::profile_panel::open(ui, app);
+            let a = app.borrow();
+            crate::profile_panel::action(ui, &a, &format!("profile.pick.{path}"));
+            if overlay.is_some_and(|o| o != crate::profile_panel::overlay()) {
+                crate::profile_panel::action(ui, &a, "profile.overlay");
+            }
+            crate::profile_panel::action(ui, &a, "profile.sync");
+            Ok(json!({"path": path, "title": title, "overlay": crate::profile_panel::overlay()}))
+        }
+    }
 }
 
 fn add(ui: &AppWindow, app: &Rc<RefCell<AppState>>, parts: &[String], add: bool) -> Result<Value, LiveError> {
@@ -358,7 +741,7 @@ fn with_ctx<R>(a: &AppState, f: impl FnOnce(&Ctx) -> R) -> R {
     f(&Ctx { doc: &a.session.doc, catalog: &a.catalog, holes: &holes, features: &Features, trace: &a.beams, bundles: &a.settings.bundles })
 }
 
-fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u32>, height: Option<u32>, reply: Sender<String>) {
+fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u32>, height: Option<u32>, reply: Reply) {
     let path = path.unwrap_or_else(|| {
         let mut a = app.borrow_mut();
         a.agent_snapshots += 1;
@@ -373,7 +756,7 @@ fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u3
         } else {
             Err(LiveError::new(ErrorCode::Refused, "the view could not be rendered"))
         };
-        let _ = reply.send(answer(&app.borrow(), result));
+        reply.send(answer(&app.borrow(), result));
     };
     crate::export_png::render_to(app, path, width.unwrap_or(1280), height.unwrap_or(800), Box::new(done));
 }
@@ -395,7 +778,11 @@ fn badge_visible(last_seen: Option<Instant>, now: Instant) -> bool {
 fn refresh_badge(ui: &AppWindow, app: &Rc<RefCell<AppState>>, seen: bool) {
     let mut a = app.borrow_mut();
     let Some(agent) = a.agent.as_mut() else { return };
-    if seen || badge_visible(agent.last_seen(), Instant::now()) {
+    if agent.stopped {
+        // Stays up, so the user can find Resume.
+        ui.set_agent_status("Agent stopped".into());
+        agent.badge_timer.stop();
+    } else if seen || badge_visible(agent.last_seen(), Instant::now()) {
         ui.set_agent_status(badge_text(agent.last_label.as_deref()).into());
         if !agent.badge_timer.running() {
             agent.badge_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
@@ -419,7 +806,7 @@ fn drain(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
     };
     if let Some(job) = job {
         let line = apply(ui, app, models, job.doc, job.request);
-        let _ = job.reply.send(line);
+        job.reply.send(line);
     }
     let mut a = app.borrow_mut();
     let Some(agent) = a.agent.as_mut() else { return };
@@ -452,7 +839,7 @@ fn apply(
     if let Err(e) = admitted {
         return answer(&app.borrow(), Err(e));
     }
-    let before = app.borrow().session.doc.nodes.clone();
+    let before = app.borrow().session.doc.clone();
     let label = match request {
         WriteRequest::Undo | WriteRequest::Redo => {
             let redo = matches!(request, WriteRequest::Redo);
@@ -490,8 +877,9 @@ fn apply(
     }
     refresh_badge(ui, app, true);
     let a = app.borrow();
-    let changed: Vec<&Node> = a.session.doc.nodes.iter().filter(|n| !before.contains(n)).collect();
-    let result = json!({
+    let doc = &a.session.doc;
+    let changed: Vec<&Node> = doc.nodes.iter().filter(|n| !before.nodes.contains(n)).collect();
+    let mut result = json!({
         "changed": changed.iter().map(|n| n.id.0).collect::<Vec<_>>(),
         "poses": changed.iter().map(|n| json!({
             "id": n.id.0,
@@ -500,6 +888,17 @@ fn apply(
         })).collect::<Vec<_>>(),
         "undo": a.session.history.undo_label(),
     });
+    // Writes that are not about parts say what else they changed.
+    let platforms: Vec<u64> = doc.platforms.iter().filter(|p| !before.platforms.contains(p)).map(|p| p.id.0).collect();
+    if !platforms.is_empty() {
+        result["platforms"] = json!(platforms);
+    }
+    if doc.room != before.room {
+        result["room"] = json!(true);
+    }
+    if doc.beam_pins != before.beam_pins {
+        result["pins"] = json!(doc.beam_pins.iter().enumerate().map(|(i, p)| json!({"pin": i + 1, "name": p.name, "at": [p.at.x, p.at.y, p.at.z]})).collect::<Vec<_>>());
+    }
     answer(&a, Ok(result))
 }
 
@@ -510,6 +909,153 @@ mod tests {
 
     fn env(line: &str) -> Envelope {
         parse_line(line).unwrap()
+    }
+
+    #[test]
+    fn view_requests_ignore_the_token_but_not_busy() {
+        let e = env(r#"{"v":1,"cmd":"frame","args":{"all":true},"doc":"old"}"#);
+        assert!(admit(&e, 1, false).is_ok());
+        assert_eq!(admit(&e, 1, true).unwrap_err().code, ErrorCode::Busy);
+    }
+
+    /// The view tools run the ribbon's view actions, the scene list's selection and the path menu's pick.
+    #[test]
+    fn view_tools_drive_the_window() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let run = |r: ViewRequest| view_request(&ui, &app, &models, r);
+        let mode = |m: &str| ViewRequest::SetView { mode: m.into() };
+        assert_eq!(run(mode("top")).unwrap()["view"], "top");
+        assert_eq!((ui.get_view_mode(), ui.get_workspace()), (1, 0));
+        assert_eq!(run(mode("2d")).unwrap()["view"], "2d");
+        assert_eq!(run(ViewRequest::Frame { node: None, platform: None, all: Some(true) }).unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(run(mode("3d")).unwrap()["view"], "3d");
+        assert_eq!(ui.get_workspace(), 0);
+        assert_eq!(run(mode("side")).unwrap_err().code, ErrorCode::BadRequest);
+
+        let m1 = app.borrow().session.doc.nodes.iter().find(|n| n.name == "M1").unwrap().id.0;
+        assert!(run(ViewRequest::Frame { node: Some(m1), platform: None, all: None }).is_ok());
+        assert_eq!(run(ViewRequest::Frame { node: Some(9999), platform: None, all: None }).unwrap_err().code, ErrorCode::NotFound);
+
+        let sel = run(ViewRequest::Select { nodes: Some(vec![m1]), platform: None, stack: None, clear: None }).unwrap();
+        assert_eq!(sel["selection"]["primary"], json!({"node": m1}));
+        // A part stacked on M1.
+        let (root, under) = {
+            let mut a = app.borrow_mut();
+            let doc = &mut a.session.doc;
+            let mut n = doc.node(lab_core::NodeId(m1)).unwrap().clone();
+            n.id = lab_core::NodeId(doc.next_free_id());
+            (n.parent, n.attach) = (lab_core::Parent::Node(lab_core::NodeId(m1)), lab_core::Attach::Free);
+            let id = n.id;
+            lab_core::Command::AddNode { node: n, index: None }.apply(doc).unwrap();
+            (doc.chain_root(id).0, id.0)
+        };
+        assert_ne!(root, under);
+        let stack = run(ViewRequest::Select { nodes: Some(vec![under]), platform: None, stack: Some(true), clear: None }).unwrap();
+        assert_eq!(stack["selection"]["primary"], json!({"node": root}), "{stack}");
+        assert_eq!(run(ViewRequest::Select { nodes: None, platform: None, stack: None, clear: Some(true) }).unwrap()["selection"]["primary"], Value::Null);
+        assert_eq!(run(ViewRequest::Select { nodes: Some(vec![9999]), platform: None, stack: None, clear: None }).unwrap_err().code, ErrorCode::NotFound);
+
+        let key = {
+            let a = app.borrow();
+            lab_app::beam_paths::key(&a.beams, &lab_app::beam_paths::paths(&a.beams)[1])
+        };
+        let shown = run(ViewRequest::ShowPath { path: key.clone(), overlay: None }).unwrap();
+        assert!(shown["title"].as_str().unwrap().ends_with(" mm"));
+        assert!(ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE);
+        assert_eq!(run(ViewRequest::ShowPath { path: "9:x".into(), overlay: None }).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    /// A file action asks first: the confirm sheet opens and nothing runs; Deny or no answer
+    /// refuses it, Allow runs the File menu's action. Never silent, one question at a time.
+    #[test]
+    fn file_actions_ask_the_user_first() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let asked = file_request(&ui, &app, "save").unwrap();
+        assert_eq!(asked["state"], "asking");
+        assert!(ui.get_sheet_open() && ui.get_sheet_title().starts_with("An AI agent wants to save"), "{}", ui.get_sheet_title());
+        assert_eq!(app.borrow().sheet, Some(crate::app_state::SheetKind::AgentConfirm));
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "asking");
+        assert_eq!(file_request(&ui, &app, "save").unwrap_err().code, ErrorCode::Busy, "one question at a time");
+
+        on_confirm(&ui, &app, &models, false);
+        assert!(!ui.get_sheet_open());
+        let denied = file_status(&app.borrow()).unwrap_err();
+        assert!(denied.code == ErrorCode::Refused && denied.message.contains("denied"), "{denied:?}");
+
+        file_request(&ui, &app, "save_as").unwrap();
+        end_confirm(&ui, &app, "timed_out");
+        assert!(!ui.get_sheet_open());
+        assert!(file_status(&app.borrow()).unwrap_err().message.contains("did not answer"));
+
+        let n = file_request(&ui, &app, "export_svg").unwrap()["id"].clone();
+        on_confirm(&ui, &app, &models, true);
+        let done = file_status(&app.borrow()).unwrap();
+        assert_eq!((done["id"].clone(), done["state"].as_str()), (n, Some("done")));
+
+        file_request(&ui, &app, "save").unwrap();
+        on_confirm(&ui, &app, &models, true);
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "running");
+        file_io_done(true);
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "done");
+        file_cancelled();
+        assert_eq!(file_status(&app.borrow()).unwrap()["state"], "done", "only a running job is cancelled");
+
+        file_request(&ui, &app, "open").unwrap();
+        on_confirm(&ui, &app, &models, true);
+        file_cancelled();
+        let cancelled = file_status(&app.borrow()).unwrap_err();
+        assert!(cancelled.code == ErrorCode::Refused && cancelled.message.contains("cancelled"), "{cancelled:?}");
+
+        assert_eq!(file_request(&ui, &app, "export_pdf").unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(file_request(&ui, &app, "delete").unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    /// Stop refuses every request with "stopped by user" (not "disabled") and closes an open
+    /// file question; Resume lets them through again. Each request is logged with its outcome.
+    #[cfg(windows)]
+    #[test]
+    fn stop_and_resume_and_the_log() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        connect(&ui, &app, &models);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let server = lab_app::live::pipe::Server::start(&format!(r"\\.\pipe\labsetup-agent-test-{nanos}"), |_| mpsc::channel().1).unwrap();
+        app.borrow_mut().agent = Some(Agent {
+            server,
+            queue: VecDeque::new(),
+            pacer: Pacer::default(),
+            timer: slint::Timer::default(),
+            last_label: None,
+            badge_timer: slint::Timer::default(),
+            stopped: false,
+        });
+        let ask = |line: &str| {
+            let (tx, rx) = mpsc::channel();
+            on_line(line.into(), tx);
+            serde_json::from_str::<Value>(&rx.recv().unwrap()).unwrap()
+        };
+        let status = r#"{"v":1,"cmd":"status"}"#;
+        assert_eq!(ask(status)["ok"], true);
+        file_request(&ui, &app, "save").unwrap();
+
+        panel_action(&ui, &app, "agent.stop");
+        let r = ask(status);
+        assert_eq!(r["error"]["code"], "refused");
+        assert!(r["error"]["message"].as_str().unwrap().starts_with("stopped by user"));
+        assert!(!ui.get_sheet_open(), "Stop closes the file question");
+        assert!(file_status(&app.borrow()).unwrap_err().message.contains("stopped"));
+        assert_eq!(ui.get_agent_status(), "Agent stopped");
+        assert!(app.borrow().settings.allow_agents == lab_file::Settings::default().allow_agents, "the Settings toggle is untouched");
+
+        panel_action(&ui, &app, "agent.resume");
+        assert_eq!(ask(status)["ok"], true);
+        let log: Vec<(String, Option<(bool, String)>)> = LOG.with(|l| l.borrow().iter().map(|e| (e.tool.clone(), e.result.clone())).collect());
+        let tail = &log[log.len() - 3..];
+        assert_eq!(tail[0], ("status".into(), Some((true, "ok".into()))));
+        assert_eq!(tail[1], ("status".into(), Some((false, "refused".into()))));
+        assert_eq!(tail[2], ("status".into(), Some((true, "ok".into()))));
+        panel_action(&ui, &app, "agent.panel");
+        assert!(ui.get_agent_panel_open());
+        shut_down(&ui, &app);
     }
 
     #[test]

@@ -78,6 +78,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
                     crate::library::delete_bundle(&ui, &mut a, &m);
                 }
             }
+            Some(SheetKind::AgentConfirm) => crate::agent::on_confirm(&ui, &a, &m, button == 0),
             Some(_) => files::handle_sheet_button(&ui, &a, &m, button),
         }
     });
@@ -733,6 +734,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         "workspace.diagram" => crate::diagram::set_workspace(ui, app, true),
         id if id.starts_with("diagram.") => crate::diagram::ribbon(ui, app, models, &id["diagram.".len()..]),
         "app.settings" => crate::settings_ui::open(ui, &app.borrow()),
+        "agent.panel" | "agent.stop" | "agent.resume" => crate::agent::panel_action(ui, app, id),
         "help.shortcuts" => {
             let rows = crate::actions::ACTIONS
                 .iter()
@@ -1587,11 +1589,11 @@ fn import_dxf_platform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A headless window and the demo project, wired like `main`.
-    fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
+    pub(crate) fn demo_app() -> (AppWindow, Rc<RefCell<AppState>>, Rc<UiModels>) {
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
         let models = UiModels::install(&ui);

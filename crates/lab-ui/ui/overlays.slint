@@ -1,7 +1,7 @@
 // Modal sheets, the toast and the popup menus (spec §6.1, §6.4, §6.5).
 
 import { Theme } from "theme.slint";
-import { PresetRow, OverlayItem, BeamPinRow, BeamPinMark } from "types.slint";
+import { PresetRow, OverlayItem, BeamPinRow, BeamPinMark, AgentLogRow } from "types.slint";
 import { TextField } from "fields.slint";
 import { PillButton, SectionHeader, IconButton } from "components.slint";
 
@@ -591,6 +591,98 @@ export component ViewportOverlay inherits Rectangle {
 
 // Beam Camera: a small floating CCD frame of the beam under the probe, its readouts, the pins
 // and a side-by-side comparison of two pins. Drag the title to move it.
+// What the AI agent asked LabSetup to do, with Stop (refuse every request until Resume).
+export component AgentPanel inherits Rectangle {
+    in property <[AgentLogRow]> rows;
+    in property <bool> stopped;
+    in property <bool> enabled;
+    in property <length> area-width;
+    in property <length> area-height;
+    callback action(string);
+
+    width: 380px;
+    height: 300px;
+    border-radius: 10px;
+    background: Theme.sheet-bg;
+    border-width: Theme.border-width;
+    border-color: Theme.panel-border;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 4px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 4px;
+            height: 26px;
+            Rectangle {
+                horizontal-stretch: 1;
+                Text {
+                    x: 0;
+                    text: "AI agent activity";
+                    color: Theme.text;
+                    font-size: Theme.font-caption;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.move;
+                    moved => {
+                        root.x = clamp(root.x + self.mouse-x - self.pressed-x, 0px, max(0px, root.area-width - root.width));
+                        root.y = clamp(root.y + self.mouse-y - self.pressed-y, 0px, max(0px, root.area-height - root.height));
+                    }
+                }
+            }
+            PillButton {
+                height: 22px;
+                label: root.stopped ? "Resume" : "Stop";
+                enabled: root.enabled;
+                clicked => { root.action(root.stopped ? "agent.resume" : "agent.stop"); }
+            }
+            PillButton {
+                height: 22px;
+                label: "Settings";
+                clicked => { root.action("app.settings"); }
+            }
+            IconButton {
+                icon: "×";
+                size: 22px;
+                icon-size: 11px;
+                clicked => { root.action("agent.panel"); }
+            }
+        }
+        Text {
+            text: !root.enabled ? "AI agents are off in Settings." : root.stopped ? "Stopped: every agent request is refused until you press Resume." : "Each request an AI agent sends, newest first.";
+            color: root.stopped ? Theme.danger : Theme.text-secondary;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                for r in root.rows: HorizontalLayout {
+                    spacing: 6px;
+                    height: 18px;
+                    Text { width: 56px; text: r.time; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; }
+                    Text { width: 96px; text: r.tool; color: Theme.text; font-size: Theme.font-caption; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: r.args; color: Theme.text-secondary; font-size: Theme.font-caption; overflow: elide; vertical-alignment: center; }
+                    Text { width: 84px; text: r.result; color: r.ok ? Theme.ok : Theme.danger; font-size: Theme.font-caption; horizontal-alignment: right; overflow: elide; vertical-alignment: center; }
+                }
+                if root.rows.length == 0: Text {
+                    text: "No requests yet.";
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-caption;
+                }
+            }
+        }
+    }
+}
+
 export component BeamCameraPanel inherits Rectangle {
     in property <image> frame;
     in property <bool> on-beam;

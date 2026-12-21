@@ -6,6 +6,7 @@ use lab_core::{Attach, HoleRef, Node, NodeId, Parent, PlatformId};
 use serde_json::{json, Value};
 
 use super::features::node_features;
+use crate::beam_paths;
 use super::protocol::{ErrorCode, LiveError, ReadRequest};
 use super::resolve::{quat_to_euler_deg, Ctx};
 
@@ -15,6 +16,10 @@ pub struct StatusInfo {
     pub path: Option<PathBuf>,
     pub dirty: bool,
     pub undo_label: Option<String>,
+    /// "3d", "top", "split" or "2d".
+    pub view: String,
+    /// `{"node": id}`, `{"platform": id}`, "room" or null, and the other selected nodes.
+    pub selection: Value,
 }
 
 fn err(code: ErrorCode, message: impl Into<String>) -> LiveError {
@@ -79,7 +84,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
     Ok(match req {
         ReadRequest::Status => json!({
             "version": status.version, "title": status.title, "path": status.path,
-            "dirty": status.dirty, "undo": status.undo_label,
+            "dirty": status.dirty, "undo": status.undo_label, "view": status.view, "selection": status.selection,
         }),
         ReadRequest::List { platform } => Value::Array(
             ctx.doc
@@ -98,6 +103,8 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                     json!({
                         "id": p.id.0, "name": p.name, "kind": p.kind, "top_height": p.top_height,
                         "bounds": [[lo.x, lo.y], [hi.x, hi.y]], "hole_grid": p.hole_grid.is_some(),
+                        "position": [p.position.x, p.position.y], "rotation": p.rotation_z.to_degrees(),
+                        "zones": p.hole_grid.iter().flat_map(|g| &g.exclusions).enumerate().map(|(i, z)| zone_json(i, z)).collect::<Vec<_>>(),
                     })
                 })
                 .collect(),
@@ -156,7 +163,177 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .collect(),
         ),
         ReadRequest::Snapshot { .. } => return Err(err(ErrorCode::BadRequest, "snapshot is handled by the app")),
+        ReadRequest::Measure { a, b } => {
+            let (a, b) = (end(ctx, a)?, end(ctx, b)?);
+            let d = b - a;
+            json!({"distance": d.length(), "dx": d.x, "dy": d.y, "dz": d.z, "a": [a.x, a.y, a.z], "b": [b.x, b.y, b.z]})
+        }
+        ReadRequest::Presets => Value::Array(
+            lab_core::presets::PRESETS
+                .iter()
+                .map(|p| json!({"preset": p.id, "label": p.label, "kind": p.kind, "size": [p.size.0, p.size.1]}))
+                .chain([json!({"preset": "raised-bb", "label": "Raised breadboard (needs on: a platform)"})])
+                .collect(),
+        ),
+        ReadRequest::BeamPaths => beam_paths(ctx),
+        ReadRequest::BeamProfile { path, node, samples } => beam_profile(ctx, path.as_deref(), *node, *samples)?,
+        ReadRequest::BeamAt { point, path, z } => beam_at(ctx, *point, path.as_deref(), *z)?,
+        ReadRequest::BeamPins => Value::Array(
+            ctx.doc
+                .beam_pins
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let mut v = spot_json(ctx, p.at);
+                    v["pin"] = json!(i + 1);
+                    v["name"] = json!(p.name);
+                    v
+                })
+                .collect(),
+        ),
     })
+}
+
+/// Zone `i` as the agent numbers it (1 = first), platform-local mm.
+pub fn zone_json(i: usize, z: &lab_core::holes::ExclusionZone) -> Value {
+    match z.shape {
+        lab_core::ZoneShape::Rect { center, size } => {
+            json!({"zone": i + 1, "name": z.name, "shape": "rect", "center": [center.x, center.y], "size": [size.x, size.y]})
+        }
+        lab_core::ZoneShape::Circle { center, radius } => {
+            json!({"zone": i + 1, "name": z.name, "shape": "circle", "center": [center.x, center.y], "radius": radius})
+        }
+    }
+}
+
+/// A measure end in the room frame: a part's origin, as the Measure tool snaps, or a point.
+fn end(ctx: &Ctx, e: &super::protocol::MeasureEnd) -> Result<lab_core::glam::DVec3, LiveError> {
+    match e {
+        super::protocol::MeasureEnd::Point(p) => Ok((*p).into()),
+        super::protocol::MeasureEnd::Node(n) => {
+            ctx.doc.node_room_pos(NodeId(*n)).ok_or_else(|| err(ErrorCode::NotFound, format!("no node {n}")))
+        }
+    }
+}
+
+fn ports(ctx: &Ctx) -> Vec<lab_optics::Port> {
+    lab_optics::scene(ctx.doc, &|p| ctx.catalog.get(p).cloned()).1
+}
+
+/// The Beam profile dock's path menu, every row, with all branches open.
+fn beam_paths(ctx: &Ctx) -> Value {
+    let rows = beam_paths::rows(ctx.doc, ctx.trace, &ports(ctx), &Default::default());
+    let kind = |k: beam_paths::RowKind| match k {
+        beam_paths::RowKind::Source => "source",
+        beam_paths::RowKind::Branch => "branch",
+        beam_paths::RowKind::Leaf => "end",
+    };
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut v = json!({"level": r.level, "kind": kind(r.kind), "text": r.text, "detail": r.detail, "source": r.source.0});
+            if r.kind == beam_paths::RowKind::Leaf {
+                v["path"] = json!(r.key);
+                v["weak"] = json!(r.weak);
+            }
+            v
+        })
+        .collect();
+    json!({"rows": rows, "truncated": beam_paths::paths(ctx.trace).len() >= beam_paths::MAX_PATHS})
+}
+
+/// The path with key `path`, else the strongest path through `node`, else the first path.
+pub fn path_segs(ctx: &Ctx, path: Option<&str>, node: Option<u64>) -> Result<Vec<usize>, LiveError> {
+    let trace = ctx.trace;
+    if let Some(k) = path {
+        return beam_paths::paths(trace)
+            .into_iter()
+            .find(|p| beam_paths::key(trace, p) == k)
+            .ok_or_else(|| err(ErrorCode::NotFound, format!("no beam path '{k}'; read beam_paths for the keys")));
+    }
+    if let Some(n) = node {
+        let i = trace
+            .segments
+            .iter()
+            .position(|s| s.hit.as_ref().is_some_and(|(h, _)| h.0 == n))
+            .ok_or_else(|| err(ErrorCode::NotFound, format!("no beam reaches node {n}")))?;
+        return Ok(beam_paths::strongest_through(trace, i));
+    }
+    beam_paths::paths(trace).into_iter().next().ok_or_else(|| err(ErrorCode::NotFound, "there are no beams"))
+}
+
+pub fn view(ctx: &Ctx, segs: &[usize]) -> Result<beam_paths::PathView, LiveError> {
+    beam_paths::view(ctx.doc, ctx.trace, &ports(ctx), segs).ok_or_else(|| err(ErrorCode::NotFound, "the path is empty"))
+}
+
+fn optic_json(o: &beam_paths::Optic) -> Value {
+    json!({
+        "z": o.z, "node": o.node.0, "label": o.label, "kind": o.kind.map(|k| format!("{k:?}")),
+        "aperture": o.aperture, "diameter": o.diameter, "fill": o.fill(),
+    })
+}
+
+/// The caustic of one path, as the Beam profile dock draws it.
+fn beam_profile(ctx: &Ctx, path: Option<&str>, node: Option<u64>, samples: Option<usize>) -> Result<Value, LiveError> {
+    let v = view(ctx, &path_segs(ctx, path, node)?)?;
+    let n = samples.unwrap_or(50).clamp(2, 500);
+    let step = (v.points.len() as f64 / n as f64).max(1.0);
+    let mut points: Vec<[f64; 2]> = (0..n.min(v.points.len())).map(|k| v.points[(k as f64 * step) as usize]).map(|(z, w)| [z, w]).collect();
+    if let Some(&(z, w)) = v.points.last()
+        && points.last() != Some(&[z, w])
+    {
+        points.push([z, w]);
+    }
+    Ok(json!({
+        "path": v.key, "title": v.title, "source": v.source.0, "length": v.length, "wavelength_nm": v.wavelength_nm,
+        "waists": v.waists.iter().map(|w| json!({"z": w.z, "w0": w.w0, "zr": w.zr})).collect::<Vec<_>>(),
+        "optics": v.optics.iter().map(optic_json).collect::<Vec<_>>(),
+        "tightest": v.tightest().map(optic_json),
+        "power": v.power.iter().map(|p| json!({"from": p.z0, "to": p.z1, "share": p.share, "polarization": p.pol})).collect::<Vec<_>>(),
+        "other_outputs": v.stubs.iter().map(|s| json!({"z": s.z, "text": s.text, "path": s.key})).collect::<Vec<_>>(),
+        "passes": v.passes,
+        "samples": points,
+    }))
+}
+
+/// What the Beam Camera shows at `at`, or `on_beam: false`.
+fn spot_json(ctx: &Ctx, at: lab_core::glam::DVec3) -> Value {
+    let point = [at.x, at.y, at.z];
+    let Some(s) = crate::beam_camera::spot_at(ctx.doc, ctx.trace, at) else { return json!({"at": point, "on_beam": false}) };
+    let height = crate::profile::beam_height(ctx.doc, ctx.trace, at);
+    json!({
+        "at": point, "on_beam": true, "source": s.source.0, "distance": s.distance, "diameter": 2.0 * s.wx,
+        "peak": s.peak, "power": s.power, "wavelength_nm": s.wavelength_nm, "passes": s.passes,
+        "height": height.as_ref().map(|h| h.0), "table": height.map(|h| h.1),
+    })
+}
+
+/// The beam at a world point, or at distance `z` along a path (with curvature and pass).
+fn beam_at(ctx: &Ctx, point: Option<[f64; 3]>, path: Option<&str>, z: Option<f64>) -> Result<Value, LiveError> {
+    match (point, path, z) {
+        (Some(p), None, None) => {
+            let v = spot_json(ctx, p.into());
+            if v["on_beam"] == false {
+                let tol = lab_optics::PROBE_TOL_MM;
+                return Err(err(ErrorCode::NotFound, format!("no beam within {tol} mm of that point")));
+            }
+            Ok(v)
+        }
+        (None, Some(k), Some(z)) => {
+            let v = view(ctx, &path_segs(ctx, Some(k), None)?)?;
+            let r = beam_paths::reading(ctx.trace, &v, z)
+                .ok_or_else(|| err(ErrorCode::NotFound, format!("z {z} mm is off the path (0 to {:.1} mm)", v.length)))?;
+            let mut out = spot_json(ctx, r.at);
+            out["z"] = json!(z);
+            out["distance"] = json!(z);
+            out["diameter"] = json!(2.0 * r.w);
+            out["power"] = json!(r.share);
+            out["pass"] = json!(r.pass);
+            out["curvature"] = if r.r.is_finite() { json!(r.r) } else { Value::Null };
+            Ok(out)
+        }
+        _ => Err(err(ErrorCode::BadRequest, "beam_at needs point [x,y,z], or path and z")),
+    }
 }
 
 #[cfg(test)]
@@ -177,7 +354,15 @@ mod tests {
     }
 
     fn status() -> StatusInfo {
-        StatusInfo { version: "1".into(), title: "T".into(), path: None, dirty: true, undo_label: Some("Agent: x".into()) }
+        StatusInfo {
+            version: "1".into(),
+            title: "T".into(),
+            path: None,
+            dirty: true,
+            undo_label: Some("Agent: x".into()),
+            view: "3d".into(),
+            selection: Value::Null,
+        }
     }
 
     struct World {
@@ -206,7 +391,10 @@ mod tests {
     #[test]
     fn status_shape() {
         let v = World::new().read(ReadRequest::Status).unwrap();
-        assert_eq!(v, json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x"}));
+        assert_eq!(
+            v,
+            json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x", "view": "3d", "selection": null})
+        );
     }
 
     #[test]
@@ -332,6 +520,86 @@ mod tests {
         assert_eq!(v[0]["start"], json!([0.0, 0.0, 10.0]));
         assert_eq!(v[0]["end"], json!([100.0, 0.0, 10.0]));
         assert_eq!(v[0]["radius"], json!([0.5, 0.6]));
+    }
+
+    fn traced() -> World {
+        let mut w = World::new();
+        w.trace = lab_optics::trace_document(&w.doc, &|p| w.catalog.get(p).cloned());
+        w
+    }
+
+    /// The demo's PBS splits the beam: the tree lists the source, a branch and two ends with keys,
+    /// and a profile of an end is that path's caustic, as the dock draws it.
+    #[test]
+    fn beam_paths_and_profile() {
+        let w = traced();
+        let tree = w.read(ReadRequest::BeamPaths).unwrap();
+        assert_eq!(tree["truncated"], false);
+        let rows = tree["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["kind"], "source");
+        let ends: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "end").collect();
+        assert!(ends.len() >= 2, "{tree}");
+        let key = ends[0]["path"].as_str().unwrap().to_string();
+        let v = w.read(ReadRequest::BeamProfile { path: Some(key.clone()), node: None, samples: Some(10) }).unwrap();
+        assert_eq!(v["path"], key);
+        let samples = v["samples"].as_array().unwrap();
+        assert!(samples.len() >= 10 && samples.len() <= 11, "{}", samples.len());
+        assert_eq!(samples.last().unwrap()[0].as_f64().unwrap(), v["length"].as_f64().unwrap());
+        assert!(v["optics"].as_array().unwrap().iter().any(|o| o["label"].as_str().unwrap().starts_with("PBS")));
+        assert!(v["tightest"]["fill"].as_f64().unwrap() > 0.0);
+        assert_eq!(v["other_outputs"].as_array().unwrap().len(), 1);
+        assert!(v["power"].as_array().unwrap().len() >= 2);
+        let missing = w.read(ReadRequest::BeamProfile { path: Some("9:x".into()), node: None, samples: None });
+        assert_eq!(missing.unwrap_err().code, ErrorCode::NotFound);
+        // Without a key: the first path.
+        assert!(w.read(ReadRequest::BeamProfile { path: None, node: None, samples: None }).unwrap()["title"].is_string());
+    }
+
+    /// A reading along a path and at the same world point agree on the diameter; off the beams is not_found.
+    #[test]
+    fn beam_at_path_and_point() {
+        let w = traced();
+        let key = beam_paths::key(&w.trace, &beam_paths::paths(&w.trace)[0]);
+        let a = w.read(ReadRequest::BeamAt { point: None, path: Some(key.clone()), z: Some(30.0) }).unwrap();
+        assert_eq!(a["on_beam"], true);
+        assert_eq!(a["pass"], 1);
+        let at: [f64; 3] = serde_json::from_value(a["at"].clone()).unwrap();
+        let b = w.read(ReadRequest::BeamAt { point: Some(at), path: None, z: None }).unwrap();
+        assert!((a["diameter"].as_f64().unwrap() - b["diameter"].as_f64().unwrap()).abs() < 1e-9);
+        assert!(b["height"].is_number());
+        let off = w.read(ReadRequest::BeamAt { point: Some([at[0], at[1], at[2] + 50.0]), path: None, z: None });
+        assert_eq!(off.unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(w.read(ReadRequest::BeamAt { point: None, path: Some(key), z: None }).unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    #[test]
+    fn beam_pins_read_the_spot() {
+        let mut w = traced();
+        let s = &w.trace.segments[0];
+        w.doc.beam_pins = vec![lab_core::BeamPin { name: "P".into(), at: s.start.lerp(s.end, 0.5) }];
+        let v = w.read(ReadRequest::BeamPins).unwrap();
+        assert_eq!((v[0]["pin"].as_u64(), v[0]["name"].as_str(), v[0]["on_beam"].as_bool()), (Some(1), Some("P"), Some(true)));
+    }
+
+    #[test]
+    fn measure_parts_and_points() {
+        use super::super::protocol::MeasureEnd;
+        let w = World::new();
+        let (a, b) = (w.doc.nodes[0].id, w.doc.nodes[1].id);
+        let v = w.read(ReadRequest::Measure { a: MeasureEnd::Node(a.0), b: MeasureEnd::Node(b.0) }).unwrap();
+        let want = w.doc.node_room_pos(a).unwrap().distance(w.doc.node_room_pos(b).unwrap());
+        assert!((v["distance"].as_f64().unwrap() - want).abs() < 1e-9);
+        let p = w.read(ReadRequest::Measure { a: MeasureEnd::Point([0.0; 3]), b: MeasureEnd::Point([3.0, 4.0, 0.0]) }).unwrap();
+        assert_eq!((p["distance"].as_f64(), p["dx"].as_f64()), (Some(5.0), Some(3.0)));
+        assert_eq!(w.read(ReadRequest::Measure { a: MeasureEnd::Node(9999), b: MeasureEnd::Node(a.0) }).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn presets_and_zones_are_listed() {
+        let w = World::new();
+        let presets = w.read(ReadRequest::Presets).unwrap();
+        assert!(presets.as_array().unwrap().len() > 2 && presets[0]["preset"].is_string());
+        assert!(w.read(ReadRequest::Platforms).unwrap()[0]["zones"].is_array());
     }
 
     #[test]
