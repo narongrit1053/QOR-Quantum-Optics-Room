@@ -273,7 +273,9 @@ fn detect_collisions(
     index: Res<SceneIndex>,
     catalog: Res<CatalogRes>,
     loading: Res<GlbLoading>,
-    added: Query<(), (With<SceneNode>, Or<(Added<SceneNode>, Added<Mesh3d>, Changed<Mesh3d>, Added<Aabb>)>)>,
+    // Not `Changed<Mesh3d>`: Bevy also sets it when a material changes, so every hover tint would
+    // check all parts again. Meshes are never swapped in place; edits arrive as `ApplyChanges`.
+    added: Query<(), (With<SceneNode>, Or<(Added<SceneNode>, Added<Mesh3d>, Added<Aabb>)>)>,
     pieces: Query<(&SceneNode, &Mesh3d, &Aabb, &GlobalTransform)>,
     meshes: Res<Assets<Mesh>>,
     mut collisions: ResMut<Collisions>,
@@ -353,6 +355,36 @@ fn detect_collisions(
 mod tests {
     use super::*;
     use std::f32::consts::FRAC_PI_4;
+
+    /// Regression: a hover tints a part's material, and Bevy then marks the part's `Mesh3d` as
+    /// changed. That must not check every part again (it froze the view for a quarter second).
+    #[test]
+    fn material_change_does_not_rerun_the_check() {
+        let (tx, _rx) = async_channel::unbounded();
+        let mut app = App::new();
+        app.init_resource::<PendingRequests>()
+            .init_resource::<SceneIndex>()
+            .init_resource::<CatalogRes>()
+            .init_resource::<GlbLoading>()
+            .init_resource::<SettleFrames>()
+            .init_resource::<Collisions>()
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(EventSender::new(tx, || {}))
+            .add_systems(Update, detect_collisions);
+        let part = app.world_mut().spawn((SceneNode(NodeId(1)), Mesh3d::default(), Aabb::default())).id();
+        app.update();
+
+        // A finished check replaces this marker with the real (empty) result.
+        let marker = vec![(NodeId(1), NodeId(2))];
+        app.world_mut().resource_mut::<Collisions>().0 = marker.clone();
+        app.world_mut().get_mut::<Mesh3d>(part).unwrap().set_changed();
+        app.update();
+        assert_eq!(app.world().resource::<Collisions>().0, marker, "a tint must not rerun the check");
+
+        app.world_mut().spawn((SceneNode(NodeId(3)), Mesh3d::default(), Aabb::default()));
+        app.update();
+        assert!(app.world().resource::<Collisions>().0.is_empty(), "a new part must rerun the check");
+    }
 
     fn obb(center: Vec3, yaw: f32, half: Vec3) -> Obb {
         let q = Quat::from_rotation_y(yaw);

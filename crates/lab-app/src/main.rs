@@ -73,6 +73,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     {
         wgpu_settings.backends = wgpu::Backends::DX12;
+        // Anti-aliasing 2× and 8× need this. Every DX12 adapter has it (wgpu-hal), so requiring
+        // it cannot stop LabSetup from starting.
+        wgpu_settings.device_required_features |= wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
     }
     // Prefer a discrete GPU (for example the NVIDIA one of a hybrid laptop); wgpu falls back
     // to the integrated GPU, then to a software adapter, when there is none.

@@ -88,6 +88,10 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                         },
                     );
                 }
+                ViewportEvent::RenderFailed(error) => {
+                    eprintln!("the 3D view stopped: {error}");
+                    ui.set_viewport_failed(true);
+                }
                 ViewportEvent::SelectionChanged(target) => {
                     if matches!(iter.peek(), Some(ViewportEvent::ContextMenu { target: mt, .. }) if *mt == target) {
                         continue;
