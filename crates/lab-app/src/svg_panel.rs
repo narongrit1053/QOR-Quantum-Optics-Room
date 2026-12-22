@@ -182,6 +182,7 @@ impl SvgEditor {
         o.aspect = self.aspect;
         o.page = self.frozen.or_else(|| self.zoom_page());
         o.selected_note = self.selected_note;
+        o.dim_stale = true;
         o
     }
 
@@ -554,6 +555,22 @@ mod tests {
         let doc = lab_core::sample::demo_document();
         let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
         SvgEditor::new(SvgScene::new(&doc, &catalog, &trace), SvgExport::default())
+    }
+
+    #[test]
+    fn out_of_date_beams_are_faint_on_screen_and_never_in_the_file() {
+        let mut e = demo_editor();
+        let file = e.final_svg();
+        e.render_image(false);
+        assert!(!e.last.svg.contains("opacity=\"0.35\""));
+        let doc = lab_core::sample::demo_document();
+        let catalog = lab_catalog::Catalog::load_builtin().0;
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let laser = trace.segments[0].source;
+        e.reload(SvgScene::new(&doc, &catalog, &trace).stale(&[laser]), SvgExport::default());
+        e.render_image(false);
+        assert!(e.last.svg.contains("opacity=\"0.35\""));
+        assert_eq!(e.final_svg(), file);
     }
 
     #[test]

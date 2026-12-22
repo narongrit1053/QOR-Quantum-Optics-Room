@@ -22,8 +22,8 @@ the user switched projects: read status again.\n\
 before labsetup_constrain.\n\
 - Prefer labsetup_stack (holder + post + mount at a beam height) and labsetup_place_bundle (saved assemblies) \
 over placing part by part. Find parts with labsetup_catalog.\n\
-- Units are mm and degrees; rotations are [z,y,x]. Each write is one undo step the user can undo.\n\
-- Check your work with labsetup_problems (collisions, blocked beams), labsetup_snapshot and labsetup_list. Measure the beam (labsetup_beam_profile, \
+- Units are mm and degrees; rotations are [z,y,x]. Each write is one undo step.\n\
+- Edits don't move beams: call labsetup_recalculate_beams, then check with labsetup_problems (collisions, blocked beams), labsetup_snapshot and labsetup_list. Measure the beam (labsetup_beam_profile, \
 labsetup_beam_at) before you say a setup works. To show the user something, use labsetup_show_path and labsetup_frame.\n\
 - If a call says LabSetup isn't running, ask the user to open LabSetup and turn on \
 'Allow AI agents' in Settings. If several windows run, pass `pid`.\n\

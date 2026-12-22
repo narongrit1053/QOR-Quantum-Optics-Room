@@ -139,6 +139,9 @@ pub enum ViewRequest {
     Select { nodes: Option<Vec<u64>>, platform: Option<u64>, stack: Option<bool>, clear: Option<bool> },
     /// Opens the Beam profile dock on path `path` and outlines it in yellow in the view.
     ShowPath { path: String, overlay: Option<bool> },
+    /// Calculates the beams anew: of `laser`, of the lasers through part `node`, or all. Answered
+    /// when the result is in.
+    RecalculateBeams { laser: Option<u64>, node: Option<u64> },
 }
 
 impl Request {
@@ -207,6 +210,7 @@ impl Request {
                 ViewRequest::Frame { .. } => "frame",
                 ViewRequest::Select { .. } => "select",
                 ViewRequest::ShowPath { .. } => "show_path",
+                ViewRequest::RecalculateBeams { .. } => "recalculate_beams",
             },
         }
     }
@@ -429,6 +433,7 @@ const ARGS: &[(&str, &[&str])] = &[
     ("frame", &["node", "platform", "all"]),
     ("select", &["nodes", "platform", "stack", "clear"]),
     ("show_path", &["path", "overlay"]),
+    ("recalculate_beams", &["laser", "node"]),
 ];
 const CONSTRAINT_ARGS: &[&str] = &["child", "parent", "kind", "offset", "angle", "flip", "lock_rotation"];
 

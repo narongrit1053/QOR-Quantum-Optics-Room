@@ -381,7 +381,7 @@ fn on_line(line: String, reply: Sender<String>) {
         Request::Read(ReadRequest::Snapshot { path, width, height }) => snapshot(&app, path, width, height, reply),
         Request::Read(ReadRequest::Problems { kind, node }) => {
             let a = app.borrow();
-            reply.send(answer(&a, problem_rows(&ui, &a, kind.as_deref(), node)));
+            reply.send(answer(&a, problem_rows(&a, kind.as_deref(), node)));
         }
         Request::Read(r) => {
             let a = app.borrow();
@@ -400,6 +400,7 @@ fn on_line(line: String, reply: Sender<String>) {
             let line = app_request(&ui, &app, &models, r);
             reply.send(line);
         }
+        Request::View(ViewRequest::RecalculateBeams { laser, node }) => recalculate_beams(&app, laser, node, reply),
         Request::View(r) => {
             let result = view_request(&ui, &app, &models, r);
             reply.send(answer(&app.borrow(), result));
@@ -450,7 +451,7 @@ fn app_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
         AppRequest::FileStatus => file_status(&app.borrow()),
         AppRequest::Check { kind, node } => {
             crate::preflight_panel::open(ui, app);
-            problem_rows(ui, &app.borrow(), kind.as_deref(), node)
+            problem_rows(&app.borrow(), kind.as_deref(), node)
         }
         AppRequest::Reload => {
             let skipped = crate::catalog_book::resync(ui);
@@ -710,12 +711,62 @@ fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModel
             crate::profile_panel::action(ui, &a, "profile.sync");
             Ok(json!({"path": path, "title": title, "overlay": crate::profile_panel::overlay()}))
         }
+        ViewRequest::RecalculateBeams { .. } => bad("recalculate_beams is answered when the result is in"),
+    }
+}
+
+thread_local! {
+    /// Agents waiting for the next beam calculation.
+    static BEAM_REPLIES: RefCell<Vec<Reply>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Asks for a beam calculation; [`beams_calculated`] answers.
+fn recalculate_beams(app: &Rc<RefCell<AppState>>, laser: Option<u64>, node: Option<u64>, reply: Reply) {
+    let lasers = beam_lasers(&app.borrow(), laser, node);
+    match lasers {
+        Ok(lasers) => {
+            crate::beams::recalculate(&mut app.borrow_mut(), lasers);
+            BEAM_REPLIES.with(|r| r.borrow_mut().push(reply));
+        }
+        Err(e) => reply.send(answer(&app.borrow(), Err(e))),
+    }
+}
+
+/// The lasers to calculate (`None`: all).
+fn beam_lasers(a: &AppState, laser: Option<u64>, node: Option<u64>) -> Result<Option<Vec<lab_core::NodeId>>, LiveError> {
+    let refused = |m: String| Err(LiveError::new(ErrorCode::Refused, m));
+    let id = match (laser, node) {
+        (None, None) => return Ok(None),
+        (Some(_), Some(_)) => return Err(LiveError::new(ErrorCode::BadRequest, "give laser or node, not both")),
+        (Some(id), None) | (None, Some(id)) => lab_core::NodeId(id),
+    };
+    if a.session.doc.node(id).is_none() {
+        return Err(LiveError::new(ErrorCode::NotFound, format!("no node {}", id.0)));
+    }
+    if laser.is_none() {
+        let through = crate::beams::lasers_through(a, id);
+        return if through.is_empty() { refused(format!("no beam reaches node {}; give the laser", id.0)) } else { Ok(Some(through)) };
+    }
+    if !crate::beams::is_laser(a, id) {
+        return refused(format!("node {} is not a laser", id.0));
+    }
+    if !crate::beams::is_on(a, id) {
+        return refused(format!("laser {} is switched off", id.0));
+    }
+    Ok(Some(vec![id]))
+}
+
+/// A calculation came in: tells the agents that wait for one.
+pub fn beams_calculated(a: &AppState, lasers: &[lab_core::NodeId]) {
+    let ids = |v: &[lab_core::NodeId]| v.iter().map(|n| n.0).collect::<Vec<_>>();
+    for reply in BEAM_REPLIES.with(|r| std::mem::take(&mut *r.borrow_mut())) {
+        reply.send(answer(a, Ok(json!({"recalculated": ids(lasers), "out_of_date": ids(&a.beams_stale)}))));
     }
 }
 
 /// The Problems panel rows, with the viewport's mesh collisions and mesh-blocked beams.
-fn problem_rows(ui: &AppWindow, a: &AppState, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
-    lab_app::live::read::problems(&a.session.doc, &crate::preflight_panel::issues(a), crate::preflight_panel::note(ui, a), kind, node)
+fn problem_rows(a: &AppState, kind: Option<&str>, node: Option<u64>) -> Result<Value, LiveError> {
+    lab_app::live::read::problems(&a.session.doc, &crate::preflight_panel::issues(a), crate::preflight_panel::note(a), kind, node)
 }
 
 fn add(ui: &AppWindow, app: &Rc<RefCell<AppState>>, parts: &[String], add: bool) -> Result<Value, LiveError> {
@@ -749,9 +800,24 @@ impl FeatureLookup for Features {
     }
 }
 
+/// The beams as shown, which may be out of date.
 fn with_ctx<R>(a: &AppState, f: impl FnOnce(&Ctx) -> R) -> R {
+    ctx_on(a, &a.beams, &a.beams_stale, f)
+}
+
+/// For writes: a position worked out from a beam (a pin at a distance along a path) must not come
+/// from an out-of-date one, so it uses a trace of its own; the shown beams stay.
+fn with_fresh_ctx<R>(a: &AppState, f: impl FnOnce(&Ctx) -> R) -> R {
+    if a.beams_stale.is_empty() {
+        return with_ctx(a, f);
+    }
+    let fresh = lab_optics::trace_document(&a.session.doc, &|p| a.catalog.get(p).cloned());
+    ctx_on(a, &fresh, &[], f)
+}
+
+fn ctx_on<R>(a: &AppState, trace: &lab_optics::Trace, stale: &[lab_core::NodeId], f: impl FnOnce(&Ctx) -> R) -> R {
     let holes = |id| a.session.doc.platform(id).map(|p| a.holes_for(p));
-    f(&Ctx { doc: &a.session.doc, catalog: &a.catalog, holes: &holes, features: &Features, trace: &a.beams, bundles: &a.settings.bundles })
+    f(&Ctx { doc: &a.session.doc, catalog: &a.catalog, holes: &holes, features: &Features, trace, stale, bundles: &a.settings.bundles })
 }
 
 fn snapshot(app: &Rc<RefCell<AppState>>, path: Option<PathBuf>, width: Option<u32>, height: Option<u32>, reply: Reply) {
@@ -870,7 +936,7 @@ fn apply(
         request => {
             let resolved = {
                 let a = app.borrow();
-                with_ctx(&a, |ctx| resolve(&request, ctx))
+                with_fresh_ctx(&a, |ctx| resolve(&request, ctx))
             };
             let resolved = match resolved {
                 Ok(r) => r,
@@ -922,6 +988,28 @@ mod tests {
 
     fn env(line: &str) -> Envelope {
         parse_line(line).unwrap()
+    }
+
+    /// A write that works a position out from a beam does not use an out-of-date one.
+    #[test]
+    fn writes_trace_afresh_while_the_shown_beams_are_out_of_date() {
+        let (_ui, app, _models) = crate::controller::tests::demo_app();
+        let mut a = app.borrow_mut();
+        let laser = crate::beams::lasers_on(&a)[0];
+        assert!(with_fresh_ctx(&a, |c| std::ptr::eq(c.trace, &a.beams)), "up to date: the shown beams");
+        a.session.doc.nodes.iter_mut().find(|n| n.id == laser).unwrap().position.x += 5.0;
+        crate::beams::mark_out_of_date(&mut a);
+        let now = lab_optics::trace_document(&a.session.doc, &|p| a.catalog.get(p).cloned());
+        assert_eq!(with_fresh_ctx(&a, |c| c.trace.clone()), now);
+        assert_ne!(a.beams, now);
+        assert_eq!(with_ctx(&a, |c| c.stale.to_vec()), [laser]);
+        // What an agent may ask to calculate.
+        assert_eq!(beam_lasers(&a, None, None), Ok(None));
+        assert_eq!(beam_lasers(&a, Some(laser.0), None), Ok(Some(vec![laser])));
+        let hit = a.beams.segments[0].hit.as_ref().unwrap().0;
+        assert_eq!(beam_lasers(&a, None, Some(hit.0)), Ok(Some(vec![laser])));
+        assert_eq!(beam_lasers(&a, Some(hit.0), None).unwrap_err().code, ErrorCode::Refused);
+        assert_eq!(beam_lasers(&a, Some(9999), None).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]

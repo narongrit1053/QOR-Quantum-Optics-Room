@@ -6,7 +6,7 @@
 //! `render` already takes separate x and y radii for when it models astigmatism.
 
 use lab_core::glam::DVec3;
-use lab_core::{BeamPin, Document, NodeId};
+use lab_core::{BeamPin, NodeId};
 use lab_optics::{PROBE_TOL_MM, Trace};
 
 /// Camera frame size in px (16:10, shown at 224 × 140 logical px).
@@ -32,7 +32,7 @@ pub struct Spot {
 }
 
 /// The spot at world point `at`, or `None` off the beams.
-pub fn spot_at(doc: &Document, trace: &Trace, at: DVec3) -> Option<Spot> {
+pub fn spot_at(trace: &Trace, at: DVec3) -> Option<Spot> {
     let readings = trace.probe(at, PROBE_TOL_MM);
     let r = readings.first()?;
     // The source emits its waist: the first segment of its chain starts there.
@@ -44,7 +44,7 @@ pub fn spot_at(doc: &Document, trace: &Trace, at: DVec3) -> Option<Spot> {
         wy: r.w,
         peak: if r.w > 0.0 { r.power * w0 * w0 / (r.w * r.w) } else { 0.0 },
         power: r.power,
-        wavelength_nm: crate::profile::wavelength_nm(doc, trace, r.segment),
+        wavelength_nm: trace.segments[r.segment].wavelength_nm,
         passes: readings.len(),
     })
 }
@@ -159,6 +159,7 @@ pub fn render(wx: f64, wy: f64, width_mm: f64, w_px: u32, h_px: u32) -> Vec<u8> 
 #[cfg(test)]
 mod tests {
     use lab_catalog::Catalog;
+    use lab_core::Document;
 
     use super::*;
 
@@ -178,7 +179,7 @@ mod tests {
         let src = sources.iter().find(|x| x.node == s.source).unwrap();
         for f in [0.1, 0.5, 0.9] {
             let pin = BeamPin { name: "Pin 1".into(), at: s.start.lerp(s.end, f) };
-            let spot = spot_at(&doc, &trace, pin.at).unwrap();
+            let spot = spot_at(&trace, pin.at).unwrap();
             let z = s.start.distance(pin.at);
             let lambda_mm = src.wavelength_nm * 1e-6;
             let zr = std::f64::consts::PI * src.waist_mm.powi(2) / (lambda_mm * src.m2);
@@ -191,7 +192,7 @@ mod tests {
             assert_eq!(spot.source, s.source);
         }
         // Off the beams there is no spot.
-        assert!(spot_at(&doc, &trace, s.start + DVec3::new(0.0, 0.0, 500.0)).is_none());
+        assert!(spot_at(&trace, s.start + DVec3::new(0.0, 0.0, 500.0)).is_none());
     }
 
     #[test]

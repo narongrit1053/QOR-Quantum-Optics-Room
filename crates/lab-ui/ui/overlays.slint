@@ -887,6 +887,36 @@ export component BeamCameraPanel inherits Rectangle {
 }
 
 // Beam Camera pin numbers beside the pins in the viewport.
+// "Beams out of date" over the 3D view and the 2D Diagram, with the button that updates them.
+export component BeamsNote inherits Rectangle {
+    in property <string> text;
+    in property <bool> calculating;
+    callback recalculate();
+
+    width: note-row.preferred-width;
+    height: 32px;
+    border-radius: 16px;
+    background: Theme.sheet-bg;
+    border-width: 1px;
+    border-color: Theme.warning;
+    TouchArea { }
+    note-row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: root.calculating ? 14px : 2px;
+        spacing: 10px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+        if !root.calculating: VerticalLayout {
+            alignment: center;
+            PillButton { label: "Recalculate"; clicked => { root.recalculate(); } }
+        }
+    }
+}
+
 export component BeamPinMarks inherits Rectangle {
     in property <[BeamPinMark]> marks;
     for m in root.marks: Rectangle {

@@ -138,8 +138,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("library: {}: {}", w.path.display(), w.message);
     }
     state.catalog = std::sync::Arc::new(catalog);
-    // The document was loaded before the catalog: trace now or the first trace waits for an edit.
-    crate::beams::retrace(&mut state);
     let app = Rc::new(RefCell::new(state));
 
     bridge::listen_to_io(&ui, &app, &models);
@@ -227,6 +225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 a.borrow().send(ViewportRequest::SetBeams(a.borrow().settings.show_beams));
                 let catalog = a.borrow().catalog.clone();
                 a.borrow().send(ViewportRequest::SetCatalog(catalog));
+                crate::beams::opened(&mut a.borrow_mut());
                 crate::thumbs::render_missing(&a.borrow());
                 bridge::listen_to_viewport(&ui, &a, &m, handle);
             }

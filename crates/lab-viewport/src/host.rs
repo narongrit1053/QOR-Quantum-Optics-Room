@@ -484,7 +484,8 @@ fn run_on_demand(
                 ViewportRequest::InspectPart(id) => pending.push(FrameRequest::InspectPart(id)),
                 ViewportRequest::InspectMarkers(frames) => pending.push(FrameRequest::InspectMarkers(frames)),
                 ViewportRequest::SetBeams(on) => pending.push(FrameRequest::SetBeams(on)),
-                ViewportRequest::RecalculateBeams => pending.push(FrameRequest::RecalculateBeams),
+                ViewportRequest::RecalculateBeams { lasers, key } => pending.push(FrameRequest::RecalculateBeams(lasers, key)),
+                ViewportRequest::ShowBeams { trace, stale } => pending.push(FrameRequest::ShowBeams(trace, stale)),
                 ViewportRequest::ViewDirection { yaw, pitch } => pending.push(FrameRequest::ViewDirection(yaw, pitch)),
                 ViewportRequest::HighlightFeature(h) => pending.push(FrameRequest::HighlightFeature(h)),
                 ViewportRequest::SetHidden(ids) => pending.push(FrameRequest::SetHidden(ids)),
@@ -780,8 +781,8 @@ mod tests {
     fn idle_load_poll_renders_a_frame() {
         let (tx, rx) = async_channel::unbounded::<ViewportRequest>();
         assert!(matches!(load_poll(&rx), Ok((None, true))));
-        tx.try_send(ViewportRequest::RecalculateBeams).unwrap();
-        assert!(matches!(load_poll(&rx), Ok((Some(ViewportRequest::RecalculateBeams), false))));
+        tx.try_send(ViewportRequest::SetBeams(true)).unwrap();
+        assert!(matches!(load_poll(&rx), Ok((Some(ViewportRequest::SetBeams(true)), false))));
         drop(tx);
         assert!(load_poll(&rx).is_err());
     }

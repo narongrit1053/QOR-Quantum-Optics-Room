@@ -38,13 +38,16 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
 /// Switches between the 3D Layout (false) and the 2D Diagram (true).
 pub fn set_workspace(ui: &AppWindow, app: &Rc<RefCell<AppState>>, diagram: bool) {
     ui.set_workspace(diagram as i32);
+    if diagram {
+        crate::beams::first_calculation(&mut app.borrow_mut());
+    }
     let a = app.borrow();
     if !diagram {
         a.diagram.replace(None);
         return;
     }
     if a.diagram.borrow().is_none() {
-        let scene = SvgScene::new(&a.session.doc, &a.catalog, &a.beams);
+        let scene = SvgScene::new(&a.session.doc, &a.catalog, &a.beams).stale(&a.beams_stale);
         let mut editor = SvgEditor::new(scene, a.session.doc.svg_export.clone());
         // Start on the part selected in 3D.
         if let Some(SelectionTarget::Node(id)) = a.session.selection {
@@ -62,7 +65,7 @@ pub fn refresh(ui: &AppWindow, app: &AppState) {
     if editor.dragging() {
         return;
     }
-    let scene = SvgScene::new(&app.session.doc, &app.catalog, &app.beams);
+    let scene = SvgScene::new(&app.session.doc, &app.catalog, &app.beams).stale(&app.beams_stale);
     editor.reload(scene, app.session.doc.svg_export.clone());
     if editor.selected_note().is_none()
         && let Some(SelectionTarget::Node(id)) = app.session.selection

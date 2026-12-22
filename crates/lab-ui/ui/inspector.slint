@@ -461,6 +461,11 @@ export component NodeInspector inherits Rectangle {
             committed(i, t) => { return root.field-committed(i, t); }
             edited(i, t) => { root.field-edited(i, t); }
         }
+        if root.beam-laser: HorizontalLayout {
+            padding-left: 9px;
+            alignment: start;
+            PillButton { label: "Calculate this laser"; enabled: root.beam-on; clicked => { root.action("beam.recalc.laser"); } }
+        }
         if root.beam-text != "": HorizontalLayout {
             padding-left: 9px;
             Note { text: root.beam-text; }
@@ -643,6 +648,10 @@ export component PropertiesDock inherits Rectangle {
             invalid: f.invalid;
             committed(i, t) => { return root.field-committed(i, t); }
             edited(i, t) => { root.field-edited(i, t); }
+        }
+        if root.beam-laser: HorizontalLayout {
+            alignment: start;
+            PillButton { label: "Calculate this laser"; enabled: root.beam-on; clicked => { root.action("beam.recalc.laser"); } }
         }
         if root.beam-text != "": Note { text: root.beam-text; }
         if root.beam-laser || root.beam-text != "": HorizontalLayout {

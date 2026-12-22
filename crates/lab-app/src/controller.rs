@@ -189,6 +189,7 @@ pub fn refresh_all(ui: &AppWindow, app: &AppState, models: &UiModels) {
     crate::overlay::refresh(ui, app);
     crate::beam_camera_ui::refresh(ui, app);
     crate::zone::refresh(ui, app);
+    crate::beams::fill_recalculate(ui, app);
     // Select and Move: what dragging the selected stacked part moves.
     let tool = ui.get_tool();
     if matches!(tool, 0 | 1) && app.aim_mirror.is_none() {
@@ -297,7 +298,6 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
 /// Refreshes everything after a state change (updating the hole cache first).
 pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels) {
     app.borrow_mut().update_hole_cache();
-    crate::beams::retrace(&mut app.borrow_mut());
     refresh_all(ui, &app.borrow(), models);
     if ui.get_bottom_open() {
         crate::parts_panel::refresh(ui, app);
@@ -328,6 +328,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         a.send(ViewportRequest::SelectExtra(Vec::new()));
         a.send(ViewportRequest::Frame(FrameTarget::All));
     }
+    crate::beams::opened(&mut app.borrow_mut());
     ui.set_inspector_error("".into());
     ui.set_paste_target("".into());
     ui.set_beam_tip(Default::default());
@@ -492,6 +493,9 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
                 let mut a = app.borrow_mut();
                 a.settings.show_beams = !a.settings.show_beams;
                 a.send(ViewportRequest::SetBeams(a.settings.show_beams));
+                if a.settings.show_beams {
+                    crate::beams::first_calculation(&mut a);
+                }
                 a.settings.clone()
             };
             ui.set_show_beams(settings.show_beams);
@@ -504,9 +508,14 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         }
         "view.beams_recalc" => {
             let mut a = app.borrow_mut();
-            if a.settings.show_beams {
-                a.beams_recalc_requested = true;
-                a.send(ViewportRequest::RecalculateBeams);
+            a.beams_recalc_requested = true;
+            crate::beams::recalculate(&mut a, None);
+            crate::beams::fill_recalculate(ui, &a);
+        }
+        _ if id.starts_with("beam.recalc.") => {
+            let result = crate::beams::recalculate_action(ui, &mut app.borrow_mut(), &id["beam.recalc.".len()..]);
+            if let Err(why) = result {
+                show_toast(ui, &app.borrow(), why, false);
             }
         }
         "library.show_builtin" => {
@@ -1099,11 +1108,10 @@ fn execute_sel_raw(
         });
         let before = current_sel(&a.session);
         let select_requested = select.is_some();
-        let key = (a.doc_token, a.session.history.state_id());
         let old = a.session.doc.clone();
         match a.session.execute(command, Some(label)) {
             Ok(changes) => {
-                crate::beams::keep_full_trace(&mut a, key, &old);
+                crate::beams::edited(&mut a, &old, true);
                 if let Some(sel) = select {
                     let norm = normalize_sel(&a.session.doc, sel);
                     if norm.primary.is_some() {
@@ -1167,13 +1175,12 @@ pub(crate) fn undo_redo(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         let history = &a.session.history;
         let label = if redo { history.redo_label() } else { history.undo_label() }.map(str::to_owned);
         let before = current_sel(&a.session);
-        let key = (a.doc_token, a.session.history.state_id());
         let old = a.session.doc.clone();
         let result = if redo { a.session.redo() } else { a.session.undo() };
         match result {
             None => return,
             Some(Ok(changes)) => {
-                crate::beams::keep_full_trace(&mut a, key, &old);
+                crate::beams::edited(&mut a, &old, false);
                 if let Some(target) = changes.single_target()
                     && Some(target) != a.session.selection
                     && target.exists_in(&a.session.doc)
@@ -1218,6 +1225,7 @@ pub(crate) fn undo_redo(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         Err((snapshot, error)) => {
             eprintln!("history failure: {error}");
             app.borrow().send(ViewportRequest::LoadDocument(snapshot));
+            crate::beams::mark_out_of_date(&mut app.borrow_mut());
             refresh(ui, app, models);
             show_sheet(
                 ui,
@@ -1602,7 +1610,7 @@ pub(crate) mod tests {
         let session = lab_app::Session::new_clean(lab_core::sample::demo_document(), None);
         let mut state = AppState::new(session, lab_file::Settings::default());
         state.catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
-        crate::beams::retrace(&mut state);
+        crate::beams::calculate_now(&mut state, None);
         (ui, Rc::new(RefCell::new(state)), models)
     }
 
@@ -1618,7 +1626,7 @@ pub(crate) mod tests {
         let position = n.position + lab_core::glam::DVec3::Z * lift;
         let rotation = lab_core::glam::DQuat::from_rotation_z(turn) * n.rotation;
         lab_core::History::default().execute(&mut a.session.doc, Command::SetPlacement { id: root, position, rotation }).unwrap();
-        crate::beams::retrace(&mut a);
+        crate::beams::calculate_now(&mut a, None);
     }
 
     /// Regression: a successful aim kept `app.borrow()` alive in the match head while the
@@ -1632,6 +1640,30 @@ pub(crate) mod tests {
         on_aim_target(&ui, &app, &models, Some(m2), None);
         assert!(app.borrow().session.history.can_undo(), "the aim is one undo step");
         assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+    }
+
+    /// Frozen beams: aiming works on the setup as it is now and leaves the shown beams alone.
+    #[test]
+    fn aim_mirror_after_a_move_uses_the_beam_as_it_is_now() {
+        let (ui, app, models) = demo_app();
+        let (m1, m2) = (node(&app, "M1"), node(&app, "M2"));
+        let shown = app.borrow().beams.clone();
+        let command = {
+            let a = app.borrow();
+            let n = a.session.doc.node(lab_app::set_root(&a.session.doc, m1)).unwrap();
+            // Down the beam and turned: its old hit point and angle are both wrong now.
+            Command::SetPlacement { id: n.id, position: n.position, rotation: lab_core::glam::DQuat::from_rotation_z(0.2) * n.rotation }
+        };
+        assert!(execute(&ui, &app, &models, "test", command, "Turn".into(), None, Vec::new()));
+        assert!(ui.get_beams_stale() && ui.get_beams_note() == "Beams out of date");
+        app.borrow_mut().aim_mirror = Some(m1);
+        on_aim_target(&ui, &app, &models, Some(m2), None);
+        assert!(ui.get_toast().starts_with("Turned M1"), "{}", ui.get_toast());
+        let a = app.borrow();
+        assert_eq!(a.beams, shown);
+        let now = lab_optics::trace_document(&a.session.doc, &|p| a.catalog.get(p).cloned());
+        let hit = |n: NodeId| now.segments.iter().position(|s| s.hit.as_ref().is_some_and(|h| h.0 == n)).unwrap();
+        assert_eq!(hit(m2), hit(m1) + 1, "the beam from M1 lands on M2");
     }
 
     #[test]

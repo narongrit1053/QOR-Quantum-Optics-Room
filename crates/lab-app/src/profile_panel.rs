@@ -84,7 +84,21 @@ pub fn action(ui: &AppWindow, app: &AppState, id: &str) {
         sync(ui, app);
     } else {
         crate::bottom_dock::fill(ui, app);
+        crate::beams::fill_recalculate(ui, app);
     }
+}
+
+/// The laser of the path picked in the menu, while that path exists.
+pub fn picked_laser(app: &AppState) -> Option<lab_core::NodeId> {
+    let picked = STATE.with(|s| s.borrow().picked.clone())?;
+    let path = beam_paths::paths(&app.beams).into_iter().find(|p| beam_paths::key(&app.beams, p) == picked)?;
+    Some(app.beams.segments[path[0]].source)
+}
+
+/// The laser of the path the dock shows (outlined in yellow in the view).
+pub fn shown_laser(app: &AppState) -> Option<lab_core::NodeId> {
+    let path = main_path(app, &beam_paths::paths(&app.beams))?;
+    Some(app.beams.segments[path[0]].source)
 }
 
 /// "Overlay all" is on.
@@ -205,7 +219,7 @@ pub fn fill(ui: &AppWindow, a: &AppState) -> Option<f64> {
     let rows: Vec<ProfileRow> = beam_paths::rows(doc, trace, &ports, &folded)
         .into_iter()
         .map(|r| {
-            let nm = trace.segments.iter().position(|s| s.source == r.source).map_or(780.0, |i| lab_app::profile::wavelength_nm(doc, trace, i));
+            let nm = trace.segments.iter().position(|s| s.source == r.source).map_or(780.0, |i| trace.segments[i].wavelength_nm);
             ProfileRow {
                 level: r.level as i32,
                 kind: match r.kind {
@@ -517,7 +531,7 @@ pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     let a = app.borrow();
     crate::bottom_dock::fill(ui, &a);
     if a.beams.segments.is_empty() {
-        crate::controller::show_toast(ui, &a, "No active beam to plot (turn beams on and place a laser).", false);
+        crate::controller::show_toast(ui, &a, "No beam to plot: place a laser, switch it on and recalculate the beams.", false);
     }
 }
 

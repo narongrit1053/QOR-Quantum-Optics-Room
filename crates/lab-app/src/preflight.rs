@@ -274,6 +274,7 @@ mod tests {
             q_start: (0.0, 1.0),
             lm2: 1e-3,
             frame_x: DVec3::X,
+            wavelength_nm: 780.0,
             path_start: 0.0,
         }
     }

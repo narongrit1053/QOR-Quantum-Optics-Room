@@ -160,6 +160,8 @@ pub struct Segment {
     pub frame_x: DVec3,
     /// Optical path from the source to `start`.
     pub path_start: f64,
+    /// The laser's wavelength when this was traced.
+    pub wavelength_nm: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -168,6 +170,17 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// Takes the beams of `lasers` from `new`, each in the place its old ones had (a laser without
+    /// old beams goes last). The segments of every other laser stay as they are, and each laser's
+    /// segments stay together in trace order, which `chain_to` relies on.
+    pub fn replace(&mut self, lasers: &[NodeId], new: &Trace) {
+        for &laser in lasers {
+            let at = self.segments.iter().position(|s| s.source == laser).unwrap_or(self.segments.len());
+            self.segments.retain(|s| s.source != laser);
+            self.segments.splice(at..at, new.segments.iter().filter(|s| s.source == laser).cloned());
+        }
+    }
+
     /// 1/e² radius where the beam first hits `node`.
     pub fn radius_at(&self, node: NodeId) -> Option<f64> {
         self.segments.iter().find(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == node)).map(|s| s.w_end)
@@ -389,6 +402,7 @@ pub fn trace_with(
                 lm2: ray.beam.lm2,
                 frame_x: ray.frame_x,
                 path_start: ray.path_start,
+                wavelength_nm: ray.wavelength_nm,
             });
             let Some((i, _)) = hit else { continue };
             let p = &ports[i];
@@ -603,17 +617,23 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
 
 /// [`scene`] + [`trace`].
 pub fn trace_document(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> Trace {
-    trace_document_with(doc, part, &|_, _, _, _| None)
+    let (sources, ports) = scene(doc, part);
+    trace(&sources, &ports)
 }
 
-/// [`scene`] + [`trace_with`].
-pub fn trace_document_with(
+/// [`scene`] + [`trace_with`], for every laser or `only` some: the lasers traced (those that are
+/// on) and their beams.
+pub fn trace_lasers(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
+    only: Option<&[NodeId]>,
     block: &BlockFn,
-) -> Trace {
-    let (sources, ports) = scene(doc, part);
-    trace_with(&sources, &ports, block)
+) -> (Vec<NodeId>, Trace) {
+    let (mut sources, ports) = scene(doc, part);
+    sources.retain(|s| only.is_none_or(|ids| ids.contains(&s.node)));
+    let mut lasers: Vec<NodeId> = sources.iter().map(|s| s.node).collect();
+    lasers.dedup();
+    (lasers, trace_with(&sources, &ports, block))
 }
 
 #[cfg(test)]
@@ -674,6 +694,23 @@ mod tests {
         assert_eq!(b.hit, None);
         assert!((b.end - b.start).length() - MAX_SEGMENT_LENGTH < 1e-9);
         assert_eq!(t.radius_at(NodeId(2)), Some(a.w_end));
+    }
+
+    /// Two lasers side by side: tracing one again takes only its beams, in its place and order.
+    #[test]
+    fn replacing_one_laser_leaves_the_others_and_the_order() {
+        let other = Source { node: NodeId(9), origin: DVec3::new(500.0, 0.0, 0.0), ..source() };
+        let m = |y: f64| port(2, PortKind::Mirror, DVec3::new(0.0, y, 0.0), DVec3::new(1.0, -1.0, 0.0));
+        let mut t = trace(&[source(), other.clone()], &[m(200.0)]);
+        let before = t.clone();
+        t.replace(&[NodeId(1)], &trace(&[source()], &[m(300.0)]));
+        assert_eq!(t.segments.iter().map(|s| s.source.0).collect::<Vec<_>>(), [1, 1, 9]);
+        assert_eq!(t.segments[2], before.segments[2]);
+        assert_eq!(t.segments[0].end.y, 300.0);
+        assert_eq!(t.chain_to(1), [0, 1]);
+        // A new laser goes last; one that no longer emits anything loses its beams.
+        t.replace(&[NodeId(5), NodeId(1)], &trace(&[Source { node: NodeId(5), ..other }], &[]));
+        assert_eq!(t.segments.iter().map(|s| s.source.0).collect::<Vec<_>>(), [9, 5]);
     }
 
     #[test]

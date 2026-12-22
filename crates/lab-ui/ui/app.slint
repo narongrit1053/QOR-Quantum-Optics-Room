@@ -11,7 +11,7 @@ import { SceneRow, DockRow, LibraryRow, InspectorField, EditField, SetRow, Const
 import { Panel, SegmentedControl, ToolButton, IconButton, PillButton, Spinner } from "components.slint";
 import { EditState, TableFocus, DragState } from "fields.slint";
 import { PropertiesDock, PlatformInspector, RoomInspector } from "inspector.slint";
-import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, BeamCameraPanel, BeamPinMarks, DragValueField, AgentPanel } from "overlays.slint";
+import { Sheet, PasteSheet, Toast, PartMenu, ViewportOverlay, BeamCameraPanel, BeamPinMarks, BeamsNote, DragValueField, AgentPanel } from "overlays.slint";
 import { ImportDialog } from "import.slint";
 import { CatalogBook } from "catalog_book.slint";
 import { ViewCube, CubeFaceRow } from "view_cube.slint";
@@ -140,6 +140,12 @@ export component AppWindow inherits Window {
     in property <bool> show-beams: true;
     // True after a cheap trace when blocker parts exist and need a full raycast.
     in property <bool> beams-stale: false;
+    // "" while the beams are up to date; the label over the 3D view and the diagram.
+    in property <string> beams-note;
+    in property <bool> beams-calculating;
+    in property <bool> recalc-path-enabled;
+    in property <string> recalc-path-tip;
+    in property <[PresetRow]> recalc-path-lasers;
     // POLA-154 `library.show_builtin` (saved in Settings).
     in property <bool> show-builtin-parts: false;
     // POLA-154 Ctrl+F / `library.find`: focus the library search.
@@ -1029,6 +1035,15 @@ export component AppWindow inherits Window {
                 }
             }
 
+            if root.show-beams && root.beams-note != "": BeamsNote {
+                x: (parent.width - self.width) / 2;
+                // Under the isolate banner or the path outlined by the Beam profile.
+                y: root.isolated-name != "" ? 52px : root.bottom-open && root.bottom-tab == 0 && root.profile-title != "" ? 42px : 12px;
+                text: root.beams-note;
+                calculating: root.beams-calculating;
+                recalculate => { root.action("view.beams_recalc"); }
+            }
+
             if root.isolated-name != "": Rectangle {
                 y: 12px;
                 x: (parent.width - self.width) / 2;
@@ -1130,6 +1145,9 @@ export component AppWindow inherits Window {
             tab <=> root.bottom-tab;
             user-height <=> root.dock-user-h;
             profile-title: root.profile-title;
+            beams-stale: root.beams-stale;
+            recalc-path-enabled: root.recalc-path-enabled;
+            recalc-path => { root.action("beam.recalc.path"); }
             profile-color: root.profile-color;
             traces: root.profile-traces;
             grid-path: root.profile-grid-path;
@@ -1679,6 +1697,13 @@ export component AppWindow inherits Window {
             visible: root.workspace == 1;
             active: root.workspace == 1;
         }
+        if root.workspace == 1 && root.beams-note != "": BeamsNote {
+            x: root.left-w + (root.width - root.left-w - root.right-w - self.width) / 2;
+            y: root.top-h + 64px;
+            text: root.beams-note;
+            calculating: root.beams-calculating;
+            recalculate => { root.action("view.beams_recalc"); }
+        }
         DiagramLeftDock {
             x: 0;
             y: root.top-h;
@@ -1731,6 +1756,9 @@ export component AppWindow inherits Window {
             redo-label: root.redo-label;
             show-beams: root.show-beams;
             beams-stale: root.beams-stale;
+            recalc-path-enabled: root.recalc-path-enabled;
+            recalc-path-tip: root.recalc-path-tip;
+            recalc-path-lasers: root.recalc-path-lasers;
             has-room: root.has-room;
             view-mode: root.view-mode;
             workspace: root.workspace;
@@ -2026,6 +2054,7 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             open: root.export-open;
+            beams-note: root.beams-stale ? root.beams-note : "";
             svg-mode <=> root.export-svg-mode;
             screen-width: root.export-screen-width;
             screen-height: root.export-screen-height;

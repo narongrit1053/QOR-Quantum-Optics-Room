@@ -35,6 +35,8 @@ pub struct SvgOptions {
     /// Preview only: width / height of the canvas. The page grows around its centre to this
     /// shape, so the drawing fills the canvas; the saved file keeps its own page.
     pub aspect: Option<f64>,
+    /// On screen only: beams of out-of-date lasers are faint. The saved file is never dimmed.
+    pub dim_stale: bool,
     /// Free text, arrows and dimensions drawn on top.
     pub notes: Vec<DiagramNote>,
     /// Preview only: frame this note.
@@ -59,6 +61,7 @@ impl Default for SvgOptions {
             selected: None,
             page: None,
             aspect: None,
+            dim_stale: false,
             notes: Vec::new(),
             selected_note: None,
             area: None,
@@ -310,6 +313,9 @@ pub struct SvgScene {
     parts: Vec<ScenePart>,
     /// (start, end, wavelength nm, ends in free space)
     beams: Vec<(DVec2, DVec2, f64, bool)>,
+    /// The laser of each beam, and the lasers whose beams are out of date.
+    beam_lasers: Vec<NodeId>,
+    stale: Vec<NodeId>,
     /// The parts each beam starts and ends on: a moved part takes its beam ends along.
     beam_parts: Vec<[Option<NodeId>; 2]>,
 }
@@ -665,14 +671,12 @@ impl SvgScene {
                 }
             };
         }
-        let (sources, _) = lab_optics::scene(doc, &|p| catalog.get(p).cloned());
-        let wavelength: HashMap<_, _> = sources.iter().map(|s| (s.node, s.wavelength_nm)).collect();
         let beams = trace
             .segments
             .iter()
             .map(|s| {
                 let open = s.hit.is_none() && s.blocked.is_none();
-                (flip(s.start.truncate()), flip(s.end.truncate()), wavelength.get(&s.source).copied().unwrap_or(780.0), open)
+                (flip(s.start.truncate()), flip(s.end.truncate()), s.wavelength_nm, open)
             })
             .collect();
         // A beam starts where the one before it hit a part (else at its source) and ends on what it hits.
@@ -698,7 +702,13 @@ impl SvgScene {
                 .or_else(|| optics.iter().find(|(.., name)| Some(name.as_str()) == owner))
                 .map(|(id, ..)| *id);
         }
-        Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams, beam_parts }
+        Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams, beam_lasers: trace.segments.iter().map(|s| s.source).collect(), stale: Vec::new(), beam_parts }
+    }
+
+    /// Marks the beams of these lasers as out of date: [`SvgOptions::dim_stale`] draws them faint.
+    pub fn stale(mut self, lasers: &[NodeId]) -> Self {
+        self.stale = lasers.to_vec();
+        self
     }
 
     /// The part a click on `id` moves: the optic a holder carries, else the part itself.
@@ -806,6 +816,7 @@ impl SvgScene {
         // Beams follow the parts they start and end on.
         let shift = |id: Option<NodeId>| id.map_or(DVec2::ZERO, |id| options.parts.iter().find(|a| a.id == id).map_or(DVec2::ZERO, |a| DVec2::new(a.dx, a.dy)));
         let moved: Vec<(DVec2, DVec2, f64, bool)> = self.beams.iter().zip(&self.beam_parts).map(|(&(a, b, nm, open), [from, to])| (a + shift(*from), b + shift(*to), nm, open)).collect();
+        let faint = |laser: &NodeId| options.dim_stale && self.stale.contains(laser);
         let beam_pts = moved.iter().flat_map(|b| if b.3 { vec![b.0] } else { vec![b.0, b.1] });
         let (mut min, mut max) = bounds(&mut drawn.clone().chain(beam_pts));
         if min.x > max.x {
@@ -821,9 +832,14 @@ impl SvgScene {
         let extent = (max - min).max_element().max(1.0);
         let margin = extent * options.margin_pct.clamp(0.0, 40.0) / 100.0;
         let (clip_lo, clip_hi) = (min - DVec2::splat(margin), max + DVec2::splat(margin));
+        // (start, end, wavelength nm, faint)
         let beam: Vec<(DVec2, DVec2, f64, bool)> = moved
             .iter()
-            .filter_map(|&(a, b, nm, open)| if open { clip_line(a, b, clip_lo, clip_hi).map(|(a, b)| (a, b, nm, open)) } else { Some((a, b, nm, open)) })
+            .zip(&self.beam_lasers)
+            .filter_map(|(&(a, b, nm, open), laser)| {
+                let (a, b) = if open { clip_line(a, b, clip_lo, clip_hi)? } else { (a, b) };
+                Some((a, b, nm, faint(laser)))
+            })
             .collect();
         // `u` is 1 up to a 1.2 m layout and grows with it: tags, lines and arrows keep a fixed
         // real size (mm) on small layouts and stay legible on big ones.
@@ -994,9 +1010,10 @@ impl SvgScene {
             let _ = writeln!(svg, "</g>");
         }
         let _ = writeln!(svg, "<g id=\"beams\" fill=\"none\" stroke-width=\"{:.2}\" stroke-linecap=\"round\">", 1.6 * u);
-        for (a, b, nm, _) in &beam {
+        for (a, b, nm, faint) in &beam {
             let (colour, pattern) = look(*nm);
-            let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{colour}\"{}/>", a.x, a.y, b.x, b.y, dash(pattern));
+            let faint = if *faint { " opacity=\"0.35\"" } else { "" };
+            let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{colour}\"{}{faint}/>", a.x, a.y, b.x, b.y, dash(pattern));
         }
         let _ = writeln!(svg, "</g>");
         if options.arrows {

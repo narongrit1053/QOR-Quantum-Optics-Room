@@ -109,11 +109,12 @@ pub struct AppState {
     /// The 2D Diagram workspace's editor while that workspace is shown. A cell so the window
     /// refresh (which only reads the state) can redraw it.
     pub diagram: std::cell::RefCell<Option<crate::svg_panel::SvgEditor>>,
-    /// M6: the beam trace of `session.doc`, refreshed by `beams::retrace`.
+    /// The beams every view and panel shows: the last calculation, for the lasers that are on
+    /// (kept by `crate::beams`; an edit never changes them).
     pub beams: lab_optics::Trace,
-    /// The viewport's mesh-blocked trace with the `(doc_token, state id)` it was drawn for; `retrace`
-    /// keeps it while the document is unchanged so the inspector matches the drawn beams.
-    pub beams_full: Option<((u64, u64), lab_optics::Trace)>,
+    /// Lasers whose beams are out of date or were never calculated.
+    pub beams_stale: Vec<lab_core::NodeId>,
+    pub beam_store: crate::beams::BeamStore,
     /// Part pairs the viewport found overlapping (Setup Preflight).
     pub collisions: Vec<(lab_core::NodeId, lab_core::NodeId)>,
     /// M7 A: copied set nodes (in-app clipboard).
@@ -136,7 +137,7 @@ pub struct AppState {
     pub drag_refusal_shown: bool,
     /// Default agent snapshot names count up per process, across agent restarts.
     pub agent_snapshots: u32,
-    /// True after the user requested a manual beam recalculation, cleared on the next full trace.
+    /// True after the user asked for a beam calculation, cleared by the next result.
     pub beams_recalc_requested: bool,
     /// Mirror being aimed (`Tool::AimMirror` waiting for the target click).
     pub aim_mirror: Option<lab_core::NodeId>,
@@ -192,7 +193,8 @@ impl AppState {
             svg_edit: None,
             diagram: Default::default(),
             beams: Default::default(),
-            beams_full: None,
+            beams_stale: Vec::new(),
+            beam_store: Default::default(),
             collisions: Vec::new(),
             clipboard: Vec::new(),
             hidden: Default::default(),
