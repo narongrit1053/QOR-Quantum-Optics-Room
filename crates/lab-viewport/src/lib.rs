@@ -323,6 +323,8 @@ pub enum ViewportEvent {
     /// A new texture is waiting on the texture channel. `frames_rendered` counts every frame
     /// since start, which makes on-demand rendering easy to verify.
     FrameReady { frames_rendered: u64 },
+    /// Drawing stopped on a graphics error (the text is for the log); no more frames follow.
+    RenderFailed(String),
     SelectionChanged(Option<SelectionTarget>),
     /// Ctrl+click on a target; local selection is unchanged until the app updates it.
     SelectionToggled(SelectionTarget),

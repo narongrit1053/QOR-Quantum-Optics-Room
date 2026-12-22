@@ -4,6 +4,8 @@
 
 - **New LabSetup icon.** An atom array with a red L, in the style of the qSIM Laboratory logo, on the window, the taskbar, the program file and the installer.
 - **Fixed: LabSetup closed at start when the graphics card chosen in Settings was not available** (for example a laptop's NVIDIA GPU while only the Intel one is active). It now starts with the automatic choice and keeps your setting, so that card is used again once it is back.
+- **Fixed: the 3D view stayed on "Preparing shaders…" with anti-aliasing 2× or 8×.** Both now draw. If the graphics card reports an error, the view says so instead of waiting forever.
+- **Fixed: the view froze while zooming or moving the mouse over parts.** Lighting up the part under the pointer checked every part for collisions again; now only real changes do.
 
 ## v0.0.22
 

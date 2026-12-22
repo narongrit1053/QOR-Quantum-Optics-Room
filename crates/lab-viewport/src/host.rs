@@ -12,6 +12,7 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp, RenderPlugin,
+        error_handler::{RenderError, RenderErrorHandler, RenderErrorPolicy},
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::TextureFormat,
@@ -74,6 +75,10 @@ pub(crate) struct EventSender {
 }
 
 impl EventSender {
+    pub fn new(events: async_channel::Sender<ViewportEvent>, wake_ui: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { events, wake_ui: std::sync::Arc::new(wake_ui) }
+    }
+
     pub fn send(&self, event: ViewportEvent) {
         // A closed channel means the UI is shutting down; nothing to report to.
         if self.events.try_send(event).is_ok() {
@@ -146,9 +151,9 @@ pub fn start(
         wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu => Quality::Balanced,
         _ => Quality::High,
     });
-    let msaa_samples = supported_msaa(&adapter, options.msaa.unwrap_or(quality.msaa_samples()));
+    let msaa_samples = supported_msaa(&adapter, device.features(), options.msaa.unwrap_or(quality.msaa_samples()));
     let shadows = Shadows(options.shadows.unwrap_or(quality.shadows()), quality.shadows());
-    let events = EventSender { events: event_tx, wake_ui: std::sync::Arc::new(wake_ui) };
+    let events = EventSender::new(event_tx, wake_ui);
     events.send(ViewportEvent::Ready {
         adapter: info.name.clone(),
         backend: format!("{:?}", info.backend),
@@ -182,6 +187,7 @@ pub fn start(
                 .init_resource::<RedrawState>()
                 .init_resource::<SettleFrames>()
                 .insert_resource(events)
+                .insert_resource(RenderErrorHandler(report_render_error))
                 .insert_resource(quality)
                 .insert_resource(shadows)
                 .insert_resource(MsaaSamples(msaa_samples))
@@ -241,7 +247,7 @@ fn add_scene_plugins(app: &mut App, document: Document) {
 pub fn smoke_test(document: Document) {
     use bevy::render::settings::WgpuSettings;
     let (events, _event_rx) = async_channel::unbounded::<ViewportEvent>();
-    let events = EventSender { events, wake_ui: std::sync::Arc::new(|| {}) };
+    let events = EventSender::new(events, || {});
     let mut app = App::new();
     app.insert_resource(BackBuffer(None))
         .insert_resource(CurrentTarget(ManualTextureViewHandle(0)))
@@ -336,15 +342,27 @@ impl MsaaSamples {
     }
 }
 
-/// The highest sample count ≤ `wanted` that the adapter supports for the colour and depth
+/// Tells the UI that drawing failed. No frame follows, so without this the UI waits forever.
+fn report_render_error(error: &RenderError, main_world: &mut World, _: &mut World) -> RenderErrorPolicy {
+    main_world.resource::<EventSender>().send(ViewportEvent::RenderFailed(format!("{:?}: {}", error.ty, error.description)));
+    RenderErrorPolicy::StopRendering
+}
+
+/// The highest sample count ≤ `wanted` that the device allows for the colour and depth
 /// formats Bevy renders with. Unsupported counts are a validation error that stops rendering.
-fn supported_msaa(adapter: &wgpu::Adapter, wanted: u32) -> u32 {
+fn supported_msaa(adapter: &wgpu::Adapter, features: wgpu::Features, wanted: u32) -> u32 {
     let formats = [FORMAT, wgpu::TextureFormat::Rgba16Float, wgpu::TextureFormat::Depth32Float];
     [8, 4, 2, 1]
         .into_iter()
-        .filter(|&n| n <= wanted)
+        .filter(|&n| n <= wanted && device_allows_msaa(features, n))
         .find(|&n| formats.iter().all(|&f| adapter.get_texture_format_features(f).flags.sample_count_supported(n)))
         .unwrap_or(1)
+}
+
+/// WebGPU itself has only 1 and 4 samples; other counts need a feature that the device was
+/// created with, even when the adapter supports them.
+fn device_allows_msaa(features: wgpu::Features, samples: u32) -> bool {
+    matches!(samples, 1 | 4) || features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
 }
 
 /// The host loop. Blocks while idle; renders one frame per batch of requests and keeps
@@ -766,6 +784,29 @@ mod tests {
         assert!(matches!(load_poll(&rx), Ok((Some(ViewportRequest::RecalculateBeams), false))));
         drop(tx);
         assert!(load_poll(&rx).is_err());
+    }
+
+    /// Regression: 2× and 8× were offered on a device without the feature, and drawing stopped.
+    #[test]
+    fn msaa_2_and_8_need_the_device_feature() {
+        let allowed = |features| [1, 2, 4, 8].map(|n| device_allows_msaa(features, n));
+        assert_eq!(allowed(wgpu::Features::empty()), [true, false, true, false]);
+        assert_eq!(allowed(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES), [true; 4]);
+    }
+
+    #[test]
+    fn render_error_reaches_the_ui() {
+        let (tx, rx) = async_channel::unbounded();
+        let mut world = World::new();
+        world.insert_resource(EventSender::new(tx, || {}));
+        let error = RenderError {
+            ty: bevy::render::error_handler::ErrorType::Validation,
+            description: "bad sample count".into(),
+            source: None,
+        };
+        let policy = report_render_error(&error, &mut world, &mut World::new());
+        assert!(matches!(policy, RenderErrorPolicy::StopRendering));
+        assert_eq!(rx.try_recv(), Ok(ViewportEvent::RenderFailed("Validation: bad sample count".into())));
     }
 
     #[test]
