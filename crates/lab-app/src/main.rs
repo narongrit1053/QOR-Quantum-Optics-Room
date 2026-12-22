@@ -85,8 +85,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let GpuChoice::Named(name) = &settings.gpu
         && std::env::var_os("WGPU_ADAPTER_NAME").is_none()
     {
-        // SAFETY: no other thread exists yet; Slint reads the variable when it picks the adapter.
-        unsafe { std::env::set_var("WGPU_ADAPTER_NAME", name) };
+        // wgpu panics when no adapter matches the name, so a GPU that is switched off or
+        // removed would close LabSetup at start; use the automatic choice instead.
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu_settings.backends;
+        let instance = wgpu::Instance::new(desc);
+        let present: Vec<String> = lab_viewport::adapters(&instance, wgpu_settings.backends)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        if gpu_name_matches(&present, name) {
+            // SAFETY: no other thread exists yet; Slint reads the variable when it picks the adapter.
+            unsafe { std::env::set_var("WGPU_ADAPTER_NAME", name) };
+        } else {
+            eprintln!("GPU \"{name}\" from Settings was not found; using the automatic choice");
+        }
     }
     slint::BackendSelector::new()
         .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::Automatic(wgpu_settings))
@@ -263,6 +276,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     agent::shut_down(&ui, &app);
     crate::catalog_book::stop_update();
     Ok(())
+}
+
+/// Whether wgpu's `WGPU_ADAPTER_NAME` lookup (lower-case "contains") finds `wanted` in `present`.
+fn gpu_name_matches(present: &[String], wanted: &str) -> bool {
+    let wanted = wanted.to_lowercase();
+    present.iter().any(|name| name.to_lowercase().contains(&wanted))
+}
+
+#[cfg(test)]
+#[test]
+fn missing_named_gpu_falls_back() {
+    let present = vec!["Intel(R) UHD Graphics".to_string(), "Microsoft Basic Render Driver".to_string()];
+    assert!(gpu_name_matches(&present, "Intel(R) UHD Graphics"));
+    assert!(gpu_name_matches(&present, "intel(r) uhd"));
+    assert!(!gpu_name_matches(&present, "NVIDIA GeForce RTX 4050 Laptop GPU"));
+    assert!(!gpu_name_matches(&[], "NVIDIA GeForce RTX 4050 Laptop GPU"));
 }
 
 fn theme_index(mode: lab_core::ThemeMode) -> i32 {

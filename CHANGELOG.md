@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: LabSetup closed at start when the graphics card chosen in Settings was not available** (for example a laptop's NVIDIA GPU while only the Intel one is active). It now starts with the automatic choice and keeps your setting, so that card is used again once it is back.
+
 ## v0.0.22
 
 - **AI agents can read the Problems list.** New `problems` and `check` live and MCP tools return the same rows as the Problems panel (collisions, blocked or clipped beams, unattached parts, parts off the table and more), filtered by kind or by part. `check` runs the check again first.
