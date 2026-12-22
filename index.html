@@ -36,7 +36,7 @@
     <a href="#shortcuts">Shortcuts</a>
     <a href="#install">Install</a>
     <a href="#faq">FAQ</a>
-    <a class="nav-cta" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.22" rel="noopener noreferrer">Download</a>
+    <a class="nav-cta" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.23" rel="noopener noreferrer">Download</a>
   </nav>
 </header>
 
@@ -44,11 +44,11 @@
 
 <section class="hero grid-bg" aria-labelledby="hero-title">
   <div class="hero-copy">
-    <p class="tag">LabSetup 0.0.22 · Windows x64 · works offline</p>
+    <p class="tag">LabSetup 0.0.23 · Windows x64 · works offline</p>
     <h1 id="hero-title">Design <span class="nb">laser-lab</span> setups on a virtual optical table</h1>
     <p class="pitch">LabSetup is a desktop app for planning quantum-optics experiments. Put mounts, posts, optics and lasers on the hole grid, trace the beams, check the setup for problems, then export a drawing and a parts list.</p>
     <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.22" rel="noopener noreferrer">
+      <a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.23" rel="noopener noreferrer">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 15.5h12"/></svg>
         Download for Windows
       </a>
@@ -275,7 +275,7 @@
       <article class="card"><p class="tag">Platform</p><h3>DXF outline import</h3><p>Turn a DXF drawing into a custom platform with exclusion zones. Open outlines are closed by joining endpoints, and mirrored drawings are handled.</p></article>
       <article class="card"><p class="tag">Catalog</p><h3>Catalog and STEP import</h3><p>Search with a category filter, List or Grid view and a To import list, then press Download &amp; import to turn STEP files into parts. Bring your own catalog JSON, or press Update catalog.</p></article>
       <article class="card"><p class="tag">CLI</p><h3>labsetup-cli</h3><p>Reads the same project files without a window or GPU: <code>info</code>, <code>list</code>, <code>bom</code>, <code>validate --physics</code>, <code>export-svg</code>, <code>export-modes</code>, <code>diff</code> and <code>catalog</code>. It is read-only.</p></article>
-      <article class="card"><p class="tag">Agents</p><h3>AI agents over MCP</h3><p>Optional and switched off until you turn on Allow AI agents to control LabSetup. An agent can see and edit the open project, each step is one undo entry, and agents can’t save. You do.</p></article>
+      <article class="card"><p class="tag">Agents</p><h3>AI agents over MCP</h3><p>Optional and switched off until you turn on Allow AI agents to control LabSetup. An agent can see and edit the open project, each step is one undo entry, and saving always asks you first.</p></article>
       <article class="card"><p class="tag">Library</p><h3>Groups and bundles</h3><p>Group parts so they move as one rigid block, and save a whole assembly as a bundle to place anywhere. A bundle saved from a group comes back as a group.</p></article>
     </div>
 
@@ -328,8 +328,8 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
       <h2 id="install-title">Windows 10 or 11, as an installer or a zip</h2>
     </header>
     <div class="prose">
-      <p>Download <b>LabSetup-0.0.22.msi</b> (61.7 MB) for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.22-windows-x64.zip</b> (74.2 MB), unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
-      <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.22" rel="noopener noreferrer">Get v0.0.22 on GitHub</a></p>
+      <p>Download <b>LabSetup-0.0.23.msi</b> (61.8 MB) for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.23-windows-x64.zip</b> (74.2 MB), unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
+      <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.23" rel="noopener noreferrer">Get v0.0.23 on GitHub</a></p>
     </div>
     <table class="spec" aria-label="Requirements">
       <tbody>
@@ -346,16 +346,15 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
   <div class="wrap two cols">
     <div>
       <header class="sec-head">
-        <h2 id="news-title">What is new in 0.0.22</h2>
+        <h2 id="news-title">What is new in 0.0.23</h2>
       </header>
       <ul class="plain">
-        <li><b>AI agents can read the Problems list:</b> the same collisions, blocked beams and loose parts you see, and they can run the check again.</li>
-        <li><b>AI agents can measure the beam, steer the view and lay out the table,</b> each edit one undo step (new in 0.0.21).</li>
+        <li><b>Fixed:</b> the 3D view no longer stays on “Preparing shaders…” with anti-aliasing 2× or 8×. If the graphics card reports an error, the view says so.</li>
+        <li><b>Fixed:</b> zooming and moving the mouse over parts no longer freeze the view.</li>
+        <li><b>Fixed:</b> LabSetup starts even when the graphics card chosen in Settings is not available.</li>
+        <li><b>New icon:</b> an atom array with a red L, in the style of the qSIM Laboratory logo.</li>
+        <li><b>AI agents can read the Problems list</b> and run the check again (new in 0.0.22).</li>
         <li><b>File actions ask you first:</b> an agent can ask to open, save or save as, and nothing happens until you press Allow.</li>
-        <li><b>Easier agent setup:</b> Settings &gt; AI agents copies the setup for your coding agent in one click.</li>
-        <li><b>Arrow keys move through the Problems list,</b> and the bottom dock can be resized.</li>
-        <li><b>Fixed:</b> snug fits such as a clamp around a post no longer count as collisions; real overlaps are still found.</li>
-        <li><b>Fixed:</b> parts placed directly in the room, and 3D models added during a session, are drawn again.</li>
       </ul>
     </div>
     <div>
@@ -398,7 +397,7 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
       </details>
       <details>
         <summary>Can an AI agent change my project?</summary>
-        <p>Only if you turn on Allow AI agents to control LabSetup in Settings. Each step an agent takes is one undo entry, and agents can’t save: you do.</p>
+        <p>Only if you turn on Allow AI agents to control LabSetup in Settings. Each step an agent takes is one undo entry, and opening or saving a file happens only after you press Allow.</p>
       </details>
     </div>
   </div>
@@ -410,9 +409,9 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
   <div class="wrap">
     <table class="titleblock" aria-label="About this release">
       <tbody>
-        <tr><th scope="row">Project</th><td>LabSetup</td><th scope="row">Version</th><td>0.0.22</td></tr>
+        <tr><th scope="row">Project</th><td>LabSetup</td><th scope="row">Version</th><td>0.0.23</td></tr>
         <tr><th scope="row">Platform</th><td>Windows 10/11, x64</td><th scope="row">Licence</th><td>MIT</td></tr>
-        <tr><th scope="row">Source</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" rel="noopener noreferrer">GitHub</a></td><th scope="row">Download</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.22" rel="noopener noreferrer">v0.0.22</a></td></tr>
+        <tr><th scope="row">Source</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" rel="noopener noreferrer">GitHub</a></td><th scope="row">Download</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.23" rel="noopener noreferrer">v0.0.23</a></td></tr>
         <tr><th scope="row">Made at</th><td colspan="3"><a href="https://qsim.science.cmu.ac.th/index.html" rel="noopener noreferrer">qSIM Laboratory</a>, Chiang Mai University</td></tr>
       </tbody>
     </table>
