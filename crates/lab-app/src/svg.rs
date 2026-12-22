@@ -403,6 +403,7 @@ pub struct PartHit {
     pub label: Option<(DVec2, DVec2)>,
 }
 
+#[derive(Default)]
 pub struct Rendered {
     pub svg: String,
     /// `[x, y, width, height]` of the page, mm.
@@ -862,6 +863,10 @@ impl SvgScene {
     /// Some beam starts or ends on the part.
     pub fn beam_touches(&self, id: NodeId) -> bool {
         self.beam_parts.iter().any(|ends| ends.contains(&Some(id)))
+    }
+
+    pub fn part_count(&self) -> usize {
+        self.parts.len()
     }
 
     pub fn has_part(&self, id: NodeId) -> bool {

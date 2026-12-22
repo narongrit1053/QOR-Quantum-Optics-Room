@@ -37,6 +37,10 @@ toml.workspace = true
 blake3 = { version = "1.8", default-features = false }
 image-webp = "=0.2.4"
 # Already built for Slint and Bevy: decodes jpg/png thumbnails and writes the small copies.
+# Slint's own SVG renderer and font lookup (both already built for it): draw a very large 2D
+# Diagram on another thread. Keep them at the versions Slint uses.
+resvg = { version = "0.48.1", default-features = false }
+i-slint-common = { version = "=1.18.1", features = ["shared-fontique", "svg-text"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]

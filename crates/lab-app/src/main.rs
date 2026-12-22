@@ -15,6 +15,7 @@ mod constrain;
 mod context_menu;
 mod controller;
 mod diagram;
+mod diagram_image;
 mod dialogs;
 mod embed;
 mod export_png;

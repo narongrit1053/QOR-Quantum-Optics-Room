@@ -3,6 +3,9 @@
 //! Diagram. The adjustments live in a draft; they reach the
 //! project (as `svg_export`, one undo step) only when the drawing is saved, and never the 3D scene.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to};
 use lab_core::glam::DVec2;
 use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteKind, PartExport, SvgExport, SvgTheme};
@@ -10,6 +13,7 @@ use lab_ui::{AppWindow, SvgPartRow};
 use slint::{Image, ModelRc, VecModel};
 
 use crate::app_state::AppState;
+use crate::diagram_image::Job;
 
 #[derive(Clone, Copy)]
 enum Grab {
@@ -52,7 +56,7 @@ const WHEEL_STEP: f64 = 1.25;
 
 /// Draft state of the open export panel.
 pub struct SvgEditor {
-    scene: SvgScene,
+    scene: Arc<SvgScene>,
     pub draft: SvgExport,
     selected: Option<NodeId>,
     drag: Option<Drag>,
@@ -68,14 +72,23 @@ pub struct SvgEditor {
     /// The selected diagram note (index into `draft.notes`); a part and a note are never both selected.
     selected_note: Option<usize>,
     note_drag: Option<NoteDrag>,
+    /// Pages of a large diagram: the first and the newest one asked for, and what the newest shows.
+    pages: Option<(u64, u64)>,
+    aim: [f64; 4],
+    /// Size of the canvas in pixels, once it is known.
+    canvas: Option<(u32, u32)>,
 }
+
+/// From this many parts on, the 2D Diagram is drawn on the side ([`crate::diagram_image`]).
+const LARGE: usize = 1001;
 
 impl SvgEditor {
     pub fn new(scene: SvgScene, mut draft: SvgExport) -> Self {
         // Entries of parts that no longer exist would only sit in the file.
         draft.parts.retain(|p| scene.has_part(p.id));
-        let last = scene.render(&SvgOptions::from(&draft));
-        Self { scene, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, aspect: None, pan: None, selected_note: None, note_drag: None }
+        // A large drawing takes a while: only once, by whoever shows it.
+        let last = if scene.part_count() < LARGE { scene.render(&SvgOptions::from(&draft)) } else { Rendered::default() };
+        Self { scene: Arc::new(scene), pages: None, aim: [0.0; 4], canvas: None, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, aspect: None, pan: None, selected_note: None, note_drag: None }
     }
 
     /// Takes a new scene and settings (after an edit, undo or a 3D change), keeping the
@@ -84,7 +97,7 @@ impl SvgEditor {
         draft.parts.retain(|p| scene.has_part(p.id));
         self.selected = self.selected.filter(|id| scene.has_part(*id));
         self.selected_note = self.selected_note.filter(|i| *i < draft.notes.len());
-        self.scene = scene;
+        self.scene = Arc::new(scene);
         self.draft = draft;
         self.drag = None;
         self.note_drag = None;
@@ -134,6 +147,42 @@ impl SvgEditor {
         let image = Image::load_from_svg_data(rendered.svg.as_bytes()).ok();
         self.last = rendered;
         image
+    }
+
+    /// So many parts that drawing them would hold up the window.
+    pub fn is_large(&self) -> bool {
+        self.scene.part_count() >= LARGE
+    }
+
+    /// The size of the canvas on the screen, in pixels.
+    pub fn set_canvas(&mut self, w: f64, h: f64) {
+        self.canvas = (w >= 1.0 && h >= 1.0).then_some((w.round() as u32, h.round() as u32)).or(self.canvas);
+    }
+
+    /// The page to draw on the side, once the canvas is known. Pointer positions count on what it
+    /// will show from now on.
+    pub fn next_page(&mut self, fast: bool) -> Option<Job> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let size = self.canvas?;
+        let options = self.options(fast);
+        let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        self.pages = Some((self.pages.map_or(id, |p| p.0), id));
+        self.aim = options.page.unwrap_or_else(|| grow_to(self.last.fit, options.aspect));
+        self.last.view_box = self.aim;
+        Some(Job { id, scene: self.scene.clone(), options, size })
+    }
+
+    /// The page was asked for by this editor.
+    pub fn asked_for(&self, page: u64) -> bool {
+        self.pages.is_some_and(|(first, newest)| (first..=newest).contains(&page))
+    }
+
+    /// Takes a page drawn on the side for hit tests.
+    pub fn drawn(&mut self, page: u64, rendered: Rendered) {
+        self.last = rendered;
+        if self.pages.is_some_and(|(_, newest)| page != newest) {
+            self.last.view_box = self.aim;
+        }
     }
 
     /// Problems of the diagram, each with the action that fixes it.
@@ -216,7 +265,7 @@ impl SvgEditor {
 
     /// Zooms by wheel notches (positive: in), keeping what is under the pointer in place.
     pub fn wheel(&mut self, notches: f64, x: f64, y: f64, w: f64, h: f64) -> bool {
-        if w < 1.0 || h < 1.0 || self.dragging() || self.pan.is_some() {
+        if w < 1.0 || h < 1.0 || self.last.svg.is_empty() || self.dragging() || self.pan.is_some() {
             return false;
         }
         let at = self.to_page(x, y, w, h);
@@ -250,14 +299,16 @@ impl SvgEditor {
             .hits
             .iter()
             .rev()
+            .filter(|h| self.scene.has_part(h.id))
             .find(|h| label(h))
             .map(|h| (h.id, Grab::Label))
-            .or_else(|| self.last.hits.iter().rev().find(|h| inside(&h.outline, at)).map(|h| (self.scene.optic_for(h.id), Grab::Part)))
+            .or_else(|| self.last.hits.iter().rev().filter(|h| self.scene.has_part(h.id)).find(|h| inside(&h.outline, at)).map(|h| (self.scene.optic_for(h.id), Grab::Part)))
     }
 
     /// Pointer events from the preview. Returns true when the drawing changed.
     pub fn pointer(&mut self, kind: &str, x: f64, y: f64, w: f64, h: f64) -> bool {
-        if w < 1.0 || h < 1.0 {
+        // Nothing to click before the first page of a large diagram is there.
+        if w < 1.0 || h < 1.0 || self.last.svg.is_empty() {
             return false;
         }
         let at = self.to_page(x, y, w, h);
@@ -549,6 +600,40 @@ pub fn open(ui: &AppWindow, app: &mut AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large diagram is drawn on the side: pointer positions count on the newest page asked for,
+    /// and pages of another diagram are not taken.
+    #[test]
+    fn a_large_diagram_waits_for_its_page() {
+        let catalog = lab_catalog::Catalog::load_builtin().0;
+        let doc = lab_viewport::big_room::big_room(&catalog, LARGE + 50);
+        let mut e = SvgEditor::new(SvgScene::new(&doc, &catalog, &Default::default()), SvgExport::default());
+        assert!(e.is_large() && !demo_editor().is_large());
+        let (w, h) = (900.0, 600.0);
+        assert!(!e.wheel(1.0, 1.0, 1.0, w, h) && !e.pointer("down", 1.0, 1.0, w, h), "no page yet");
+        assert!(e.next_page(false).is_none(), "no canvas yet");
+        e.set_canvas(w, h);
+        e.set_aspect(w / h);
+        let draw = |job: &Job| job.scene.render(&job.options);
+        let first = e.next_page(false).unwrap();
+        assert_eq!(first.size, (900, 600));
+        e.drawn(first.id, draw(&first));
+        assert_eq!(e.last.svg, { let mut now = SvgEditor::new(SvgScene::new(&doc, &catalog, &Default::default()), SvgExport::default()); now.set_aspect(w / h); now.render_image(false); now.last.svg });
+        // Two notches before the first of the two pages is there: the point under the pointer stays.
+        let at = e.to_page(100.0, 500.0, w, h);
+        assert!(e.wheel(1.0, 100.0, 500.0, w, h));
+        let second = e.next_page(false).unwrap();
+        assert!(e.to_page(100.0, 500.0, w, h).distance(at) < 1e-6);
+        assert!(e.wheel(1.0, 100.0, 500.0, w, h));
+        let third = e.next_page(false).unwrap();
+        e.drawn(second.id, draw(&second));
+        assert!(e.to_page(100.0, 500.0, w, h).distance(at) < 1e-6);
+        e.drawn(third.id, draw(&third));
+        assert!(e.to_page(100.0, 500.0, w, h).distance(at) < 1e-6);
+        assert!(e.asked_for(second.id) && e.asked_for(third.id));
+        let other = SvgEditor { canvas: e.canvas, ..SvgEditor::new(SvgScene::new(&doc, &catalog, &Default::default()), SvgExport::default()) }.next_page(false).unwrap();
+        assert!(!e.asked_for(other.id));
+    }
 
     fn demo_editor() -> SvgEditor {
         let catalog = lab_catalog::Catalog::load_builtin().0;

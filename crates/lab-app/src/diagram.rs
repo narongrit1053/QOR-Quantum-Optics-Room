@@ -21,6 +21,7 @@ use crate::ui_models::UiModels;
 
 /// Connects the diagram's callbacks. Called once at startup.
 pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    crate::diagram_image::connect(ui, app);
     let (ui_weak, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.global::<Diagram>().on_action(move |action| {
         if let Some(ui) = ui_weak.upgrade() {
@@ -53,7 +54,9 @@ pub fn set_workspace(ui: &AppWindow, app: &Rc<RefCell<AppState>>, diagram: bool)
         if let Some(SelectionTarget::Node(id)) = a.session.selection {
             editor.select(Some(id));
         }
+        show(ui, &mut editor, false);
         a.diagram.replace(Some(editor));
+        return;
     }
     refresh(ui, &a);
 }
@@ -148,6 +151,8 @@ fn pointer(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, k
         let a = app.borrow();
         let mut slot = a.diagram.borrow_mut();
         let Some(editor) = slot.as_mut() else { return };
+        let pixels = f64::from(ui.window().scale_factor());
+        editor.set_canvas(w * pixels, h * pixels);
         let changed = match kind {
             // The canvas has a new shape or was just shown.
             "size" => editor.set_aspect(w / h),
@@ -224,10 +229,21 @@ fn export(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     });
 }
 
+/// The problems found in the drawing shown.
+pub fn show_issues(ui: &AppWindow, editor: &SvgEditor) {
+    let issues: Vec<DiagramIssue> =
+        editor.checks().into_iter().map(|i| DiagramIssue { text: i.text.into(), fix: i.fix.into(), level: i.level }).collect();
+    ui.global::<Diagram>().set_issues(ModelRc::new(VecModel::from(issues)));
+}
+
 /// Copies the editor into the `Diagram` global. `fast` (while dragging) only redraws the page.
 fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     let d = ui.global::<Diagram>();
-    if let Some(image) = editor.render_image(fast) {
+    if editor.is_large() {
+        if let Some(job) = editor.next_page(fast) {
+            crate::diagram_image::draw(job);
+        }
+    } else if let Some(image) = editor.render_image(fast) {
         d.set_image(image);
     }
     if fast {
@@ -319,9 +335,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         );
     }
 
-    let issues: Vec<DiagramIssue> =
-        editor.checks().into_iter().map(|i| DiagramIssue { text: i.text.into(), fix: i.fix.into(), level: i.level }).collect();
-    d.set_issues(ModelRc::new(VecModel::from(issues)));
+    show_issues(ui, editor);
     if d.get_symbols().row_count() == 0 {
         let symbols: Vec<slint::SharedString> = lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect();
         d.set_symbols(ModelRc::new(VecModel::from(symbols)));
