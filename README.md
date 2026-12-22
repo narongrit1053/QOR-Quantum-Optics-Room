@@ -1,10 +1,15 @@
 <div align="center">
 
-<img src="docs/images/icon.svg" width="88" height="88" alt="LabSetup icon">
-
-# LabSetup
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/labsetup-logo-dark.svg">
+<img src="docs/images/labsetup-logo-light.svg" width="420" alt="LabSetup">
+</picture>
+</h1>
 
 **Design quantum-optics lab setups on your own PC: tables, mounts, lasers and beams, in 3D and as a clean 2D diagram.**
+
+Made at the [**qSIM Laboratory**](https://qsim.science.cmu.ac.th/index.html) (Quantum Simulation Research Laboratory), Chiang Mai University.
 
 [![Latest release](https://img.shields.io/github/v/release/narongrit1053/QOR-Quantum-Optics-Room?label=release&color=2ea44f)](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/narongrit1053/QOR-Quantum-Optics-Room/total?color=blue)](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases)
@@ -15,6 +20,7 @@
 [**⬇ Download**](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/latest) ·
 [**Website**](https://narongrit1053.github.io/QOR-Quantum-Optics-Room/) ·
 [**What's new**](CHANGELOG.md) ·
+[**qSIM lab**](https://qsim.science.cmu.ac.th/index.html) ·
 [**Design notes**](docs/DESIGN.md)
 
 <img src="docs/images/app-3d-1200.webp" width="900" alt="LabSetup's 3D Layout view of the built-in demo project: a laser, mirrors and lenses on an optical table, with the scene list on the left.">

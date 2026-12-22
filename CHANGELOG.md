@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New LabSetup icon.** An atom array with a red L, in the style of the qSIM Laboratory logo, on the window, the taskbar, the program file and the installer.
 - **Fixed: LabSetup closed at start when the graphics card chosen in Settings was not available** (for example a laptop's NVIDIA GPU while only the Intel one is active). It now starts with the automatic choice and keeps your setting, so that card is used again once it is back.
 
 ## v0.0.22
