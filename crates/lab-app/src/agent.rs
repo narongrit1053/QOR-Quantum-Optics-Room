@@ -1011,7 +1011,7 @@ fn apply(
     refresh_badge(ui, app, true);
     let a = app.borrow();
     let doc = &a.session.doc;
-    let changed: Vec<&Node> = doc.nodes.iter().filter(|n| !before.nodes.contains(n)).collect();
+    let changed: Vec<&Node> = doc.nodes.iter().filter(|n| before.node(n.id) != Some(*n)).collect();
     let mut result = json!({
         "changed": changed.iter().map(|n| n.id.0).collect::<Vec<_>>(),
         "poses": changed.iter().map(|n| json!({
