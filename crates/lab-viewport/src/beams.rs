@@ -3,7 +3,6 @@
 //! each segment as an unlit truncated cone of the 1/e² radius. An edit never changes the drawn beams;
 //! those of an out-of-date laser are dimmed. Beams carry no `PickId`, so picking skips them.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -12,17 +11,16 @@ use bevy::{
     light::NotShadowCaster,
     math::DVec3,
     mesh::{ConicalFrustumMeshBuilder, MeshBuilder},
-    picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility},
     prelude::*,
 };
-use lab_core::{Document, NodeId, Shape};
+use lab_core::{Document, NodeId};
 use lab_optics::{Segment, Trace};
 
-use crate::collide::is_ancestor;
+use crate::collide::{Nearby, is_ancestor};
 use crate::glb::GlbLoading;
 use crate::host::{EventSender, PendingRequests, SettleFrames};
 use crate::isolate::{Isolated, apply_isolation, kept_platforms};
-use crate::scene::{MM, SceneIndex, SceneNode, normal_to_render, to_render};
+use crate::scene::{MM, SceneIndex, normal_to_render, to_render};
 use crate::{BeamKey, CatalogRes, FrameRequest, ViewportEvent};
 
 /// Thinnest drawn radius, so a focused beam stays visible.
@@ -59,6 +57,7 @@ impl Plugin for BeamsPlugin {
                 (trace_beams, draw_beams)
                     .chain()
                     .after(apply_isolation)
+                    .after(crate::collide::detect_collisions)
                     .after(VisibilitySystems::CalculateBounds)
                     .after(TransformSystems::Propagate)
                     .before(VisibilitySystems::VisibilityPropagate),
@@ -110,8 +109,8 @@ fn trace_beams(
     index: Res<SceneIndex>,
     catalog: Res<CatalogRes>,
     loading: Res<GlbLoading>,
-    scene_meshes: Query<(Entity, &SceneNode), With<Mesh3d>>,
-    ray_cast: MeshRayCast,
+    nearby: Res<Nearby>,
+    meshes: Res<Assets<Mesh>>,
     events: Res<EventSender>,
     mut asked: Local<Asked>,
 ) {
@@ -125,42 +124,14 @@ fn trace_beams(
     }
     let Some(doc) = index.snapshot.as_ref() else { return };
     let Some((only, key)) = asked.take() else { return };
-    // Unregistered parts (empty optical_ports) block beams with their actual mesh geometry.
-    let blockers: HashMap<Entity, NodeId> = scene_meshes
-        .iter()
-        .filter_map(|(entity, scene_node)| {
-            let node = doc.node(scene_node.0)?;
-            if !matches!(node.shape, Shape::Part) {
-                return None;
-            }
-            catalog.0.get(&node.part).is_some_and(|d| d.optical_ports.is_empty()).then_some((entity, scene_node.0))
-        })
-        .collect();
-    let ray_cast = RefCell::new(ray_cast);
     let block = |origin: DVec3, unit_dir: DVec3, max_dist: f64, own: &[Option<NodeId>]| -> Option<(NodeId, f64)> {
-        if blockers.is_empty() {
-            return None;
-        }
-        let dir = Dir3::new(normal_to_render(unit_dir)).ok()?;
-        let ray = Ray3d::new(to_render(origin), dir);
-        // The mount/post/base of the optic a segment starts from or ends on never blocks it.
-        let filter = |e: Entity| blockers.get(&e).is_some_and(|&id| !is_own_mount(doc, own, id));
-        let settings = MeshRayCastSettings::default()
-            .with_filter(&filter)
-            .with_visibility(RayCastVisibility::Any)
-            .never_early_exit();
-        let mut rc = ray_cast.borrow_mut();
-        for (entity, hit) in rc.cast_ray(ray, &settings) {
-            let dist_mm = hit.distance as f64 / MM as f64;
-            if dist_mm < 0.01 {
-                continue;
-            }
-            if dist_mm < max_dist {
-                return blockers.get(entity).copied().map(|id| (id, dist_mm));
-            }
-            break;
-        }
-        None
+        let ray = Ray3d::new(to_render(origin), Dir3::new(normal_to_render(unit_dir)).ok()?);
+        // Unregistered parts (empty optical_ports) block beams with their actual mesh geometry. The
+        // mount/post/base of the optic a segment starts from or ends on never blocks it.
+        let blocks = |id: NodeId| {
+            doc.node(id).is_some_and(|n| catalog.0.get(&n.part).is_some_and(|d| d.optical_ports.is_empty())) && !is_own_mount(doc, own, id)
+        };
+        nearby.first_hit(&meshes, ray, max_dist, blocks)
     };
     let t0 = Instant::now();
     let (lasers, trace) = lab_optics::trace_lasers(doc, &|id| catalog.0.get(id).cloned(), only.as_deref(), &block);
@@ -290,7 +261,9 @@ fn is_own_mount(doc: &Document, own: &[Option<NodeId>], blocker: NodeId) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lab_core::{Attach, Finish, Node, NodeId, Parent};
+    use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+    use crate::scene::SceneNode;
+    use lab_core::{Attach, Finish, Node, NodeId, Parent, Shape};
 
     fn node(doc: &mut Document, parent: Parent) -> NodeId {
         let id = NodeId(doc.allocate_id());
@@ -367,12 +340,99 @@ mod tests {
             bevy::camera::primitives::Aabb { center: Vec3::ZERO.into(), half_extents: half.into() },
             Visibility::Visible,
         ));
+        app.init_resource::<Nearby>().init_resource::<crate::collide::Collisions>().init_resource::<SettleFrames>();
+        app.world_mut().run_system_once(crate::collide::detect_collisions).unwrap();
         app.world_mut().run_system_once(trace_beams).unwrap();
         let Ok(ViewportEvent::BeamsTraced { key, lasers, trace, .. }) = rx.try_recv() else { panic!("no result") };
         assert_eq!((key, lasers), ((3, 4), vec![laser]));
         assert_eq!(trace.segments.len(), 1);
         assert_eq!(trace.segments[0].blocked, Some(wall));
         assert!((trace.segments[0].end.distance(trace.segments[0].start) - 190.0).abs() < 0.1);
+    }
+
+    /// The calculation as it was before [`Nearby`]: Bevy's ray cast, which tries every part's box.
+    fn slow_trace(
+        In(only): In<Option<Vec<NodeId>>>,
+        index: Res<SceneIndex>,
+        catalog: Res<CatalogRes>,
+        scene_meshes: Query<(Entity, &SceneNode), With<Mesh3d>>,
+        ray_cast: MeshRayCast,
+    ) -> (Vec<NodeId>, Trace) {
+        let doc = index.snapshot.as_ref().unwrap();
+        let blockers: HashMap<Entity, NodeId> = scene_meshes
+            .iter()
+            .filter(|(_, n)| {
+                let node = doc.node(n.0).unwrap();
+                matches!(node.shape, Shape::Part) && catalog.0.get(&node.part).is_some_and(|d| d.optical_ports.is_empty())
+            })
+            .map(|(e, n)| (e, n.0))
+            .collect();
+        let ray_cast = std::cell::RefCell::new(ray_cast);
+        let block = |origin: DVec3, unit_dir: DVec3, max_dist: f64, own: &[Option<NodeId>]| -> Option<(NodeId, f64)> {
+            let ray = Ray3d::new(to_render(origin), Dir3::new(normal_to_render(unit_dir)).ok()?);
+            let filter = |e: Entity| blockers.get(&e).is_some_and(|&id| !is_own_mount(doc, own, id));
+            let settings = MeshRayCastSettings::default().with_filter(&filter).with_visibility(RayCastVisibility::Any).never_early_exit();
+            let mut rc = ray_cast.borrow_mut();
+            let hits = rc.cast_ray(ray, &settings).iter().map(|(e, hit)| (blockers[e], hit.distance as f64 / MM as f64));
+            hits.filter(|(_, d)| *d >= 0.01).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).filter(|(_, d)| *d < max_dist)
+        };
+        lab_optics::trace_lasers(doc, &|id| catalog.0.get(id).cloned(), only.as_deref(), &block)
+    }
+
+    /// Random edits and hidden parts in a test room: the beams are those the slow way finds.
+    #[test]
+    fn beams_found_through_the_grid_are_those_of_a_full_look() {
+        use crate::collide::tests::{scene_app, send};
+        use bevy::ecs::system::RunSystemOnce;
+        use lab_core::{Command, History};
+        let catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
+        let mut doc = crate::big_room::big_room(&catalog, 600);
+        let mut app = scene_app(&doc, catalog);
+        let (tx, rx) = async_channel::unbounded();
+        app.insert_resource(EventSender::new(tx, || {}));
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) as usize % n
+        };
+        let mut history = History::default();
+        let (mut blocked, mut different) = (0, Vec::new());
+        for step in 0..150 {
+            // Stacks slide along and into the beams; now and then a part is hidden.
+            let bases: Vec<NodeId> = doc.nodes.iter().filter(|n| !matches!(n.parent, Parent::Node(_))).map(|n| n.id).collect();
+            let node = doc.node(bases[next(bases.len())]).unwrap().clone();
+            let changes = if step % 5 == 4 {
+                history.undo(&mut doc).unwrap().unwrap()
+            } else {
+                let position = node.position + DVec3::new(next(300) as f64 - 150.0, next(120) as f64 - 60.0, next(40) as f64 - 20.0);
+                let rotation = lab_core::glam::DQuat::from_rotation_z(next(40) as f64 / 100.0 - 0.2) * node.rotation;
+                history.execute(&mut doc, Command::SetPlacement { id: node.id, position, rotation }).unwrap()
+            };
+            send(&mut app, FrameRequest::ApplyChanges(Box::new(doc.clone()), changes));
+            if step % 7 == 0 {
+                let hide = app.world().resource::<SceneIndex>().nodes[&node.id];
+                *app.world_mut().get_mut::<Visibility>(hide).unwrap() = Visibility::Hidden;
+            }
+            let only = (step % 3 == 0).then(|| vec![doc.nodes.iter().find(|n| n.part == "generic:laser-head").unwrap().id]);
+            let want = app.world_mut().run_system_once_with(slow_trace, only.clone()).unwrap();
+            app.world_mut().resource_mut::<PendingRequests>().0 = vec![FrameRequest::RecalculateBeams(only, (1, step))];
+            app.world_mut().run_system_once(trace_beams).unwrap();
+            app.world_mut().resource_mut::<PendingRequests>().0.clear();
+            let got = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| match e {
+                ViewportEvent::BeamsTraced { lasers, trace, .. } => Some((lasers, trace)),
+                _ => None,
+            });
+            let got = got.expect("a result");
+            assert_eq!(got.0, want.0);
+            assert!(got.1 == want.1, "step {step}: another trace");
+            blocked += got.1.segments.iter().filter(|s| s.blocked.is_some()).count();
+            if !different.contains(&got.1) {
+                different.push(got.1);
+            }
+        }
+        assert!(blocked > 150 && different.len() > 30, "too little happens: {blocked} blocked, {} results", different.len());
     }
 
     #[test]

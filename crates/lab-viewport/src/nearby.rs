@@ -1,7 +1,7 @@
-//! Which part pieces are near a box, kept up to date from one collision check to the next.
-//! A room-wide check would otherwise compare every pair of parts.
+//! Which part pieces are near a box or a ray, kept up to date from one collision check to the next.
+//! A room-wide check would otherwise compare every pair of parts, and every ray every part.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{camera::primitives::Aabb, prelude::*};
 
@@ -9,7 +9,7 @@ use bevy::{camera::primitives::Aabb, prelude::*};
 const CELL: f32 = 0.1;
 /// A box over more cells than this (a rail, a large mount) is kept in its own list.
 const MAX_CELLS: i64 = 64;
-/// Boxes are entered this much larger, so rounding never puts a touching box in the next cell.
+/// Boxes are entered this much larger, so rounding never puts a touching ray in the next cell.
 const PAD: f32 = 1e-4;
 
 /// An axis-aligned box in render space: lower and upper corner.
@@ -91,10 +91,44 @@ impl Grid {
         }
         looked
     }
+
+    /// The boxes in the cells the ray passes within `length`, once each (a few of them missed by the
+    /// ray), and every large one.
+    pub fn along(&self, ray: Ray3d, length: f32) -> Vec<Entity> {
+        let mut out: Vec<Entity> = self.large.iter().map(|(e, _)| *e).collect();
+        let mut seen = HashSet::new();
+        let (o, d) = (ray.origin, *ray.direction);
+        let (mut at, end) = (cell(o), cell(o + d * length));
+        let step = d.signum().as_ivec3();
+        // Distance along the ray to the next cell border, per axis, from the ray's start each time.
+        let next = |at: IVec3, k: usize| {
+            if d[k] == 0.0 {
+                return f32::INFINITY;
+            }
+            ((at[k] + i32::from(step[k] > 0)) as f32 * CELL - o[k]) / d[k]
+        };
+        for _ in 0..=(end - at).abs().element_sum() + 3 {
+            for (e, _) in self.cells.get(&at).into_iter().flatten() {
+                if seen.insert(*e) {
+                    out.push(*e);
+                }
+            }
+            let t = [next(at, 0), next(at, 1), next(at, 2)];
+            let k = if t[0] <= t[1] && t[0] <= t[2] { 0 } else if t[1] <= t[2] { 1 } else { 2 };
+            if t[k] > length {
+                break;
+            }
+            at[k] += step[k];
+        }
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::picking::mesh_picking::ray_cast::ray_aabb_intersection_3d;
+    use bevy::shape::Aabb3d;
+
     use super::*;
 
     fn rng(seed: u64) -> impl FnMut(f32, f32) -> f32 {
@@ -134,6 +168,22 @@ mod tests {
             let mut want: Vec<Entity> = all.iter().filter(|(_, o)| o.0.cmple(b.1).all() && b.0.cmple(o.1).all()).map(|(e, _)| *e).collect();
             want.sort();
             assert_eq!(got, want);
+        }
+        for k in 0..400 {
+            let from = Vec3::new(r(-2.0, 2.0), r(-0.3, 0.3), r(-2.0, 2.0));
+            // Every third ray runs along an axis, as most beams do.
+            let to = if k % 3 == 0 { from + [Vec3::X, -Vec3::X, Vec3::Z][k % 9 / 3] } else { Vec3::new(r(-2.0, 2.0), r(-0.3, 0.3), r(-2.0, 2.0)) };
+            let ray = Ray3d::new(from, Dir3::new(to - from).unwrap());
+            let length = r(0.0, 3.0);
+            let got = grid.along(ray, length);
+            assert_eq!(got.iter().collect::<HashSet<_>>().len(), got.len());
+            for (e, b) in &all {
+                // Entered 0.05 mm inside the box, so rounding at its faces does not matter.
+                let shape = Aabb3d::new((b.0 + b.1) / 2.0, ((b.1 - b.0 - PAD) / 2.0).max(Vec3::ZERO));
+                if ray_aabb_intersection_3d(ray, &shape, &bevy::math::Affine3A::IDENTITY).is_some_and(|t| t <= length) {
+                    assert!(got.contains(e), "ray {ray:?} to {length} misses {b:?}");
+                }
+            }
         }
     }
 }

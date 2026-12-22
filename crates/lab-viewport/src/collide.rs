@@ -6,8 +6,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bevy::{
     camera::{primitives::Aabb, visibility::VisibilitySystems},
+    math::Affine3A,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    picking::mesh_picking::ray_cast::{Backfaces, ray_aabb_intersection_3d, ray_mesh_intersection},
     prelude::*,
+    shape::Aabb3d,
 };
 use lab_core::{Document, NodeId, Parent, Shape};
 
@@ -250,6 +253,23 @@ fn meshes_collide(
     false
 }
 
+/// Distance (render metres) to the first face of `mesh` that looks towards the ray, as Bevy's
+/// `MeshRayCast` finds it.
+fn mesh_hit(mesh: &Mesh, affine: &Affine3A, ray: Ray3d) -> Option<f32> {
+    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+        return None;
+    }
+    let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return None;
+    };
+    let hit = match mesh.indices() {
+        Some(Indices::U16(i)) => ray_mesh_intersection(ray, affine, at, None, Some(i), None, Backfaces::Cull),
+        Some(Indices::U32(i)) => ray_mesh_intersection(ray, affine, at, None, Some(i), None, Backfaces::Cull),
+        None => ray_mesh_intersection::<u32>(ray, affine, at, None, None, None, Backfaces::Cull),
+    };
+    hit.map(|h| h.distance)
+}
+
 pub(crate) fn is_ancestor(doc: &Document, ancestor: NodeId, mut id: NodeId) -> bool {
     for _ in 0..doc.nodes.len() {
         let Some(node) = doc.node(id) else { return false };
@@ -306,6 +326,30 @@ impl Nearby {
             }
         }
         Some(old.id)
+    }
+
+    /// The nearest part that `blocks` on the ray, closer than `max_mm`: the part and its distance (mm).
+    /// Each piece counts with the first of its faces towards the ray; one the ray starts on does not.
+    pub fn first_hit(&self, meshes: &Assets<Mesh>, ray: Ray3d, max_mm: f64, blocks: impl Fn(NodeId) -> bool) -> Option<(NodeId, f64)> {
+        let mut best: Option<(NodeId, f64)> = None;
+        for e in self.grid.along(ray, max_mm as f32 * MM) {
+            let p = &self.pieces[&e];
+            let reach = best.map_or(max_mm, |b| b.1);
+            let affine = p.global.affine();
+            let entry = ray_aabb_intersection_3d(ray, &Aabb3d::new(p.aabb.center, p.aabb.half_extents), &affine);
+            // A little slack: the exact hit below decides.
+            if !entry.is_some_and(|t| t as f64 / MM as f64 <= reach + 0.01) || !blocks(p.id) {
+                continue;
+            }
+            if let Some(d) = meshes.get(p.mesh).and_then(|m| mesh_hit(m, &affine, ray)) {
+                let d = d as f64 / MM as f64;
+                // The lower id wins a tie, so the answer never depends on the order of the pieces.
+                if d >= 0.01 && (d < reach || best.is_some_and(|(id, at)| d == at && p.id < id)) {
+                    best = Some((p.id, d));
+                }
+            }
+        }
+        best
     }
 
     /// Brings the pieces and the colliding pairs up to date with the world.
