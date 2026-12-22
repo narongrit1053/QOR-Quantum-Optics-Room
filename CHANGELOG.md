@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.24
 
 - **Beams stay put until you recalculate.** Moving, turning, adding or changing parts no longer changes the beams. Out-of-date beams are dimmed in the 3D view and the 2D Diagram, with a *Beams out of date* label and a *Recalculate* button; opening a project still calculates them all. **Recalc. path** calculates only the laser behind the selected part (or the path picked in Beam profile), and **Calculate this laser** in a laser's properties does one laser, also a new one. Every calculation includes what parts block, and works in the 2D Diagram too. AI agents get `recalculate-beams`, and their beam readings say when they are out of date.
 - **Rooms with 10,000 parts stay usable.** Opening, moving, dragging, undoing, selecting, calculating beams and editing in the 2D Diagram no longer slow down with every part in the room: LabSetup now compares a changed part only with its neighbours. From about 1,000 parts on, the page of the 2D Diagram is drawn in the background and appears a moment after an edit.
