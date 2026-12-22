@@ -319,7 +319,7 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
       <h2 id="install-title">Windows 10 or 11, as an installer or a zip</h2>
     </header>
     <div class="prose">
-      <p>Download <b>LabSetup-0.0.22.msi</b> for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.22-windows-x64.zip</b>, unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
+      <p>Download <b>LabSetup-0.0.22.msi</b> (61.7 MB) for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.22-windows-x64.zip</b> (74.2 MB), unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
       <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.22" rel="noopener noreferrer">Get v0.0.22 on GitHub</a></p>
     </div>
     <table class="spec" aria-label="Requirements">
@@ -337,16 +337,16 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
   <div class="wrap two cols">
     <div>
       <header class="sec-head">
-        <h2 id="news-title">What is new in 0.0.19</h2>
+        <h2 id="news-title">What is new in 0.0.22</h2>
       </header>
       <ul class="plain">
-        <li><b>2D Diagram workspace</b> with 29 approved schematic symbols and a Symbols export mode.</li>
-        <li><b>New studio layout:</b> menu bar, ribbon, status bar and Focus mode in a frameless window.</li>
-        <li><b>Redesigned Catalog window:</b> search, category filter, List or Grid view and a To import list.</li>
-        <li><b>Catalog opens in about 0.2 s,</b> down from a 6 s freeze, and a full Update catalog takes about 20 minutes instead of one to two hours.</li>
-        <li><b>More reliable Download &amp; import:</b> Cancel really stops the work and no half-downloaded files are left.</li>
-        <li><b>Faster dragging</b> of symbols in the 2D Diagram.</li>
-        <li><b>Removed:</b> the Joint tool. Use Constrain instead.</li>
+        <li><b>AI agents can read the Problems list:</b> the same collisions, blocked beams and loose parts you see, and they can run the check again.</li>
+        <li><b>AI agents can measure the beam, steer the view and lay out the table,</b> each edit one undo step (new in 0.0.21).</li>
+        <li><b>File actions ask you first:</b> an agent can ask to open, save or save as, and nothing happens until you press Allow.</li>
+        <li><b>Easier agent setup:</b> Settings &gt; AI agents copies the setup for your coding agent in one click.</li>
+        <li><b>Arrow keys move through the Problems list,</b> and the bottom dock can be resized.</li>
+        <li><b>Fixed:</b> snug fits such as a clamp around a post no longer count as collisions; real overlaps are still found.</li>
+        <li><b>Fixed:</b> parts placed directly in the room, and 3D models added during a session, are drawn again.</li>
       </ul>
     </div>
     <div>
@@ -357,9 +357,9 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
         <li>Vendor catalog import (milestone M4) is still in progress.</li>
         <li>LabSetup ships no vendor catalog. Bring your own JSON file or press Update catalog.</li>
         <li>Windows only. There is no Mac or Linux build.</li>
-        <li><code>labsetup-cli</code> cannot edit a project or export a PNG.</li>
+        <li><code>labsetup-cli</code> cannot edit a saved project file or export a PNG. It can drive the open app with <code>labsetup-cli live</code>.</li>
         <li>The quantum modes JSON does not include the AOM frequency shift.</li>
-        <li>AI agents can edit the open project, but they can’t save it.</li>
+        <li>AI agents work only on the project open in LabSetup, and only after you allow it in Settings. Saving and opening files always needs your Allow.</li>
       </ul>
     </div>
   </div>
