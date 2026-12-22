@@ -1,9 +1,11 @@
 //! Aim Mirror: turn a mirror (with the mount set it sits in) about the vertical so the beam it
-//! reflects hits a target. One `SetPlacement` of the set root, so one undo step.
+//! reflects hits a target. A mirror locked to its mount turns with the nearest part under it that
+//! its constraints let turn, as in the lab: the mount on its post, or the post in its holder. One
+//! command on that part, so one undo step.
 
 use lab_core::glam::{DQuat, DVec3};
 use lab_core::part::PartDef;
-use lab_core::{Attach, Command, Document, NodeId};
+use lab_core::{Attach, Command, Document, Node, NodeId, Parent};
 use lab_optics::PortKind;
 
 /// A turned mirror: the command that does it and a one-line summary for the toast.
@@ -27,6 +29,8 @@ pub enum Target {
 /// beam hits; each pass lands closer. Done when the reflected beam passes within [`TOLERANCE_MM`].
 const MAX_ROUNDS: usize = 30;
 const TOLERANCE_MM: f64 = 0.01;
+/// An axis this near to upright (its sideways part, about 0.06°) counts as vertical.
+const UPRIGHT: f64 = 1e-3;
 /// A vertical miss over this is mentioned: a mirror that only turns flat cannot fix it.
 const HEIGHT_NOTE_MM: f64 = 1.0;
 
@@ -50,9 +54,69 @@ fn half_turn(a: f64) -> f64 {
     if a > std::f64::consts::FRAC_PI_2 { a - std::f64::consts::PI } else { a }
 }
 
-/// Turns `mirror`'s set about the vertical through its own origin until its reflection (of the first
-/// beam that hits it) passes within [`TOLERANCE_MM`] of `target`. If that is not reached in
-/// [`MAX_ROUNDS`] passes, nothing is changed and the error says so.
+/// The part to turn, and how: its parent's rotation in the room, and the vertical axis it turns
+/// about in the parent's frame (`None`: about its own origin, which stays where it is).
+struct Turn<'a> {
+    node: &'a Node,
+    parent: DQuat,
+    about: Option<DVec3>,
+}
+
+/// The part nearest to `mirror` in its stack that can turn about the vertical.
+fn turning_part<'a>(doc: &'a Document, mirror: &Node) -> Result<Turn<'a>, String> {
+    let gone = || "That mirror is not in the project.".to_string();
+    let mut id = mirror.id;
+    loop {
+        let node = doc.node(crate::views::set_root(doc, id)).ok_or_else(gone)?;
+        let parent = lab_mates::constraints::world_pose(doc, node.parent).ok_or_else(gone)?.1;
+        let about = match &node.attach {
+            Attach::Joint(_) => return Err("This mirror is moved through a joint; use the joint to aim it.".into()),
+            Attach::Constrained { constraints } => {
+                let turn = lab_mates::constraints::free_motion((node.position, node.rotation), constraints).turn;
+                match (turn, node.parent) {
+                    (Some((point, axis)), _) if (parent * axis).truncate().length() < UPRIGHT => Some(point),
+                    (_, Parent::Node(under)) => {
+                        id = under;
+                        continue;
+                    }
+                    _ => {
+                        return Err(format!("{} cannot turn: constraints hold it and everything it stands on. Free the turn of its mount or post, then aim again.", mirror.name));
+                    }
+                }
+            }
+            _ => None,
+        };
+        if node.locked {
+            return Err(format!("{} is locked; unlock it to turn it.", node.name));
+        }
+        return Ok(Turn { node, parent, about });
+    }
+}
+
+impl Turn<'_> {
+    /// The command that puts the part at `pose`; a constrained part keeps its constraints.
+    fn command(&self, (position, rotation): (DVec3, DQuat)) -> Command {
+        let Node { id, parent, attach, .. } = self.node;
+        match attach {
+            Attach::Constrained { .. } => Command::SetAttach { id: *id, parent: *parent, attach: attach.clone(), position, rotation },
+            _ => Command::SetPlacement { id: *id, position, rotation },
+        }
+    }
+
+    /// `pose` turned by `angle` (seen from above), as its constraints allow it.
+    fn turned(&self, (position, rotation): (DVec3, DQuat), angle: f64) -> (DVec3, DQuat) {
+        let turn = DQuat::from_axis_angle((self.parent.inverse() * DVec3::Z).normalize(), angle);
+        let pose = (self.about.map_or(position, |c| c + turn * (position - c)), turn * rotation);
+        match &self.node.attach {
+            Attach::Constrained { constraints } => lab_mates::constraints::solve(pose, constraints),
+            _ => pose,
+        }
+    }
+}
+
+/// Turns `mirror`'s set (or, when constraints hold it, what it stands on) about the vertical until
+/// its reflection (of the first beam that hits it) passes within [`TOLERANCE_MM`] of `target`. If
+/// that is not reached in [`MAX_ROUNDS`] passes, nothing is changed and the error says so.
 pub fn aim_mirror(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
@@ -77,22 +141,18 @@ fn aim_within(
     if mirror_node.locked {
         return Err(format!("{name} is locked; unlock it to turn it."));
     }
-    let root = crate::views::set_root(doc, mirror);
-    let root_node = doc.node(root).ok_or("That mirror is not in the project.")?;
-    if root_node.locked {
-        return Err(format!("{} is locked; unlock it to turn it.", root_node.name));
-    }
-    if matches!(root_node.attach, Attach::Joint(_)) {
-        return Err("This mirror is moved through a joint; use the joint to aim it.".into());
-    }
+    let turn = turning_part(doc, mirror_node)?;
     let mut d = doc.clone();
-    let mut rotation = root_node.rotation;
+    let mut pose = (turn.node.position, turn.node.rotation);
     let (mut miss, mut total, mut converged) = (0.0, 0.0, false);
     for round in 0..=max_rounds {
         let (_, ports) = lab_optics::scene(&d, part);
         let trace = lab_optics::trace_document(&d, part);
         let Some(i) = trace.segments.iter().position(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == mirror)) else {
-            return Err(format!("No beam reaches {name}."));
+            return Err(match round {
+                0 => format!("No beam reaches {name}."),
+                _ => format!("Turning {name} takes it out of the beam before it points at the target. Nothing was changed."),
+            });
         };
         let port = ports
             .iter()
@@ -131,10 +191,9 @@ fn aim_within(
             break;
         }
         total += delta;
-        rotation = DQuat::from_rotation_z(delta) * rotation;
-        Command::SetPlacement { id: root, position: root_node.position, rotation }
-            .apply(&mut d)
-            .map_err(|e| format!("Could not turn {name}: {e:?}"))?;
+        // What the constraints leave of the turn is what the next pass measures.
+        pose = turn.turned(pose, delta);
+        turn.command(pose).apply(&mut d).map_err(|e| format!("Could not turn {name}: {e:?}"))?;
     }
     if !converged {
         return Err(format!(
@@ -142,19 +201,15 @@ fn aim_within(
         ));
     }
     let turned = total.to_degrees();
-    let command = match &root_node.attach {
-        Attach::Constrained { constraints } => {
-            let (position, rotation) = lab_mates::constraints::solve((root_node.position, rotation), constraints);
-            Command::SetAttach { id: root, parent: root_node.parent, attach: root_node.attach.clone(), position, rotation }
-        }
-        _ => Command::SetPlacement { id: root, position: root_node.position, rotation },
-    };
     let mut message = format!("Turned {name} by {turned:.2}° to aim at the target.");
+    if turn.node.id != crate::views::set_root(doc, mirror) {
+        message += &format!(" It is locked to its mount, so {} turned with it.", turn.node.name);
+    }
     if matches!(target, Target::Node(_)) && miss.abs() > HEIGHT_NOTE_MM {
         let side = if miss > 0.0 { "above" } else { "below" };
         message += &format!(" The beam still passes {:.1} mm {side} it; the mirror only turns flat.", miss.abs());
     }
-    Ok(Aim { command, label: format!("Aim {name}"), message })
+    Ok(Aim { command: turn.command(pose), label: format!("Aim {name}"), message })
 }
 
 /// `d` reflected in a plane with normal `n`.
@@ -229,6 +284,101 @@ mod tests {
         let (m1, l1) = (id(&doc, "M1"), id(&doc, "L1"));
         assert!(aim_mirror(&doc, &part, m1, Target::Node(m1)).is_err());
         assert!(aim_mirror(&doc, &part, l1, Target::Node(m1)).is_err());
+    }
+
+    /// Holds `id` on its parent, where it is, by an axis along `dir` (part frame) through `at` and a face across it.
+    fn constrain(doc: &mut Document, id: NodeId, at: DVec3, dir: DVec3, lock_rotation: bool) {
+        use lab_core::part::Feature;
+        use lab_core::{Constraint, ConstraintKind};
+        let n = doc.node_mut(id).unwrap();
+        let (p, q) = (n.position + n.rotation * at, n.rotation * dir);
+        let hold = |kind, child, parent| Constraint { kind, child, parent, offset: 0.0, angle: 0.0, flip: false, lock_rotation: false };
+        let axis = |origin, dir| Feature::Axis { origin, dir, radius: 3.0, hole: false };
+        let round = Constraint { lock_rotation, ..hold(ConstraintKind::Concentric, axis(at, dir), axis(p, q)) };
+        let face = hold(ConstraintKind::Flush, Feature::Plane { origin: at, normal: dir }, Feature::Plane { origin: p, normal: q });
+        n.attach = Attach::Constrained { constraints: vec![round, face] };
+    }
+
+    /// The demo with M1 bolted into its mount (it can only spin in it), the mount free to turn about
+    /// the post unless `tight`: (project, mirror, mount).
+    fn demo_with_a_locked_mirror(tight: bool) -> (Document, NodeId, NodeId) {
+        let mut doc = lab_core::sample::demo_document();
+        let m1 = id(&doc, "M1");
+        let mirror = doc.node(m1).unwrap().clone();
+        let offset = DVec3::new(0.0, 3.0, 0.0);
+        let (post, mount) = (NodeId(doc.next_free_id()), NodeId(doc.next_free_id() + 1));
+        let hardware = |id, name: &str, parent, position, rotation| lab_core::Node {
+            id,
+            name: name.into(),
+            part: String::new(),
+            shape: lab_core::Shape::Box { size: DVec3::ONE },
+            params: Default::default(),
+            parent,
+            attach: Attach::Free,
+            position,
+            rotation,
+            ..mirror.clone()
+        };
+        doc.nodes.push(hardware(post, "Post", mirror.parent, mirror.position - mirror.rotation * offset, mirror.rotation));
+        doc.nodes.push(hardware(mount, "Mount", lab_core::Parent::Node(post), DVec3::ZERO, DQuat::IDENTITY));
+        let n = doc.node_mut(m1).unwrap();
+        (n.parent, n.position, n.rotation) = (lab_core::Parent::Node(mount), offset, DQuat::IDENTITY);
+        constrain(&mut doc, m1, DVec3::ZERO, DVec3::Y, false);
+        // The pivot is off the mount's own origin.
+        constrain(&mut doc, mount, DVec3::new(2.0, -1.0, 0.0), DVec3::Z, tight);
+        if tight {
+            constrain(&mut doc, post, DVec3::ZERO, DVec3::Z, true);
+        }
+        (doc, m1, mount)
+    }
+
+    /// A mirror locked to its mount cannot turn in it, so the mount turns on its post: the beam
+    /// lands on the target, every lock still holds, and nothing else moves.
+    #[test]
+    fn a_mirror_locked_to_its_mount_turns_with_the_mount() {
+        let catalog = Catalog::load_builtin().0;
+        let part = |p: &str| catalog.get(p).cloned();
+        let (original, m1, mount) = demo_with_a_locked_mirror(false);
+        for (x, y) in [(150.0, 220.0), (-400.0, 300.0), (-500.0, -100.0)] {
+            let mut doc = original.clone();
+            let target = lab_core::glam::DVec2::new(x, y);
+            let aim = aim_mirror(&doc, &part, m1, Target::Point(target.extend(800.0))).unwrap_or_else(|e| panic!("({x}, {y}): {e}"));
+            assert!(aim.message.contains("Mount turned with it"), "{}", aim.message);
+            let mut history = History::default();
+            history.execute(&mut doc, aim.command).unwrap();
+            let trace = lab_optics::trace_document(&doc, &part);
+            let i = trace.segments.iter().position(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == m1)).unwrap();
+            let out = &trace.segments[i + 1];
+            let miss = (out.end - out.start).truncate().normalize().perp_dot(target - out.start.truncate()).abs();
+            assert!(miss < TOLERANCE_MM * 1.5, "({x}, {y}) missed by {miss} mm: {}", aim.message);
+            let changed: Vec<NodeId> = doc.nodes.iter().filter(|n| original.node(n.id) != Some(*n)).map(|n| n.id).collect();
+            assert_eq!(changed, [mount]);
+            let n = doc.node(mount).unwrap();
+            assert_eq!(n.attach, original.node(mount).unwrap().attach);
+            let Attach::Constrained { constraints } = &n.attach else { panic!() };
+            let held = lab_mates::constraints::solve((n.position, n.rotation), constraints);
+            assert!(held.0.distance(n.position) < 1e-5 && held.1.angle_between(n.rotation) < 1e-5);
+            assert!(history.undo(&mut doc).unwrap().is_ok() && doc.content_eq(&original));
+        }
+        // A target almost straight on would turn the mirror edge-on, beside the beam: said as such.
+        let error = aim_mirror(&original, &part, m1, Target::Point(DVec3::new(300.0, -250.0, 800.0))).unwrap_err();
+        assert!(error.contains("out of the beam"), "{error}");
+    }
+
+    /// Nothing in the stack can turn: that is said, instead of a turn that did not happen.
+    #[test]
+    fn a_stack_locked_all_the_way_down_is_an_error() {
+        let catalog = Catalog::load_builtin().0;
+        let part = |p: &str| catalog.get(p).cloned();
+        let (doc, m1, mount) = demo_with_a_locked_mirror(true);
+        let target = Target::Point(DVec3::new(150.0, 220.0, 800.0));
+        let error = aim_mirror(&doc, &part, m1, target).unwrap_err();
+        assert!(error.contains("cannot turn"), "{error}");
+        // A mount that could turn but is locked by the user is named.
+        let (mut doc, ..) = demo_with_a_locked_mirror(false);
+        doc.node_mut(mount).unwrap().locked = true;
+        let error = aim_mirror(&doc, &part, m1, target).unwrap_err();
+        assert!(error.contains(&doc.node(mount).unwrap().name) && error.contains("unlock"), "{error}");
     }
 
     #[test]

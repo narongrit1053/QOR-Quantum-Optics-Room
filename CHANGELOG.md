@@ -8,6 +8,7 @@
 - **The 2D Diagram uses the whole canvas.** The drawing no longer sits in a strip between two empty white areas: the canvas is filled at every zoom, and the mouse wheel zooms at the pointer in smaller steps. A page with its own area shows a dashed frame where the exported page ends. The exported file is the same.
 - **No clamps in the symbol diagram.** With *Symbols* on, clamps, bases and other hardware beside or below the beam are left out, in the 2D Diagram and in the exported drawing. *Real outline* still shows them, and a part you give a symbol is always drawn.
 - **2D symbol "None".** Choose *None* in a part's 2D symbol list, or in the Symbols palette of the 2D Diagram, to leave the part out of the diagram and the exported drawing, with its label and mount. Beams through it stay. *Auto* (or *Hidden* in the diagram's properties) brings it back. AI agents can use it too.
+- **Fixed: Aim mirror did nothing for a mirror locked to its mount**, though it said the mirror had turned. The mount now turns on its post with the mirror (or the post in its holder), every constraint stays, and the message names what turned. When nothing in the stack can turn, it says so.
 - **Fixed: beams ran past the parts that stop them** in the 2D Diagram after any edit made there.
 
 ## v0.0.23
