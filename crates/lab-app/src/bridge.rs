@@ -91,6 +91,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 ViewportEvent::RenderFailed(error) => {
                     eprintln!("the 3D view stopped: {error}");
                     ui.set_viewport_failed(true);
+                    crate::agent::beams_impossible(&app.borrow());
                 }
                 ViewportEvent::SelectionChanged(target) => {
                     if matches!(iter.peek(), Some(ViewportEvent::ContextMenu { target: mt, .. }) if *mt == target) {
@@ -165,7 +166,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                         controller::show_toast(&ui, &state, &msg, false);
                     }
                 }
-                ViewportEvent::BeamsTraced { key, lasers, trace, ms } => {
+                ViewportEvent::BeamsTraced { key, asked, lasers, trace, ms } => {
                     eprintln!("beams: {} lasers calculated in {ms:.1} ms", lasers.len());
                     let ours = crate::beams::calculated(&mut app.borrow_mut(), key, &lasers, &trace);
                     if ours {
@@ -176,7 +177,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                             controller::show_toast(&ui, &state, &format!("Beams recalculated ({ms:.0} ms)"), false);
                         }
                     }
-                    crate::agent::beams_calculated(&app.borrow(), &lasers);
+                    crate::agent::beams_calculated(&app.borrow(), key, asked.as_deref(), &lasers);
                 }
             }
         }

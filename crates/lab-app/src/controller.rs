@@ -329,6 +329,7 @@ pub fn replace_document(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         a.send(ViewportRequest::Frame(FrameTarget::All));
     }
     crate::beams::opened(&mut app.borrow_mut());
+    crate::agent::beams_project_closed(&app.borrow());
     ui.set_inspector_error("".into());
     ui.set_paste_target("".into());
     ui.set_beam_tip(Default::default());

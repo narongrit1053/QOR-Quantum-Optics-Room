@@ -138,6 +138,7 @@ pub fn on_transform_requested(
     };
     match outcome {
         TransformOutcome::Changed(snapshot, changes) => {
+            crate::beams::mark_out_of_date(&mut app.borrow_mut());
             app.borrow().send(lab_viewport::ViewportRequest::ApplyChanges { snapshot, changes });
             controller::refresh(ui, app, models);
             files::arm_autosave(app);
@@ -222,6 +223,24 @@ mod tests {
         session.selection = Some(SelectionTarget::Node(NodeId(1)));
         session.extra = vec![NodeId(2)];
         (session, holes, h_a, h_b)
+    }
+
+    /// A mouse drag leaves the drawn beams and marks them out of date, like every other edit.
+    #[test]
+    fn dragging_a_part_marks_the_beams_out_of_date() {
+        let (ui, app, models) = crate::controller::tests::demo_app();
+        let (node, before) = {
+            let a = app.borrow();
+            assert!(a.beams_stale.is_empty() && !a.beams.segments.is_empty());
+            (a.session.doc.nodes.iter().find(|n| n.name == "M1").unwrap().clone(), a.beams.clone())
+        };
+        for (step, done) in [(5.0, false), (10.0, true)] {
+            on_transform_requested(&ui, &app, &models, node.id, node.parent, node.attach.clone(), node.position + DVec3::X * step, node.rotation, done);
+            let a = app.borrow();
+            assert_ne!(a.session.doc.node(node.id).unwrap().position, node.position);
+            assert_eq!(a.beams, before);
+            assert_eq!(a.beams_stale, crate::beams::lasers_on(&a));
+        }
     }
 
     #[test]

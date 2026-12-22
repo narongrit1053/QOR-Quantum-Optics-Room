@@ -165,7 +165,7 @@ fn trace_beams(
     let t0 = Instant::now();
     let (lasers, trace) = lab_optics::trace_lasers(doc, &|id| catalog.0.get(id).cloned(), only.as_deref(), &block);
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
-    events.send(ViewportEvent::BeamsTraced { key, lasers, trace, ms });
+    events.send(ViewportEvent::BeamsTraced { key, asked: only, lasers, trace, ms });
 }
 
 /// Draws the app's beams again when they, their visibility or the isolation changed.

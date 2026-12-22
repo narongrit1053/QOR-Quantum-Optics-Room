@@ -160,12 +160,14 @@ fn same_scene(old: &Document, new: &Document) -> bool {
         && old.platforms.iter().zip(&new.platforms).all(|(o, n)| platform(o, n))
 }
 
-/// Asks the 3D view to calculate every laser (`None`) or only these. The result arrives in [`calculated`].
-pub fn recalculate(app: &mut AppState, lasers: Option<Vec<NodeId>>) {
+/// Asks the 3D view to calculate every laser (`None`) or only these. The result arrives in
+/// [`calculated`] with the returned key, or a newer one when requests were joined.
+pub fn recalculate(app: &mut AppState, lasers: Option<Vec<NodeId>>) -> BeamKey {
     let key = beam_key(app);
     app.beam_store.asked = true;
     app.beam_store.running = Some(key);
     app.send(ViewportRequest::RecalculateBeams { lasers, key });
+    key
 }
 
 /// Calculates a project's beams the first time something shows them.
@@ -214,16 +216,16 @@ pub fn note(app: &AppState) -> String {
 }
 
 /// The lasers "Recalculate path" can start from: the one of the path picked in the open Beam
-/// profile, else those whose shown beam ends on (or comes from) the selected part, else the one of
-/// the path the open Beam profile shows. A frozen beam keeps its laser, so this also works when
-/// every mirror has moved away.
+/// profile, else those through the selected part or its stack, else the one of the path the
+/// open Beam profile shows. A frozen beam keeps its laser, so this also works when every mirror has
+/// moved away.
 pub fn path_lasers(ui: &AppWindow, app: &AppState) -> Vec<NodeId> {
     let profile = ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE;
     if let Some(laser) = profile.then(|| crate::profile_panel::picked_laser(app)).flatten() {
         return vec![laser];
     }
     let mut lasers = match app.session.selection {
-        Some(SelectionTarget::Node(id)) => lasers_through(app, id),
+        Some(SelectionTarget::Node(id)) => lasers_through_stack(app, id),
         _ => Vec::new(),
     };
     if lasers.is_empty() && profile {
@@ -232,6 +234,26 @@ pub fn path_lasers(ui: &AppWindow, app: &AppState) -> Vec<NodeId> {
     lasers
 }
 
+/// The lasers through part `id`; for a base, post or mount without a beam of its own, those through
+/// the parts it stands together with.
+pub fn lasers_through_stack(app: &AppState, id: NodeId) -> Vec<NodeId> {
+    let own = lasers_through(app, id);
+    if !own.is_empty() {
+        return own;
+    }
+    let (doc, mut out) = (&app.session.doc, Vec::new());
+    let base = doc.chain_root(id);
+    for part in std::iter::once(base).chain(doc.descendants(base)) {
+        for laser in lasers_through(app, part) {
+            if !out.contains(&laser) {
+                out.push(laser);
+            }
+        }
+    }
+    out
+}
+
+/// The lasers whose shown beam ends on (or comes from) part `id`.
 pub fn lasers_through(app: &AppState, id: NodeId) -> Vec<NodeId> {
     let on = |s: &Segment| s.source == id || s.blocked == Some(id) || s.hit.as_ref().is_some_and(|h| h.0 == id);
     let mut out: Vec<NodeId> = Vec::new();
@@ -643,6 +665,34 @@ mod tests {
         assert!(super::lasers_through(&app, m1).is_empty(), "no beam reaches it now");
         super::calculate_now(&mut app, Some(&[second]));
         assert!(app.beams_stale.is_empty());
+    }
+
+    /// People move the base, not the glass: a part without a beam stands for its stack.
+    #[test]
+    fn a_base_or_mount_leads_to_the_lasers_of_its_stack() {
+        let mut app = new_app(lab_core::sample::demo_document());
+        let m1 = mirrors(&app)[0];
+        let base = app.session.doc.nodes.iter().find(|n| n.name == "M1 · base").unwrap().id;
+        let mount = app.session.doc.nodes.iter().find(|n| n.name == "M1 · mount").unwrap().id;
+        for (part, on) in [(mount, base), (m1, mount)] {
+            app.session.doc.node_mut(part).unwrap().parent = Parent::Node(on);
+        }
+        // Placed as before, now measured from the part below.
+        let at = |app: &crate::app_state::AppState, id| app.session.doc.node(id).map(|n| (n.position, n.rotation)).unwrap();
+        for (part, on) in [(m1, mount), (mount, base)] {
+            let ((p, r), (p0, r0)) = (at(&app, part), at(&app, on));
+            let n = app.session.doc.node_mut(part).unwrap();
+            (n.position, n.rotation) = (r0.inverse() * (p - p0), r0.inverse() * r);
+        }
+        super::calculate_now(&mut app, None);
+        let laser = super::lasers_on(&app)[0];
+        assert_eq!(super::lasers_through(&app, m1), [laser]);
+        for part in [base, mount, m1] {
+            assert_eq!(super::lasers_through_stack(&app, part), [laser]);
+        }
+        assert!(super::lasers_through(&app, base).is_empty());
+        let alone = app.session.doc.nodes.iter().find(|n| n.name == "M2 · base").unwrap().id;
+        assert!(super::lasers_through_stack(&app, alone).is_empty(), "nothing on this one");
     }
 
     #[test]

@@ -17,6 +17,7 @@ use lab_app::live::resolve::{Ctx, quat_to_euler_deg, resolve};
 use lab_core::Node;
 use lab_core::part::{Feature, PartDef};
 use lab_ui::AppWindow;
+use lab_viewport::BeamKey;
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 
@@ -716,17 +717,52 @@ fn view_request(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModel
 }
 
 thread_local! {
-    /// Agents waiting for the next beam calculation.
-    static BEAM_REPLIES: RefCell<Vec<Reply>> = const { RefCell::new(Vec::new()) };
+    /// Agents waiting for a beam calculation.
+    static BEAM_REPLIES: RefCell<Vec<BeamReply>> = const { RefCell::new(Vec::new()) };
+}
+
+/// An agent waiting for the calculation of `lasers` (`None`: all) of the scene `key`.
+struct BeamReply {
+    key: BeamKey,
+    lasers: Option<Vec<lab_core::NodeId>>,
+    reply: Reply,
+}
+
+impl BeamReply {
+    /// Whether the result of request `asked`, made for `key`, answers this one: the same project, not
+    /// older, and every laser asked for. The 3D view answers each request, alone or joined with
+    /// later ones, so one that does always comes.
+    fn answered_by(&self, key: BeamKey, asked: Option<&[lab_core::NodeId]>) -> bool {
+        key.0 == self.key.0
+            && key.1 >= self.key.1
+            && match (asked, &self.lasers) {
+                (None, _) => true,
+                (Some(asked), Some(mine)) => mine.iter().all(|l| asked.contains(l)),
+                (Some(_), None) => false,
+            }
+    }
+}
+
+/// Takes out the waiting agents that `pick` picks.
+fn take_beam_replies(pick: impl Fn(&BeamReply) -> bool) -> Vec<BeamReply> {
+    BEAM_REPLIES.with(|r| {
+        let mut r = r.borrow_mut();
+        let (taken, kept) = std::mem::take(&mut *r).into_iter().partition(pick);
+        *r = kept;
+        taken
+    })
 }
 
 /// Asks for a beam calculation; [`beams_calculated`] answers.
 fn recalculate_beams(app: &Rc<RefCell<AppState>>, laser: Option<u64>, node: Option<u64>, reply: Reply) {
+    if context().is_some_and(|(ui, ..)| ui.get_viewport_failed()) {
+        return reply.send(answer(&app.borrow(), Err(no_beams())));
+    }
     let lasers = beam_lasers(&app.borrow(), laser, node);
     match lasers {
         Ok(lasers) => {
-            crate::beams::recalculate(&mut app.borrow_mut(), lasers);
-            BEAM_REPLIES.with(|r| r.borrow_mut().push(reply));
+            let key = crate::beams::recalculate(&mut app.borrow_mut(), lasers.clone());
+            BEAM_REPLIES.with(|r| r.borrow_mut().push(BeamReply { key, lasers, reply }));
         }
         Err(e) => reply.send(answer(&app.borrow(), Err(e))),
     }
@@ -744,7 +780,7 @@ fn beam_lasers(a: &AppState, laser: Option<u64>, node: Option<u64>) -> Result<Op
         return Err(LiveError::new(ErrorCode::NotFound, format!("no node {}", id.0)));
     }
     if laser.is_none() {
-        let through = crate::beams::lasers_through(a, id);
+        let through = crate::beams::lasers_through_stack(a, id);
         return if through.is_empty() { refused(format!("no beam reaches node {}; give the laser", id.0)) } else { Ok(Some(through)) };
     }
     if !crate::beams::is_laser(a, id) {
@@ -756,11 +792,29 @@ fn beam_lasers(a: &AppState, laser: Option<u64>, node: Option<u64>) -> Result<Op
     Ok(Some(vec![id]))
 }
 
-/// A calculation came in: tells the agents that wait for one.
-pub fn beams_calculated(a: &AppState, lasers: &[lab_core::NodeId]) {
+/// A calculation came in: tells the agents it answers.
+pub fn beams_calculated(a: &AppState, key: BeamKey, asked: Option<&[lab_core::NodeId]>, lasers: &[lab_core::NodeId]) {
     let ids = |v: &[lab_core::NodeId]| v.iter().map(|n| n.0).collect::<Vec<_>>();
-    for reply in BEAM_REPLIES.with(|r| std::mem::take(&mut *r.borrow_mut())) {
-        reply.send(answer(a, Ok(json!({"recalculated": ids(lasers), "out_of_date": ids(&a.beams_stale)}))));
+    for waiting in take_beam_replies(|w| w.answered_by(key, asked)) {
+        waiting.reply.send(answer(a, Ok(json!({"recalculated": ids(lasers), "out_of_date": ids(&a.beams_stale)}))));
+    }
+}
+
+/// Another project was opened: agents that wait for beams of the old one get an error.
+pub fn beams_project_closed(a: &AppState) {
+    for waiting in take_beam_replies(|w| w.key.0 != a.doc_token) {
+        waiting.reply.send(answer(a, Err(LiveError::new(ErrorCode::DocChanged, "another project was opened before the beams were calculated"))));
+    }
+}
+
+fn no_beams() -> LiveError {
+    LiveError::new(ErrorCode::Refused, "the 3D view stopped, so beams cannot be calculated; restart LabSetup")
+}
+
+/// The 3D view stopped: no result will come.
+pub fn beams_impossible(a: &AppState) {
+    for waiting in take_beam_replies(|_| true) {
+        waiting.reply.send(answer(a, Err(no_beams())));
     }
 }
 
@@ -1010,6 +1064,43 @@ mod tests {
         assert_eq!(beam_lasers(&a, None, Some(hit.0)), Ok(Some(vec![laser])));
         assert_eq!(beam_lasers(&a, Some(hit.0), None).unwrap_err().code, ErrorCode::Refused);
         assert_eq!(beam_lasers(&a, Some(9999), None).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    /// Each waiting agent gets the result it asked for, or an error, and none waits forever.
+    #[test]
+    fn waiting_agents_get_their_own_calculation() {
+        let (_ui, app, _models) = crate::controller::tests::demo_app();
+        let a = app.borrow();
+        let doc = a.doc_token;
+        let (one, two) = (lab_core::NodeId(1), lab_core::NodeId(2));
+        let wait = |scene: u64, lasers: Option<Vec<lab_core::NodeId>>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let reply = Reply { tx, entry: 0 };
+            BEAM_REPLIES.with(|r| r.borrow_mut().push(BeamReply { key: (doc, scene), lasers, reply }));
+            move || rx.try_recv().ok().map(|l| serde_json::from_str::<Value>(&l).unwrap())
+        };
+        let (all, first, second) = (wait(5, None), wait(5, Some(vec![one])), wait(6, Some(vec![two])));
+        beams_calculated(&a, (doc.wrapping_sub(1), 9), None, &[one, two]);
+        beams_calculated(&a, (doc, 4), None, &[one, two]);
+        assert!(all().is_none() && first().is_none() && second().is_none(), "another project or an older scene");
+        // Laser 1 was switched off meanwhile: still the answer to the request for it.
+        beams_calculated(&a, (doc, 5), Some(&[one]), &[]);
+        assert_eq!(first().unwrap()["result"]["recalculated"], json!([]));
+        assert!(all().is_none() && second().is_none());
+        // Two requests joined into one with the newest key.
+        beams_calculated(&a, (doc, 6), None, &[one, two]);
+        assert_eq!(all().unwrap()["result"]["recalculated"], json!([1, 2]));
+        assert_eq!(second().unwrap()["ok"], true);
+        // Another project; then the 3D view stops.
+        let late = wait(7, None);
+        beams_project_closed(&a);
+        assert!(late().is_none(), "its project is still open");
+        BEAM_REPLIES.with(|r| r.borrow_mut()[0].key.0 = doc.wrapping_sub(1));
+        beams_project_closed(&a);
+        assert_eq!(late().unwrap()["error"]["code"], "doc_changed");
+        let last = wait(8, None);
+        beams_impossible(&a);
+        assert_eq!(last().unwrap()["error"]["code"], "refused");
     }
 
     #[test]

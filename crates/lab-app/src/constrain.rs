@@ -355,6 +355,7 @@ fn live(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, comm
     match result {
         Ok(Some((snapshot, changes))) => {
             PANEL.with(|p| p.borrow_mut().applied = true);
+            crate::beams::mark_out_of_date(&mut app.borrow_mut());
             app.borrow().send(ViewportRequest::ApplyChanges { snapshot, changes });
             controller::refresh(ui, app, models);
             crate::files::arm_autosave(app);

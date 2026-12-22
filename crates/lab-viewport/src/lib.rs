@@ -406,8 +406,9 @@ pub enum ViewportEvent {
     /// Pairs of placed part nodes whose bounding boxes overlap (sorted, deduped).
     Collisions(Vec<(lab_core::NodeId, lab_core::NodeId)>),
     /// `RecalculateBeams` is done: the lasers traced (those asked for that are on), their
-    /// mesh-blocked beams and the time it took. The app keeps the result and sends `ShowBeams`.
-    BeamsTraced { key: BeamKey, lasers: Vec<lab_core::NodeId>, trace: lab_optics::Trace, ms: f64 },
+    /// mesh-blocked beams and the time it took. `asked` is the request answered (of several that
+    /// waited together: all their lasers). The app keeps the result and sends `ShowBeams`.
+    BeamsTraced { key: BeamKey, asked: Option<Vec<lab_core::NodeId>>, lasers: Vec<lab_core::NodeId>, trace: lab_optics::Trace, ms: f64 },
 }
 
 /// Names the state of the app's document a beam calculation was asked for.
