@@ -22,6 +22,8 @@ pub struct Ctx<'a> {
     pub holes: &'a dyn Fn(PlatformId) -> Option<Rc<HoleSet>>,
     pub features: &'a dyn FeatureLookup,
     pub trace: &'a lab_optics::Trace,
+    /// Lasers whose beams in `trace` are out of date.
+    pub stale: &'a [NodeId],
     /// The library's saved bundles (assemblies), by name.
     pub bundles: &'a [lab_file::Bundle],
 }
@@ -214,6 +216,21 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
             let label = format!("Agent: set parameters of {}", n.name);
             (Command::SetParams { id: n.id, params: merged }, label, Some(SelectionTarget::Node(n.id)))
         }
+        WriteRequest::SetSymbol { node: id, symbol } => {
+            let n = node(ctx, *id)?;
+            // As in the inspector: a plain box has no symbol.
+            if !matches!(n.shape, Shape::Part) {
+                return Err(err(ErrorCode::Refused, format!("node {} is not a catalog part, so it has no 2D symbol", n.name)));
+            }
+            // `action_edit` takes an unknown name as Auto, so a typo must stop here.
+            let name = crate::svg_symbols::symbol_choices()
+                .into_iter()
+                .find(|c| c.eq_ignore_ascii_case(symbol))
+                .ok_or_else(|| err(ErrorCode::NotFound, format!("no 2D symbol '{symbol}'; read symbols for the names")))?;
+            let on = Some(SelectionTarget::Node(n.id));
+            let (command, _) = edit_command(ctx, on, &format!("node.symbol2d.{name}"))?;
+            (command, format!("Agent: set the 2D symbol of {} to {name}", n.name), on)
+        }
         WriteRequest::Remove { nodes } => {
             if nodes.is_empty() {
                 return Err(err(ErrorCode::BadRequest, "remove needs at least one node"));
@@ -283,7 +300,7 @@ pub fn resolve(req: &WriteRequest, ctx: &Ctx) -> Result<Resolved, LiveError> {
                 }
                 _ => return Err(err(ErrorCode::BadRequest, "pin_add needs point [x,y,z], or path and z")),
             };
-            if crate::beam_camera::spot_at(ctx.doc, ctx.trace, at).is_none() {
+            if crate::beam_camera::spot_at(ctx.trace, at).is_none() {
                 return Err(err(ErrorCode::Refused, format!("no beam within {} mm of that point", lab_optics::PROBE_TOL_MM)));
             }
             let pins = crate::beam_camera::pin_added(&ctx.doc.beam_pins, at, name.as_deref())
@@ -854,7 +871,7 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         }
         fn run_with(&self, req: WriteRequest, features: &dyn FeatureLookup) -> Result<Resolved, LiveError> {
             let holes = |_: PlatformId| Some(self.holes.clone());
-            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &self.trace, bundles: &self.bundles })
+            resolve(&req, &Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features, trace: &self.trace, stale: &[], bundles: &self.bundles })
         }
         fn free_id(&self) -> u64 {
             self.doc.next_free_id()
@@ -1053,6 +1070,32 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         assert!((w.doc.node_room_pos(id).unwrap() - want).length() < 1e-9);
         let e = w.run(WriteRequest::Place(PlaceArgs { part: "generic:riser".into(), at: PlaceAt::Platform { platform: 999, position: [0.0; 2] }, name: None, rotate_z: None }));
         assert_eq!(e.err().unwrap().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn set_symbol_picks_clears_and_rejects_typos() {
+        let mut w = World::new();
+        let id = w.doc.nodes.iter().find(|n| matches!(n.shape, Shape::Part)).unwrap().id;
+        let set = |w: &World, symbol: &str| w.run(WriteRequest::SetSymbol { node: id.0, symbol: symbol.into() });
+        let block = crate::svg_symbols::symbol("block").unwrap();
+
+        let r = set(&w, &block.name.to_lowercase()).unwrap();
+        assert!(r.label.starts_with("Agent: ") && r.label.ends_with(&block.name), "{}", r.label);
+        r.command.apply(&mut w.doc).unwrap();
+        assert_eq!(w.doc.node(id).unwrap().symbol_2d.as_deref(), Some("block"));
+
+        // A typo must not clear the choice.
+        assert_eq!(set(&w, "Beam blok").err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(set(&w, &block.name).err().unwrap().code, ErrorCode::Refused, "nothing to change");
+
+        set(&w, "none").unwrap().command.apply(&mut w.doc).unwrap();
+        assert_eq!(w.doc.node(id).unwrap().symbol_2d.as_deref(), Some("none"));
+        set(&w, "auto").unwrap().command.apply(&mut w.doc).unwrap();
+        assert_eq!(w.doc.node(id).unwrap().symbol_2d, None);
+
+        w.doc.node_mut(id).unwrap().shape = Shape::Box { size: DVec3::splat(10.0) };
+        assert_eq!(set(&w, &block.name).err().unwrap().code, ErrorCode::Refused);
+        assert_eq!(w.run(WriteRequest::SetSymbol { node: 9999, symbol: "Auto".into() }).err().unwrap().code, ErrorCode::NotFound);
     }
 
     #[test]
@@ -1480,7 +1523,7 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         let (w, _, post) = holder_and_post();
         let no_grid = |_: PlatformId| None;
         let trace = lab_optics::Trace::default();
-        let ctx = Ctx { doc: &w.doc, catalog: &w.catalog, holes: &no_grid, features: &Plane, trace: &trace, bundles: &[] };
+        let ctx = Ctx { doc: &w.doc, catalog: &w.catalog, holes: &no_grid, features: &Plane, trace: &trace, stale: &[], bundles: &[] };
         let to = || ParentArg::Platform(w.table.0);
         assert!(resolve(&constrain_req(post, to(), "f1", "top", Some(ConstraintKind::Flush)), &ctx).is_ok());
         let e = resolve(&constrain_req(post, to(), "f1", "hole:C14", None), &ctx).err().unwrap();
@@ -1543,7 +1586,7 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
 
         let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
         let get_holes = |id: PlatformId| (id == pid).then(|| holes.clone());
-        let ctx = Ctx { doc: &doc, catalog: &catalog, holes: &get_holes, features: &Plane, trace: &trace, bundles: &[] };
+        let ctx = Ctx { doc: &doc, catalog: &catalog, holes: &get_holes, features: &Plane, trace: &trace, stale: &[], bundles: &[] };
         let r = resolve(
             &WriteRequest::AimMirror { node: m1.0, target: Some(m2.0), point: None, hole: None, platform: None },
             &ctx,

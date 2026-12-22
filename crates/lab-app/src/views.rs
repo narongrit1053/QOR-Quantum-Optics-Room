@@ -3,9 +3,9 @@
 
 use lab_core::glam::DVec2;
 use lab_core::holes::{ExclusionZone, HoleSet, ZoneShape};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use lab_core::model::{Document, Finish, Node, NodeId, Parent, Platform, PlatformKind, Shape, Support, Surface};
+use lab_core::model::{AllChildren, Document, Finish, Group, Node, NodeId, Parent, Platform, PlatformId, PlatformKind, Shape, Support, Surface};
 use lab_core::outline::Outline;
 use lab_core::presets::{PRESETS, PresetGroup};
 use lab_core::room::Room;
@@ -258,7 +258,19 @@ pub fn scene_rows(
         doc,
         &crate::multi_select::Sel { primary: selection, extra: extra.to_vec() },
     );
-    let cx = SceneCx { doc, selection, extra, whole_group, collapsed };
+    let mut on_platform: HashMap<PlatformId, usize> = HashMap::new();
+    for p in doc.nodes.iter().filter_map(|n| doc.root_platform(n.id)) {
+        *on_platform.entry(p).or_default() += 1;
+    }
+    // The first group wins, as in `Document::group_of`.
+    let mut groups: HashMap<NodeId, &Group> = HashMap::new();
+    for g in &doc.groups {
+        for m in &g.members {
+            groups.entry(*m).or_insert(g);
+        }
+    }
+    let extra = extra.iter().copied().collect();
+    let cx = SceneCx { doc, children: doc.all_children(), on_platform, groups, selection, extra, whole_group, collapsed };
     cx.children_rows(Parent::Room, 1, &mut rows);
     // Roots: platforms not stacked on another existing platform.
     for p in &doc.platforms {
@@ -272,8 +284,12 @@ pub fn scene_rows(
 
 struct SceneCx<'a> {
     doc: &'a Document,
+    children: AllChildren<'a>,
+    /// How many parts stand on each platform.
+    on_platform: HashMap<PlatformId, usize>,
+    groups: HashMap<NodeId, &'a Group>,
     selection: Option<SelectionTarget>,
-    extra: &'a [NodeId],
+    extra: HashSet<NodeId>,
     whole_group: Option<lab_core::GroupId>,
     collapsed: &'a HashSet<(i32, i32)>,
 }
@@ -286,8 +302,7 @@ impl SceneCx<'_> {
         let stacked = || {
             self.doc.platforms.iter().filter(move |q| matches!(q.support, Support::OnPlatform { parent, .. } if parent == p.id))
         };
-        let nodes = || self.doc.children(Parent::Platform(p.id));
-        let count = self.doc.nodes_on(p.id).count();
+        let count = self.on_platform.get(&p.id).copied().unwrap_or(0);
         let open = !self.collapsed.contains(&(1, p.id.0 as i32));
         rows.push(SceneRowData {
             kind: 1,
@@ -298,7 +313,7 @@ impl SceneCx<'_> {
             selected: self.selection == Some(SelectionTarget::Platform(p.id)),
             is_beam: false,
             locked: false,
-            expandable: stacked().next().is_some() || nodes().next().is_some(),
+            expandable: stacked().next().is_some() || !self.children.of(Parent::Platform(p.id)).is_empty(),
             expanded: open,
         });
         if open {
@@ -311,8 +326,8 @@ impl SceneCx<'_> {
 
     fn children_rows(&self, parent: Parent, depth: i32, rows: &mut Vec<SceneRowData>) {
         let mut seen_groups: Vec<lab_core::GroupId> = Vec::new();
-        for n in self.doc.children(parent) {
-            if let Some(group) = self.doc.group_of(n.id) {
+        for n in self.children.of(parent) {
+            if let Some(group) = self.groups.get(&n.id) {
                 if seen_groups.contains(&group.id) {
                     continue;
                 }
@@ -346,7 +361,7 @@ impl SceneCx<'_> {
         if depth as usize > self.doc.nodes.len() + self.doc.platforms.len() + 2 {
             return; // cycle in unvalidated data
         }
-        let kids = || self.doc.children(Parent::Node(n.id));
+        let kids = self.children.of(Parent::Node(n.id));
         let open = !self.collapsed.contains(&(0, n.id.0 as i32));
         rows.push(SceneRowData {
             kind: 0,
@@ -357,11 +372,11 @@ impl SceneCx<'_> {
             selected: self.selection == Some(SelectionTarget::Node(n.id)) || self.extra.contains(&n.id),
             is_beam: matches!(n.finish, Finish::Beam { .. }),
             locked: n.locked,
-            expandable: kids().next().is_some(),
+            expandable: !kids.is_empty(),
             expanded: open,
         });
         if open {
-            for c in kids() {
+            for c in kids {
                 self.node_rows(c, depth + 1, rows);
             }
         }

@@ -277,7 +277,7 @@ export component MenuBar inherits Rectangle {
             { id: "view.walls", title: "Hide Room Walls", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.beams", title: "Show Beams", group: "", shortcut: "" },
-            { id: "view.beams_recalc", title: "Recalculate Beam Blocking", group: "", shortcut: "" },
+            { id: "view.beams_recalc", title: "Recalculate All Beams", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "view.theme.dark", title: "Dark Theme", group: "", shortcut: "" },
             { id: "view.theme.light", title: "Light Theme", group: "", shortcut: "" },
@@ -471,6 +471,10 @@ export component Ribbon inherits Rectangle {
     in property <string> redo-label;
     in property <bool> show-beams;
     in property <bool> beams-stale;
+    // "Recalculate path": possible, its tooltip, and the lasers to choose from when there are several.
+    in property <bool> recalc-path-enabled;
+    in property <string> recalc-path-tip;
+    in property <[PresetRow]> recalc-path-lasers;
     // The document has a room (walls); the Room tab toggles it.
     in property <bool> has-room;
     in property <int> view-mode;
@@ -600,7 +604,17 @@ export component Ribbon inherits Rectangle {
             RibbonGroup {
                 title: "Beams";
                 RibbonButton { icon: "beam"; label: "Show beams"; active: root.show-beams; clicked => { root.action("view.beams"); } }
-                RibbonButton { icon: "refresh"; label: "Recalculate"; tip: "Recalculate beam blocking"; active: root.beams-stale; clicked => { root.action("view.beams_recalc"); } }
+                RibbonButton { icon: "refresh"; label: "Recalculate"; tip: "Recalculate all beams"; active: root.beams-stale; clicked => { root.action("view.beams_recalc"); } }
+                RibbonButton {
+                    icon: "refresh";
+                    label: "Recalc. path";
+                    tip: root.recalc-path-tip;
+                    enabled: root.recalc-path-enabled;
+                    menu-title: root.recalc-path-lasers.length > 1 ? "Recalculate the beams of" : "";
+                    menu-presets: root.recalc-path-lasers;
+                    clicked => { root.action("beam.recalc.path"); }
+                    menu-chosen(id) => { root.action("beam.recalc." + id); }
+                }
             }
             RibbonGroup {
                 title: "Probe";
@@ -639,6 +653,20 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "compare"; label: "Flip"; tip: "Flip (F)"; clicked => { root.action("diagram.flip"); } }
                 RibbonButton { icon: "list"; label: "Label"; tip: "Edit label (F2)"; clicked => { root.action("diagram.label"); } }
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show the part in the diagram"; clicked => { root.action("diagram.hide"); } }
+            }
+            RibbonGroup {
+                title: "Beams";
+                RibbonButton { icon: "refresh"; label: "Recalculate"; tip: "Recalculate all beams"; active: root.beams-stale; clicked => { root.action("view.beams_recalc"); } }
+                RibbonButton {
+                    icon: "refresh";
+                    label: "Recalc. path";
+                    tip: root.recalc-path-tip;
+                    enabled: root.recalc-path-enabled;
+                    menu-title: root.recalc-path-lasers.length > 1 ? "Recalculate the beams of" : "";
+                    menu-presets: root.recalc-path-lasers;
+                    clicked => { root.action("beam.recalc.path"); }
+                    menu-chosen(id) => { root.action("beam.recalc." + id); }
+                }
             }
             RibbonGroup {
                 title: "Layout";

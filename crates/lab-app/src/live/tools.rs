@@ -72,7 +72,7 @@ const TOOLS: &[Tool] = &[
         cmd: "status",
         group: Group::Read,
         usage: "",
-        summary: "the open project and its doc token (pass it as doc on writes)",
+        summary: "the open project and its doc token (pass it as doc on writes); beams_out_of_date lists the lasers to recalculate",
         example: "live status",
         example_args: empty,
         schema: none,
@@ -135,7 +135,7 @@ const TOOLS: &[Tool] = &[
         cmd: "beams",
         group: Group::Read,
         usage: "",
-        summary: "traced beam paths",
+        summary: "beam pieces of the last calculation, each with its laser (source) and out_of_date: true when the setup changed since (then recalculate-beams)",
         example: "live beams",
         example_args: empty,
         schema: none,
@@ -219,6 +219,15 @@ const TOOLS: &[Tool] = &[
         usage: "",
         summary: "table and breadboard presets for platform-add",
         example: "live presets",
+        example_args: empty,
+        schema: none,
+    },
+    Tool {
+        cmd: "symbols",
+        group: Group::Read,
+        usage: "",
+        summary: "the 2D Diagram symbols that set-symbol takes; list shows each part's current choice as symbol_2d",
+        example: "live symbols",
         example_args: empty,
         schema: none,
     },
@@ -360,6 +369,15 @@ const TOOLS: &[Tool] = &[
         example: "live note --node 5 --text \"Check angle\" --doc TOKEN",
         example_args: || json!({"node": 5, "text": "Check angle"}),
         schema: || obj(json!({"node": int("node id"), "text": text("note text")}), &["node", "text"]),
+    },
+    Tool {
+        cmd: "set-symbol",
+        group: Group::Write,
+        usage: "--node ID --symbol NAME",
+        summary: "choose a part's symbol in the 2D Diagram (a name from symbols), None to leave the part out of the diagram, or Auto to let LabSetup pick it",
+        example: "live set-symbol --node 5 --symbol \"Beam block\" --doc TOKEN",
+        example_args: || json!({"node": 5, "symbol": "Beam block"}),
+        schema: || obj(json!({"node": int("node id"), "symbol": text("symbol name from symbols, None (not drawn) or Auto")}), &["node", "symbol"]),
     },
     Tool {
         cmd: "remove",
@@ -658,6 +676,15 @@ const TOOLS: &[Tool] = &[
         example_args: || json!({"path": "1:5out,x"}),
         schema: || obj(json!({"path": text("path key from beam_paths"), "overlay": {"type": "boolean", "description": "draw every path together"}}), &["path"]),
     },
+    Tool {
+        cmd: "recalculate-beams",
+        group: Group::View,
+        usage: "[--laser ID | --node ID]",
+        summary: "calculate the beams anew (all, one laser, or the lasers through a part); beams never follow an edit by themselves, so do this after edits and before reading beams; answers with the lasers done and those still out of date",
+        example: "live recalculate-beams --laser 5",
+        example_args: || json!({"laser": 5}),
+        schema: || obj(json!({"laser": int("only this laser"), "node": int("or: only the lasers whose beam reaches this part")}), &[]),
+    },
 ];
 
 pub fn tools() -> &'static [Tool] {
@@ -689,13 +716,14 @@ pub const RULES: &str = r#"Read `status` first and pass its doc token with --doc
 Pass --pid N when several LabSetup windows run.
 Place with `place --platform ID --hole C14` (or `--position "[x,y]"` platform mm, off the grid); `move` takes free parts only: `detach` an attached part first.
 `move` position is in the part's parent frame: platform mm (z from the top) for platform parts, room mm for room parts.
+Beams do not follow edits: run `recalculate-beams` after moving, adding or changing parts, before reading beams or problems.
 Measure the beam (`beam-profile`, `beam-at`) before saying a setup works; `show-path` and `frame` show the user.
 Verify with `problems` (collisions, blocked beams, as in the Problems panel); `check` runs the check again first.
 `file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume."#;
 
 const FLAGS: &str = r#"Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
 a JSON number, array or object (--position "[10,0,0]", --to '{"node":4}') is sent as one, anything else as a
-string (--to room). String-valued options (part, id, name, text, search, hole, ...) are always sent as text, except
+string (--to room). String-valued options (part, id, name, text, symbol, search, hole, ...) are always sent as text, except
 --hole "[col,row]", which goes as an array. --json merges a
 JSON object of args over the flags. Prints the reply line; exit 0 if ok, 1 on an error reply, 2 on usage or
 connection failure."#;
@@ -730,12 +758,12 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets", "problems", "check",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "detach", "aim_mirror",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets", "symbols", "problems", "check",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "set_symbol", "remove", "detach", "aim_mirror",
         "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
         "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload", "file", "file_status",
-        "set_view", "frame", "select", "show_path",
+        "set_view", "frame", "select", "show_path", "recalculate_beams",
     ];
 
     #[test]

@@ -602,9 +602,8 @@ pub fn reload_catalog(app: &mut AppState, models: &UiModels) -> Vec<String> {
     }
     app.catalog = std::sync::Arc::new(catalog);
     app.send(ViewportRequest::SetCatalog(app.catalog.clone()));
-    // Ports may have changed, and a project opened before the catalog loaded has no trace yet.
-    app.beams_full = None;
-    crate::beams::retrace(app);
+    // Ports may have changed.
+    crate::beams::mark_out_of_date(app);
     fill(app, models);
     warnings
 }

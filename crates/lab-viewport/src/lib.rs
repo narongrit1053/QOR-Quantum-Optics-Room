@@ -15,6 +15,8 @@
 //! picked; edits go through `lab_core::Command` on the UI side.
 
 mod beams;
+#[doc(hidden)]
+pub mod big_room;
 mod collide;
 mod export;
 mod camera;
@@ -27,6 +29,7 @@ mod inspect;
 mod isolate;
 mod measure;
 mod mesh;
+mod nearby;
 mod outline;
 mod overlay;
 mod part_box;
@@ -177,8 +180,11 @@ pub enum ViewportRequest {
     ExportImage { path: std::path::PathBuf, width: u32, height: u32 },
     /// M6. Show or hide the traced laser beams (default shown).
     SetBeams(bool),
-    /// Re-run the full beam trace with mesh blocking for non-optical parts.
-    RecalculateBeams,
+    /// Trace every laser (`lasers: None`) or only these, with mesh blocking, once the shapes are
+    /// loaded. Nothing else makes the viewport trace. Answered by `BeamsTraced` with the same `key`.
+    RecalculateBeams { lasers: Option<Vec<lab_core::NodeId>>, key: BeamKey },
+    /// The beams to draw until the next `ShowBeams`; those of the `stale` lasers are dimmed.
+    ShowBeams { trace: lab_optics::Trace, stale: Vec<lab_core::NodeId> },
     /// M8 view cube. Ease the 3D camera to this direction (as `CameraOrient` reports it) around
     /// the orbit pivot, keeping the distance. Ignored outside the 3D view.
     ViewDirection { yaw: f32, pitch: f32 },
@@ -402,11 +408,14 @@ pub enum ViewportEvent {
     DragStarted { id: lab_core::NodeId, unit: DragUnit },
     /// Pairs of placed part nodes whose bounding boxes overlap (sorted, deduped).
     Collisions(Vec<(lab_core::NodeId, lab_core::NodeId)>),
-    /// Sent after a beam trace runs when `blocking_current` changed or a full mesh-blocking trace
-    /// completed (`full_ms` is `Some(ms)` for a full trace, `None` for a fast optical-only trace).
-    /// A full trace carries the mesh-blocked `trace` it drew, so the app can show the same beams.
-    BeamsTraced { blocking_current: bool, full_ms: Option<f64>, trace: Option<lab_optics::Trace> },
+    /// `RecalculateBeams` is done: the lasers traced (those asked for that are on), their
+    /// mesh-blocked beams and the time it took. `asked` is the request answered (of several that
+    /// waited together: all their lasers). The app keeps the result and sends `ShowBeams`.
+    BeamsTraced { key: BeamKey, asked: Option<Vec<lab_core::NodeId>>, lasers: Vec<lab_core::NodeId>, trace: lab_optics::Trace, ms: f64 },
 }
+
+/// Names the state of the app's document a beam calculation was asked for.
+pub type BeamKey = (u64, u64);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayItem {
@@ -453,7 +462,8 @@ pub(crate) enum FrameRequest {
     RenderThumbnail(String, std::path::PathBuf, Vec<SetPart>),
     ExportImage(std::path::PathBuf, u32, u32),
     SetBeams(bool),
-    RecalculateBeams,
+    RecalculateBeams(Option<Vec<lab_core::NodeId>>, BeamKey),
+    ShowBeams(lab_optics::Trace, Vec<lab_core::NodeId>),
     ViewDirection(f32, f32),
     HighlightFeature(Option<(SelectionTarget, lab_core::part::Feature)>),
     SetHidden(Vec<lab_core::NodeId>),

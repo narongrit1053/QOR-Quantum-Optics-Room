@@ -1,5 +1,7 @@
 //! Document types: room, platforms (tables, breadboards, custom plates) and placed nodes.
 
+use std::collections::HashMap;
+
 use glam::{DQuat, DVec2, DVec3};
 use lab_geom::FlatPath;
 use serde::{Deserialize, Serialize};
@@ -220,6 +222,30 @@ pub struct BeamPin {
     pub at: DVec3,
 }
 
+/// The direct children of every parent, in document order ([`Document::all_children`]).
+pub struct AllChildren<'a>(HashMap<Parent, Vec<&'a Node>>);
+
+impl<'a> AllChildren<'a> {
+    pub fn of(&self, parent: Parent) -> &[&'a Node] {
+        self.0.get(&parent).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every node below `parent`, depth-first in document order (parents before children).
+    pub fn below(&self, parent: Parent) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut waiting: Vec<&Node> = self.of(parent).iter().rev().copied().collect();
+        while let Some(n) = waiting.pop() {
+            // Each node has one parent, so only a loop in unvalidated data comes back to the start.
+            if parent == Parent::Node(n.id) {
+                continue;
+            }
+            out.push(n.id);
+            waiting.extend(self.of(Parent::Node(n.id)).iter().rev());
+        }
+        out
+    }
+}
+
 impl Document {
     /// An empty document: the default room, no platforms, no nodes.
     pub fn new(name: impl Into<String>) -> Self {
@@ -260,15 +286,18 @@ impl Document {
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.id == id)
+        self.node_index(id).map(|i| &self.nodes[i])
     }
 
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        self.nodes.iter_mut().find(|n| n.id == id)
+        self.node_index(id).map(|i| &mut self.nodes[i])
     }
 
+    /// Fast without an index to keep up to date: ids only grow, new nodes go last and an undone
+    /// removal goes back to its place, so the nodes are in id order and halving finds the id. In a
+    /// file with another order every node is looked at.
     pub fn node_index(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        self.nodes.binary_search_by_key(&id, |n| n.id).ok().or_else(|| self.nodes.iter().position(|n| n.id == id))
     }
 
     pub fn platform(&self, id: PlatformId) -> Option<&Platform> {
@@ -348,6 +377,15 @@ impl Document {
     /// The direct children of `parent`, in document order.
     pub fn children(&self, parent: Parent) -> impl Iterator<Item = &Node> {
         self.nodes.iter().filter(move |n| n.parent == parent)
+    }
+
+    /// The children of every parent at once, for an operation that asks for those of many.
+    pub fn all_children(&self) -> AllChildren<'_> {
+        let mut children: HashMap<Parent, Vec<&Node>> = HashMap::new();
+        for n in &self.nodes {
+            children.entry(n.parent).or_default().push(n);
+        }
+        AllChildren(children)
     }
 
     /// Every node below `id` (not `id` itself), depth-first in document order.
@@ -615,7 +653,7 @@ impl Platform {
 }
 
 /// What a node is placed on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Parent {
     Room,
     Platform(PlatformId),
@@ -741,7 +779,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
     /// The 2D symbol the SVG export draws for this part, by symbol id (`None`: picked from the
-    /// part automatically). An id no symbol has is ignored.
+    /// part automatically). `none` leaves the part out of the diagram; any other id no symbol has
+    /// is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_2d: Option<String>,
 }
@@ -1000,6 +1039,49 @@ mod tests {
         doc.nodes.push(node(6, Parent::Node(NodeId(5)), Attach::Free));
         let root = doc.chain_root(NodeId(5));
         assert!(root == NodeId(5) || root == NodeId(6));
+    }
+
+    /// Finding a part by halving the list finds what a look at every part finds, in any order.
+    #[test]
+    fn a_node_is_found_in_any_document_order() {
+        let mut doc = Document::new("Order");
+        for id in [2, 3, 5, 8, 13, 21, 34] {
+            doc.nodes.push(node(id, Parent::Room, Attach::Free));
+        }
+        for turn in 0..7 {
+            for id in (0..40).map(NodeId) {
+                let slow = doc.nodes.iter().position(|n| n.id == id);
+                assert_eq!(doc.node_index(id), slow, "{turn}");
+                assert_eq!(doc.node(id).map(|n| n.id), slow.map(|_| id));
+                assert_eq!(doc.node_mut(id).map(|n| n.id), slow.map(|_| id));
+            }
+            doc.nodes.rotate_left(1);
+            doc.nodes.swap(turn, 3);
+        }
+    }
+
+    #[test]
+    fn all_children_are_those_asked_for_one_by_one() {
+        let (mut doc, _) = Document::from_json(&crate::sample::demo_document().to_json().unwrap()).unwrap();
+        // Hang the parts in chains and branches, some onto later ones.
+        let ids: Vec<NodeId> = doc.nodes.iter().map(|n| n.id).collect();
+        for (i, n) in doc.nodes.iter_mut().enumerate() {
+            if i % 5 != 0 {
+                n.parent = Parent::Node(ids[i / 2]);
+            } else if i % 10 == 5 && i + 1 < ids.len() {
+                n.parent = Parent::Node(ids[i - 5]);
+            }
+        }
+        let all = doc.all_children();
+        for id in ids {
+            assert_eq!(all.of(Parent::Node(id)).iter().map(|n| n.id).collect::<Vec<_>>(), doc.children(Parent::Node(id)).map(|n| n.id).collect::<Vec<_>>());
+            assert_eq!(all.below(Parent::Node(id)), doc.descendants(id));
+        }
+        // A loop ends.
+        let mut doc = Document::new("Loop");
+        doc.nodes.push(node(5, Parent::Node(NodeId(6)), Attach::Free));
+        doc.nodes.push(node(6, Parent::Node(NodeId(5)), Attach::Free));
+        assert_eq!(doc.all_children().below(Parent::Node(NodeId(5))), doc.descendants(NodeId(5)));
     }
 
     #[test]

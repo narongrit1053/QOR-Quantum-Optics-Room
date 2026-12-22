@@ -919,11 +919,12 @@ fn find_best_wall_gap(doc: &Document, req_width: f64) -> Option<(usize, f64)> {
 }
 
 pub fn action_edit(cx: &EditContext, action: &str) -> Result<EditOutcome, EditError> {
-    // `node.symbol2d.<name>`: the 2D symbol of the selected part ("Auto" clears the choice).
+    // `node.symbol2d.<name>`: the 2D symbol of the selected part ("Auto" clears the choice,
+    // "None" leaves the part out of the 2D diagram).
     if let Some(name) = action.strip_prefix("node.symbol2d.") {
         let Some(SelectionTarget::Node(id)) = cx.selection else { return Err(EditError::Stale) };
         let node = cx.doc.node(id).ok_or(EditError::Stale)?;
-        let symbol = crate::svg_symbols::symbol_named(name).map(|s| s.id.clone());
+        let symbol = crate::svg_symbols::choice_id(name);
         if symbol == node.symbol_2d {
             return Ok(EditOutcome::Nothing);
         }
@@ -2339,6 +2340,8 @@ mod tests {
         doc.nodes[0] = node;
         let Ok(EditOutcome::Command { command, .. }) = action_edit(&cx(&doc), "node.symbol2d.Auto") else { panic!("Auto clears the pick") };
         assert_eq!(command, Command::SetSymbol2d { id: NodeId(101), symbol: None });
+        let Ok(EditOutcome::Command { command, .. }) = action_edit(&cx(&doc), "node.symbol2d.None") else { panic!("None is a pick") };
+        assert_eq!(command, Command::SetSymbol2d { id: NodeId(101), symbol: Some("none".into()) });
         assert!(crate::svg_symbols::symbol_choices().len() > 30 && crate::svg_symbols::symbol_choices()[0] == "Auto");
     }
 

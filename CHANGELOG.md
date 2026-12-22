@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.24
+
+- **Beams stay put until you recalculate.** Moving, turning, adding or changing parts no longer changes the beams. Out-of-date beams are dimmed in the 3D view and the 2D Diagram, with a *Beams out of date* label and a *Recalculate* button; opening a project still calculates them all. **Recalc. path** calculates only the laser behind the selected part (or the path picked in Beam profile), and **Calculate this laser** in a laser's properties does one laser, also a new one. Every calculation includes what parts block, and works in the 2D Diagram too. AI agents get `recalculate-beams`, and their beam readings say when they are out of date.
+- **Rooms with 10,000 parts stay usable.** Opening, moving, dragging, undoing, selecting, calculating beams and editing in the 2D Diagram no longer slow down with every part in the room: LabSetup now compares a changed part only with its neighbours. From about 1,000 parts on, the page of the 2D Diagram is drawn in the background and appears a moment after an edit.
+- **AI agents can choose 2D symbols.** The new `set-symbol` live and MCP tool sets a part's symbol in the 2D Diagram, or puts it back to Auto, as one undo step. `symbols` lists the names, and `list` shows each part's choice.
+- **The 2D Diagram uses the whole canvas.** The drawing no longer sits in a strip between two empty white areas: the canvas is filled at every zoom, and the mouse wheel zooms at the pointer in smaller steps. A page with its own area shows a dashed frame where the exported page ends. The exported file is the same.
+- **No clamps in the symbol diagram.** With *Symbols* on, clamps, bases and other hardware beside or below the beam are left out, in the 2D Diagram and in the exported drawing. *Real outline* still shows them, and a part you give a symbol is always drawn.
+- **2D symbol "None".** Choose *None* in a part's 2D symbol list, or in the Symbols palette of the 2D Diagram, to leave the part out of the diagram and the exported drawing, with its label and mount. Beams through it stay. *Auto* (or *Hidden* in the diagram's properties) brings it back. AI agents can use it too.
+- **Fixed: Aim mirror did nothing for a mirror locked to its mount**, though it said the mirror had turned. The mount now turns on its post with the mirror (or the post in its holder), every constraint stays, and the message names what turned. When nothing in the stack can turn, it says so.
+- **Fixed: beams ran past the parts that stop them** in the 2D Diagram after any edit made there.
+
 ## v0.0.23
 
 - **New LabSetup icon.** An atom array with a red L, in the style of the qSIM Laboratory logo, on the window, the taskbar, the program file and the installer.

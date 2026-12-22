@@ -83,7 +83,7 @@ pub fn strongest_through(trace: &Trace, i: usize) -> Vec<usize> {
 
 fn port<'a>(ports: &'a [Port], hit: &Option<(NodeId, String)>) -> Option<&'a Port> {
     let (n, name) = hit.as_ref()?;
-    ports.iter().find(|p| p.node == *n && p.port == *name)
+    lab_optics::find_port(ports, *n, name)
 }
 
 fn name(doc: &Document, id: NodeId) -> String {
@@ -296,7 +296,7 @@ pub fn view(doc: &Document, trace: &Trace, ports: &[Port], segs: &[usize]) -> Op
         passes,
         length,
         title: format!("{title} · {length:.0} mm"),
-        wavelength_nm: crate::profile::wavelength_nm(doc, trace, first),
+        wavelength_nm: trace.segments[first].wavelength_nm,
     })
 }
 
@@ -383,7 +383,7 @@ pub fn rows(doc: &Document, trace: &Trace, ports: &[Port], folded: &HashSet<Stri
             level: 0,
             kind: RowKind::Source,
             text: name(doc, src),
-            detail: format!("{:.0} nm", crate::profile::wavelength_nm(doc, trace, r)),
+            detail: format!("{:.0} nm", trace.segments[r].wavelength_nm),
             key: fold,
             source: src,
             folded: is_folded,
@@ -545,6 +545,7 @@ mod tests {
             q_start: (q0, 100.0),
             lm2: 0.000_78,
             frame_x: DVec3::X,
+            wavelength_nm: 780.0,
             path_start,
         };
         let trace = Trace {

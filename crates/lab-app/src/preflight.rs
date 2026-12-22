@@ -4,6 +4,8 @@
 //!
 //! Mesh collisions and mesh-blocked beams only exist in the 3D viewport, so the caller passes them in.
 
+use std::collections::HashMap;
+
 use lab_core::glam::{DVec2, DVec3};
 use lab_core::part::PartDef;
 use lab_core::{Attach, Document, NodeId, Parent, Shape};
@@ -12,7 +14,7 @@ use lab_optics::{PortKind, Segment, Trace};
 /// A beam may rise or sink this much (mm) along its path before it is reported.
 pub const HEIGHT_TOLERANCE_MM: f64 = 1.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Blocked,
     Clipped,
@@ -105,8 +107,12 @@ pub fn check(
     };
     let tables = table_outlines(doc);
     let mut out: Vec<Issue> = Vec::new();
+    // Where in `out` the issues of a kind and its parts are: a large room has thousands.
+    let mut listed: HashMap<(Kind, Vec<NodeId>), Vec<usize>> = HashMap::new();
     let mut add = |kind, nodes: Vec<NodeId>, point, message: String| {
-        if !out.iter().any(|i| i.kind == kind && i.nodes == nodes && i.message == message) {
+        let same = listed.entry((kind, nodes.clone())).or_default();
+        if !same.iter().any(|&i| out[i].message == message) {
+            same.push(out.len());
             out.push(Issue { kind, nodes, point, message });
         }
     };
@@ -116,7 +122,7 @@ pub fn check(
             add(Kind::Blocked, vec![s.source, by], Some(s.end), format!("beam from {} is blocked by {}", name(s.source), name(by)));
         }
         if let Some((node, port)) = &s.hit
-            && ports.iter().any(|p| p.node == *node && p.port == *port && p.kind == PortKind::Source)
+            && lab_optics::find_port(&ports, *node, port).is_some_and(|p| p.kind == PortKind::Source)
         {
             add(Kind::BackReflection, vec![*node], Some(s.end), format!("beam returns into the output of {}", name(*node)));
         }
@@ -125,7 +131,7 @@ pub fn check(
         }
     }
     for c in trace.clipped(&ports) {
-        let at = ports.iter().find(|p| p.node == c.node && p.port == c.port).map(|p| p.origin);
+        let at = lab_optics::find_port(&ports, c.node, &c.port).map(|p| p.origin);
         add(
             Kind::Clipped,
             vec![c.node],
@@ -274,6 +280,7 @@ mod tests {
             q_start: (0.0, 1.0),
             lm2: 1e-3,
             frame_x: DVec3::X,
+            wavelength_nm: 780.0,
             path_start: 0.0,
         }
     }

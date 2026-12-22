@@ -136,6 +136,7 @@ component LayerToggle inherits Rectangle {
 export component DiagramView inherits Rectangle {
     background: Theme.window-bg;
     clip: true;
+    in property <bool> active;
 
     VerticalLayout {
         HorizontalLayout {
@@ -231,6 +232,12 @@ export component DiagramView inherits Rectangle {
                 drop-shadow-blur: 16px;
                 drop-shadow-color: Theme.shadow;
                 clip: true;
+                // The drawing fills this canvas, whatever its shape.
+                property <float> aspect: self.width / max(self.height, 1px);
+                property <bool> shown: root.active;
+                function send-size() { Diagram.pointer("size", 0, 0, self.width / 1px, self.height / 1px); }
+                changed aspect => { self.send-size(); }
+                changed shown => { self.send-size(); }
                 Image {
                     source: Diagram.image;
                     image-fit: contain;
@@ -240,10 +247,10 @@ export component DiagramView inherits Rectangle {
                 TouchArea {
                     scroll-event(e) => {
                         if (e.delta-y > 0) {
-                            Diagram.action("zoom:in");
+                            Diagram.pointer("wheel-in", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
                             return accept;
                         } else if (e.delta-y < 0) {
-                            Diagram.action("zoom:out");
+                            Diagram.pointer("wheel-out", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
                             return accept;
                         }
                         reject

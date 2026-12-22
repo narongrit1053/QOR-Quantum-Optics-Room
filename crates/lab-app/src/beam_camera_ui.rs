@@ -78,7 +78,7 @@ pub fn escape(ui: &AppWindow, app: &AppState) -> bool {
 
 fn refresh_live(ui: &AppWindow, app: &AppState) {
     let probe = STATE.with(|s| s.borrow().probe);
-    match probe.and_then(|p| spot_at(&app.session.doc, &app.beams, p)) {
+    match probe.and_then(|p| spot_at(&app.beams, p)) {
         Some(spot) => {
             let width = frame_width_mm(spot.wx.max(spot.wy));
             let bar = scale_bar_mm(width);
@@ -97,13 +97,16 @@ fn readout(app: &AppState, spot: &Spot) -> String {
     let unit = app.units();
     let source = app.session.doc.node(spot.source).map_or_else(|| "the source".into(), |n| n.name.clone());
     let pass = if spot.passes > 1 { format!(" · pass 1 of {}", spot.passes) } else { String::new() };
-    [
+    let mut lines = vec![
         format!("{} from {source}{pass}", format_length_with_unit(spot.distance, unit)),
         format!("1/e² Ø  x {}  ·  y {}", diameter(spot.wx, unit), diameter(spot.wy, unit)),
         format!("Peak {:.2}× the source's", spot.peak),
         format!("{:.0} nm · {}", spot.wavelength_nm, power_label(spot.power)),
-    ]
-    .join("\n")
+    ];
+    if app.beams_stale.contains(&spot.source) {
+        lines.push("Out of date: recalculate".into());
+    }
+    lines.join("\n")
 }
 
 fn diameter(w: f64, unit: LengthUnit) -> String {
@@ -119,7 +122,7 @@ fn refresh_pins(ui: &AppWindow, app: &AppState) {
     let doc = &app.session.doc;
     let unit = app.units();
     let checked = STATE.with(|s| s.borrow().checked.clone());
-    let spots: Vec<Option<Spot>> = doc.beam_pins.iter().map(|p| spot_at(doc, &app.beams, p.at)).collect();
+    let spots: Vec<Option<Spot>> = doc.beam_pins.iter().map(|p| spot_at(&app.beams, p.at)).collect();
     let rows: Vec<BeamPinRow> = doc
         .beam_pins
         .iter()
@@ -129,7 +132,10 @@ fn refresh_pins(ui: &AppWindow, app: &AppState) {
             number: i as i32 + 1,
             name: pin.name.clone().into(),
             detail: match spot {
-                Some(s) => format!("{} · Ø {}", format_length_with_unit(s.distance, unit), diameter(s.wx.max(s.wy), unit)),
+                Some(s) => {
+                    let old = if app.beams_stale.contains(&s.source) { " · out of date" } else { "" };
+                    format!("{} · Ø {}{old}", format_length_with_unit(s.distance, unit), diameter(s.wx.max(s.wy), unit))
+                }
                 None => "No beam here now".into(),
             }
             .into(),

@@ -26,6 +26,8 @@ component SizeField inherits Rectangle {
 export component ExportSheet inherits Rectangle {
     in property <bool> open;
     in-out property <bool> svg-mode;
+    // "Beams out of date…" while they are; "" otherwise.
+    in property <string> beams-note;
     // 2D SVG export panel (svg-mode): the preview, the settings and the part list come from Rust.
     in property <image> svg-preview;
     in property <bool> svg-symbols;
@@ -272,6 +274,12 @@ export component ExportSheet inherits Rectangle {
                         }
                         Rectangle { vertical-stretch: 1; }
                     }
+                }
+                if root.beams-note != "": Text {
+                    text: "⚠ " + root.beams-note + ". The export shows the last calculation" + (root.svg-mode ? "." : ", with the old beams faint.") + " Cancel and recalculate for current beams.";
+                    color: Theme.warning;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
                 }
                 if !root.svg-mode && root.error != "": Text {
                     text: "⚠ " + root.error;

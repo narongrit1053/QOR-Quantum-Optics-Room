@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::features::node_features;
 use crate::beam_paths;
 use crate::preflight::{Issue, Kind};
+use crate::svg_symbols::{choice_name, symbol_choices};
 use super::protocol::{ErrorCode, LiveError, ReadRequest};
 use super::resolve::{quat_to_euler_deg, Ctx};
 
@@ -54,6 +55,7 @@ fn list_item(n: &Node, ctx: &Ctx) -> Value {
         "parent": parent_json(&n.parent), "attach": attach_name(&n.attach),
         "position": [n.position.x, n.position.y, n.position.z],
         "rotation": quat_to_euler_deg(n.rotation), "locked": n.locked,
+        "symbol_2d": choice_name(n.symbol_2d.as_deref()),
     })
 }
 
@@ -86,6 +88,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
         ReadRequest::Status => json!({
             "version": status.version, "title": status.title, "path": status.path,
             "dirty": status.dirty, "undo": status.undo_label, "view": status.view, "selection": status.selection,
+            "beams_out_of_date": lasers(ctx.stale),
         }),
         ReadRequest::List { platform } => Value::Array(
             ctx.doc
@@ -148,6 +151,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                     json!({
                         "start": [s.start.x, s.start.y, s.start.z], "end": [s.end.x, s.end.y, s.end.z],
                         "hits": s.hit.as_ref().map(|(n, _)| n.0), "radius": [s.w_start, s.w_end],
+                        "source": s.source.0, "out_of_date": ctx.stale.contains(&s.source),
                         "power": s.power, "polarization": pol.label(),
                         "azimuth_deg": pol.azimuth_deg, "ellipticity_deg": pol.ellipticity_deg,
                     })
@@ -178,6 +182,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .chain([json!({"preset": "raised-bb", "label": "Raised breadboard (needs on: a platform)"})])
                 .collect(),
         ),
+        ReadRequest::Symbols => json!(symbol_choices()),
         ReadRequest::BeamPaths => beam_paths(ctx),
         ReadRequest::BeamProfile { path, node, samples } => beam_profile(ctx, path.as_deref(), *node, *samples)?,
         ReadRequest::BeamAt { point, path, z } => beam_at(ctx, *point, path.as_deref(), *z)?,
@@ -256,6 +261,10 @@ fn ports(ctx: &Ctx) -> Vec<lab_optics::Port> {
     lab_optics::scene(ctx.doc, &|p| ctx.catalog.get(p).cloned()).1
 }
 
+fn lasers(ids: &[NodeId]) -> Vec<u64> {
+    ids.iter().map(|n| n.0).collect()
+}
+
 /// The Beam profile dock's path menu, every row, with all branches open.
 fn beam_paths(ctx: &Ctx) -> Value {
     let rows = beam_paths::rows(ctx.doc, ctx.trace, &ports(ctx), &Default::default());
@@ -275,7 +284,7 @@ fn beam_paths(ctx: &Ctx) -> Value {
             v
         })
         .collect();
-    json!({"rows": rows, "truncated": beam_paths::paths(ctx.trace).len() >= beam_paths::MAX_PATHS})
+    json!({"rows": rows, "truncated": beam_paths::paths(ctx.trace).len() >= beam_paths::MAX_PATHS, "out_of_date": lasers(ctx.stale)})
 }
 
 /// The path with key `path`, else the strongest path through `node`, else the first path.
@@ -321,7 +330,7 @@ fn beam_profile(ctx: &Ctx, path: Option<&str>, node: Option<u64>, samples: Optio
         points.push([z, w]);
     }
     Ok(json!({
-        "path": v.key, "title": v.title, "source": v.source.0, "length": v.length, "wavelength_nm": v.wavelength_nm,
+        "path": v.key, "title": v.title, "source": v.source.0, "out_of_date": ctx.stale.contains(&v.source), "length": v.length, "wavelength_nm": v.wavelength_nm,
         "waists": v.waists.iter().map(|w| json!({"z": w.z, "w0": w.w0, "zr": w.zr})).collect::<Vec<_>>(),
         "optics": v.optics.iter().map(optic_json).collect::<Vec<_>>(),
         "tightest": v.tightest().map(optic_json),
@@ -335,10 +344,10 @@ fn beam_profile(ctx: &Ctx, path: Option<&str>, node: Option<u64>, samples: Optio
 /// What the Beam Camera shows at `at`, or `on_beam: false`.
 fn spot_json(ctx: &Ctx, at: lab_core::glam::DVec3) -> Value {
     let point = [at.x, at.y, at.z];
-    let Some(s) = crate::beam_camera::spot_at(ctx.doc, ctx.trace, at) else { return json!({"at": point, "on_beam": false}) };
+    let Some(s) = crate::beam_camera::spot_at(ctx.trace, at) else { return json!({"at": point, "on_beam": false}) };
     let height = crate::profile::beam_height(ctx.doc, ctx.trace, at);
     json!({
-        "at": point, "on_beam": true, "source": s.source.0, "distance": s.distance, "diameter": 2.0 * s.wx,
+        "at": point, "on_beam": true, "source": s.source.0, "out_of_date": ctx.stale.contains(&s.source), "distance": s.distance, "diameter": 2.0 * s.wx,
         "peak": s.peak, "power": s.power, "wavelength_nm": s.wavelength_nm, "passes": s.passes,
         "height": height.as_ref().map(|h| h.0), "table": height.map(|h| h.1),
     })
@@ -406,17 +415,18 @@ mod tests {
         catalog: Catalog,
         holes: Rc<HoleSet>,
         trace: lab_optics::Trace,
+        stale: Vec<NodeId>,
     }
 
     impl World {
         fn new() -> Self {
             let doc = lab_core::sample::demo_document();
             let holes = Rc::new(lab_core::compute_holes(&doc.platforms[0]).unwrap());
-            World { doc, catalog: Catalog::load_builtin().0, holes, trace: Default::default() }
+            World { doc, catalog: Catalog::load_builtin().0, holes, trace: Default::default(), stale: Vec::new() }
         }
         fn read(&self, req: ReadRequest) -> Result<Value, LiveError> {
             let holes = |_: PlatformId| Some(self.holes.clone());
-            let ctx = Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features: &NoFeatures, trace: &self.trace, bundles: &[] };
+            let ctx = Ctx { doc: &self.doc, catalog: &self.catalog, holes: &holes, features: &NoFeatures, trace: &self.trace, stale: &self.stale, bundles: &[] };
             read(&req, &ctx, &status())
         }
         fn table(&self) -> u64 {
@@ -429,7 +439,7 @@ mod tests {
         let v = World::new().read(ReadRequest::Status).unwrap();
         assert_eq!(
             v,
-            json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x", "view": "3d", "selection": null})
+            json!({"version": "1", "title": "T", "path": null, "dirty": true, "undo": "Agent: x", "view": "3d", "selection": null, "beams_out_of_date": []})
         );
     }
 
@@ -444,6 +454,23 @@ mod tests {
             assert!(items[0].get(k).is_some(), "missing {k}");
         }
         assert_eq!(items[0]["rotation"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn symbols_are_listed_and_list_shows_the_choice() {
+        let mut w = World::new();
+        let names = w.read(ReadRequest::Symbols).unwrap();
+        assert_eq!(names[0], "Auto");
+        assert!(names.as_array().unwrap().len() > 30);
+        let choice = |w: &World| w.read(ReadRequest::List { platform: None }).unwrap()[0]["symbol_2d"].clone();
+        assert_eq!(choice(&w), "Auto");
+        let block = crate::svg_symbols::symbol("block").unwrap();
+        w.doc.nodes[0].symbol_2d = Some(block.id.clone());
+        assert_eq!(choice(&w), block.name.as_str());
+        w.doc.nodes[0].symbol_2d = Some("none".into());
+        assert_eq!(choice(&w), "None");
+        w.doc.nodes[0].symbol_2d = Some("no-such-symbol".into());
+        assert_eq!(choice(&w), "Auto", "an unknown id draws the automatic symbol");
     }
 
     #[test]
@@ -547,9 +574,11 @@ mod tests {
             q_start: (0.0, 1.0),
             lm2: 1e-3,
             frame_x: DVec3::X,
+            wavelength_nm: 780.0,
             path_start: 0.0,
         };
         w.trace.segments = vec![seg(Some((NodeId(7), "in".into()))), seg(None)];
+        w.stale = vec![NodeId(1)];
         let v = w.read(ReadRequest::Beams).unwrap();
         assert_eq!(v[0]["hits"], 7);
         assert!(v[1]["hits"].is_null());

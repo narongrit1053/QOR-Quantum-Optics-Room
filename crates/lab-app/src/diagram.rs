@@ -21,6 +21,7 @@ use crate::ui_models::UiModels;
 
 /// Connects the diagram's callbacks. Called once at startup.
 pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>) {
+    crate::diagram_image::connect(ui, app);
     let (ui_weak, a, m) = (ui.as_weak(), app.clone(), models.clone());
     ui.global::<Diagram>().on_action(move |action| {
         if let Some(ui) = ui_weak.upgrade() {
@@ -38,19 +39,24 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
 /// Switches between the 3D Layout (false) and the 2D Diagram (true).
 pub fn set_workspace(ui: &AppWindow, app: &Rc<RefCell<AppState>>, diagram: bool) {
     ui.set_workspace(diagram as i32);
+    if diagram {
+        crate::beams::first_calculation(&mut app.borrow_mut());
+    }
     let a = app.borrow();
     if !diagram {
         a.diagram.replace(None);
         return;
     }
     if a.diagram.borrow().is_none() {
-        let scene = SvgScene::new(&a.session.doc, &a.catalog, &a.beams);
+        let scene = SvgScene::after(None, &a.session.doc, &a.catalog, &a.beams).stale(&a.beams_stale);
         let mut editor = SvgEditor::new(scene, a.session.doc.svg_export.clone());
         // Start on the part selected in 3D.
         if let Some(SelectionTarget::Node(id)) = a.session.selection {
             editor.select(Some(id));
         }
+        show(ui, &mut editor, false);
         a.diagram.replace(Some(editor));
+        return;
     }
     refresh(ui, &a);
 }
@@ -62,7 +68,7 @@ pub fn refresh(ui: &AppWindow, app: &AppState) {
     if editor.dragging() {
         return;
     }
-    let scene = SvgScene::new(&app.session.doc, &app.catalog, &app.beams);
+    let scene = SvgScene::after(Some(editor.scene()), &app.session.doc, &app.catalog, &app.beams).stale(&app.beams_stale);
     editor.reload(scene, app.session.doc.svg_export.clone());
     if editor.selected_note().is_none()
         && let Some(SelectionTarget::Node(id)) = app.session.selection
@@ -104,6 +110,9 @@ pub fn ribbon(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
 
 /// One action from the page, its docks or the ribbon.
 fn run(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, action: &str) {
+    // Showing a part whose symbol is "None" gives it its automatic symbol back.
+    let none = app.borrow().diagram.borrow().as_ref().is_some_and(|e| e.selected_note().is_none() && e.selected().is_some_and(|id| e.scene().is_none(id)));
+    let action = if none && matches!(action, "hide" | "delete") { "symbol:Auto" } else { action };
     match action {
         "export" => return export(ui, app),
         _ if action.starts_with("symbol:") => {
@@ -142,7 +151,16 @@ fn pointer(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, k
         let a = app.borrow();
         let mut slot = a.diagram.borrow_mut();
         let Some(editor) = slot.as_mut() else { return };
-        if editor.pointer(kind, x, y, w, h) {
+        let pixels = f64::from(ui.window().scale_factor());
+        editor.set_canvas(w * pixels, h * pixels);
+        let changed = match kind {
+            // The canvas has a new shape or was just shown.
+            "size" => editor.set_aspect(w / h),
+            "wheel-in" => editor.wheel(1.0, x, y, w, h),
+            "wheel-out" => editor.wheel(-1.0, x, y, w, h),
+            _ => editor.pointer(kind, x, y, w, h),
+        };
+        if changed {
             show(ui, editor, kind == "move");
         }
     }
@@ -211,10 +229,21 @@ fn export(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     });
 }
 
+/// The problems found in the drawing shown.
+pub fn show_issues(ui: &AppWindow, editor: &SvgEditor) {
+    let issues: Vec<DiagramIssue> =
+        editor.checks().into_iter().map(|i| DiagramIssue { text: i.text.into(), fix: i.fix.into(), level: i.level }).collect();
+    ui.global::<Diagram>().set_issues(ModelRc::new(VecModel::from(issues)));
+}
+
 /// Copies the editor into the `Diagram` global. `fast` (while dragging) only redraws the page.
 fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     let d = ui.global::<Diagram>();
-    if let Some(image) = editor.render_image(fast) {
+    if editor.is_large() {
+        if let Some(job) = editor.next_page(fast) {
+            crate::diagram_image::draw(job);
+        }
+    } else if let Some(image) = editor.render_image(fast) {
         d.set_image(image);
     }
     if fast {
@@ -241,7 +270,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
                 name: name.into(),
                 tag: tag(id).into(),
                 selected: editor.selected() == Some(id),
-                hidden: p.is_some_and(|p| p.hidden),
+                hidden: scene.is_none(id) || p.is_some_and(|p| p.hidden),
                 edited: p.is_some_and(|p| !p.is_neutral()),
             }
         })
@@ -294,7 +323,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         let r = p.rotation.rem_euclid(360.0);
         d.set_sel_rot([0.0, 90.0, 180.0, 270.0].iter().position(|q| (r - q).abs() < 1e-6).map_or(-1, |i| i as i32));
         d.set_sel_flip(p.flip);
-        d.set_sel_hidden(p.hidden);
+        d.set_sel_hidden(scene.is_none(id) || p.hidden);
         let moved = p.dx != 0.0 || p.dy != 0.0 || p.rotation != 0.0 || p.flip || p.scale != 1.0;
         d.set_sel_moved(
             if moved {
@@ -306,9 +335,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         );
     }
 
-    let issues: Vec<DiagramIssue> =
-        editor.checks().into_iter().map(|i| DiagramIssue { text: i.text.into(), fix: i.fix.into(), level: i.level }).collect();
-    d.set_issues(ModelRc::new(VecModel::from(issues)));
+    show_issues(ui, editor);
     if d.get_symbols().row_count() == 0 {
         let symbols: Vec<slint::SharedString> = lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect();
         d.set_symbols(ModelRc::new(VecModel::from(symbols)));

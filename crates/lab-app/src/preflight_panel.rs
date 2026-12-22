@@ -24,7 +24,7 @@ pub fn issues(a: &AppState) -> Vec<Issue> {
 
 /// Fills the Problems list and returns the issues.
 pub fn fill(ui: &AppWindow, a: &AppState) -> Vec<Issue> {
-    let note = note(ui, a);
+    let note = note(a);
     let issues = issues(a);
     let rows: Vec<PreflightRow> = issues.iter().map(|i| PreflightRow { kind: i.kind.label().into(), text: i.message.clone().into() }).collect();
     ui.set_preflight_rows(ModelRc::new(VecModel::from(rows)));
@@ -32,12 +32,12 @@ pub fn fill(ui: &AppWindow, a: &AppState) -> Vec<Issue> {
     issues
 }
 
-/// The footer note under the list: why blocked beams may be missing.
-pub fn note(ui: &AppWindow, a: &AppState) -> &'static str {
+/// The footer note under the list: why beam problems may be missing or old.
+pub fn note(a: &AppState) -> &'static str {
     if !a.settings.show_beams {
         "Beams are hidden: turn beams on so the check can tell which beams parts block."
-    } else if ui.get_beams_stale() {
-        "Beams are stale: Recalculate beams (View menu) to include parts that block them."
+    } else if !a.beams_stale.is_empty() {
+        "Beams are out of date: this list uses the last calculation. Recalculate to check them as the setup is now."
     } else {
         ""
     }

@@ -144,6 +144,9 @@ export component BottomDock inherits Rectangle {
     in-out property <int> tab;
     // Beam profile (profile_panel.rs): path data in a 1000 x 1000 box over the plot.
     in property <string> profile-title;
+    in property <bool> beams-stale;
+    in property <bool> recalc-path-enabled;
+    callback recalc-path();
     in property <color> profile-color;
     in property <[ProfileTrace]> traces;
     in property <string> grid-path;
@@ -260,7 +263,7 @@ export component BottomDock inherits Rectangle {
                         tree-list := VerticalLayout {
                             if root.rows.length == 0: Text {
                                 height: 24px;
-                                text: "No beam: place a laser and turn it on.";
+                                text: root.beams-stale ? "No beam calculated yet." : "No beam: place a laser and turn it on.";
                                 color: Theme.text-tertiary;
                                 font-size: Theme.font-caption;
                                 vertical-alignment: center;
@@ -362,6 +365,17 @@ export component BottomDock inherits Rectangle {
                             }
                             Text { text: root.tree-open ? "‹" : "▾"; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; }
                         }
+                    }
+                    if root.beams-stale: Text {
+                        text: "Beams out of date";
+                        color: Theme.warning;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                    }
+                    PillButton {
+                        label: "Recalculate path";
+                        enabled: root.recalc-path-enabled;
+                        clicked => { root.recalc-path(); }
                     }
                     Switch {
                         on: root.overlay;
@@ -512,7 +526,7 @@ export component BottomDock inherits Rectangle {
                             }
                         }
                         if root.traces.length == 0: Text {
-                            text: "No beam to plot: place a laser and turn it on.";
+                            text: root.beams-stale ? "No beam calculated yet." : "No beam to plot: place a laser and turn it on.";
                             color: Theme.text-tertiary;
                             font-size: Theme.font-body;
                             horizontal-alignment: center;

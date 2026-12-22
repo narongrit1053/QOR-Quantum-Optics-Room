@@ -2,10 +2,10 @@
 //! holders and bases fold into the optic they carry (or that carries them); "Show Mounts" lists
 //! every part. Status dots come from the Setup Preflight issues.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lab_app::preflight::Kind;
-use lab_core::{Document, NodeId, Parent, SelectionTarget};
+use lab_core::{AllChildren, NodeId, Parent, SelectionTarget};
 use lab_ui::DockRow;
 
 use crate::app_state::AppState;
@@ -40,64 +40,55 @@ fn is_optic(app: &AppState, id: NodeId) -> bool {
     doc.node(id).and_then(|n| app.catalog.get(&n.part)).is_some_and(|d| !d.optical_ports.is_empty())
 }
 
-/// Every node in tree order (parents before children) below `parent`.
-fn walk(doc: &Document, parent: Parent, out: &mut Vec<NodeId>) {
-    for n in doc.children(parent) {
-        if out.contains(&n.id) {
-            continue; // cycle in unvalidated data
-        }
-        out.push(n.id);
-        walk(doc, Parent::Node(n.id), out);
-    }
-}
-
 /// Which row each node folds into: its nearest optic ancestor, else itself when it is an optic,
 /// else its first optic descendant, else itself.
 pub fn owners(app: &AppState) -> HashMap<NodeId, NodeId> {
+    owners_in(app, &app.session.doc.all_children())
+}
+
+fn owners_in(app: &AppState, children: &AllChildren) -> HashMap<NodeId, NodeId> {
+    app.session.doc.nodes.iter().map(|n| (n.id, owner_of(app, children, n.id))).collect()
+}
+
+fn owner_of(app: &AppState, children: &AllChildren, id: NodeId) -> NodeId {
     let doc = &app.session.doc;
-    let mut out = HashMap::new();
-    for n in &doc.nodes {
-        let mut owner = None;
-        let (mut cur, mut steps) = (n.id, 0);
-        while steps <= doc.nodes.len() {
-            if is_optic(app, cur) {
-                owner = Some(cur);
-                break;
-            }
-            match doc.node(cur).map(|c| c.parent) {
-                Some(Parent::Node(p)) => cur = p,
-                _ => break,
-            }
-            steps += 1;
+    let mut cur = id;
+    for _ in 0..=doc.nodes.len() {
+        if is_optic(app, cur) {
+            return cur;
         }
-        let owner = owner.or_else(|| {
-            let mut below = Vec::new();
-            walk(doc, Parent::Node(n.id), &mut below);
-            below.into_iter().find(|&id| is_optic(app, id))
-        });
-        out.insert(n.id, owner.unwrap_or(n.id));
+        match doc.node(cur).map(|c| c.parent) {
+            Some(Parent::Node(p)) => cur = p,
+            _ => break,
+        }
     }
-    out
+    children.below(Parent::Node(id)).into_iter().find(|&n| is_optic(app, n)).unwrap_or(id)
 }
 
 /// The worst Setup Preflight issue on a part or anything folded into it: the message and
 /// the level (`PROBLEM` or `WARNING`), for the Properties dock chip.
 pub fn issue(app: &AppState, id: NodeId) -> Option<(String, i32)> {
-    let owners = owners(app);
-    let owner = |n: NodeId| owners.get(&n).copied().unwrap_or(n);
+    let children = app.session.doc.all_children();
+    let owner = |n: NodeId| owner_of(app, &children, n);
     let catalog = app.catalog.clone();
     let issues = lab_app::preflight::check_cached(&app.session.doc, &|p| catalog.get(p).cloned(), app.settings.show_beams.then_some(&app.beams), &app.collisions);
+    let row = owner(id);
     issues
         .iter()
-        .filter(|i| !i.kind.is_note() && i.nodes.iter().any(|&n| owner(n) == owner(id)))
+        .filter(|i| !i.kind.is_note() && i.nodes.iter().any(|&n| owner(n) == row))
         .map(|i| (i.kind.label().to_string(), if matches!(i.kind, Kind::Blocked | Kind::Collision | Kind::BackReflection) { PROBLEM } else { WARNING }))
         .min_by_key(|(_, level)| *level)
 }
 
 pub fn rows(app: &AppState) -> Vec<DockRow> {
     let doc = &app.session.doc;
-    let owners = owners(app);
+    let children = doc.all_children();
+    let owners = owners_in(app, &children);
     let owner = |id: NodeId| owners.get(&id).copied().unwrap_or(id);
+    let mut folded: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for (&part, &into) in &owners {
+        folded.entry(into).or_default().push(part);
+    }
 
     let catalog = app.catalog.clone();
     let issues = lab_app::preflight::check_cached(doc, &|id| catalog.get(id).cloned(), app.settings.show_beams.then_some(&app.beams), &app.collisions);
@@ -110,9 +101,9 @@ pub fn rows(app: &AppState) -> Vec<DockRow> {
         }
     }
 
-    let selected: Vec<NodeId> = match app.session.selection {
+    let selected: HashSet<NodeId> = match app.session.selection {
         Some(SelectionTarget::Node(id)) => std::iter::once(id).chain(app.session.extra.iter().copied()).map(owner).collect(),
-        _ => Vec::new(),
+        _ => HashSet::new(),
     };
     let query = app.dock_filter.trim().to_lowercase();
     let node_row = |id: NodeId, depth: i32| -> Option<DockRow> {
@@ -124,7 +115,7 @@ pub fn rows(app: &AppState) -> Vec<DockRow> {
         let def = app.catalog.get(&n.part);
         let kind = def.and_then(|d| d.optical_ports.first()).map(|p| p.kind.as_str());
         let laser = crate::beams::is_laser(app, id);
-        let folded: Vec<NodeId> = owners.iter().filter(|&(_, &o)| o == id).map(|(&k, _)| k).collect();
+        let folded = folded.get(&id).map_or(&[][..], Vec::as_slice);
         Some(DockRow {
             kind: 0,
             id: id.0 as i32,
@@ -142,8 +133,7 @@ pub fn rows(app: &AppState) -> Vec<DockRow> {
 
     let mut out = Vec::new();
     for p in &doc.platforms {
-        let mut ids = Vec::new();
-        walk(doc, Parent::Platform(p.id), &mut ids);
+        let ids = children.below(Parent::Platform(p.id));
         let rows: Vec<DockRow> = ids.into_iter().filter(|&id| listed(id)).filter_map(|id| node_row(id, 1)).collect();
         if query.is_empty() || !rows.is_empty() {
             out.push(DockRow {
@@ -157,8 +147,7 @@ pub fn rows(app: &AppState) -> Vec<DockRow> {
         }
         out.extend(rows);
     }
-    let mut ids = Vec::new();
-    walk(doc, Parent::Room, &mut ids);
+    let ids = children.below(Parent::Room);
     out.extend(ids.into_iter().filter(|&id| listed(id)).filter_map(|id| node_row(id, 0)));
     out
 }
@@ -207,6 +196,24 @@ mod tests {
         assert!(parts > 0 && parts < app.session.doc.nodes.len(), "{parts} rows for {} nodes", app.session.doc.nodes.len());
         app.show_mounts = true;
         assert_eq!(super::rows(&app).iter().filter(|r| r.kind == 0).count(), app.session.doc.nodes.len());
+    }
+
+    /// Every part of a stack is in the row of its optic, and one without an optic in its own.
+    #[test]
+    fn the_parts_of_every_stack_share_the_row_of_its_optic() {
+        let mut app = demo();
+        let doc = lab_viewport::big_room::big_room(&app.catalog, 130);
+        app.session = lab_app::Session::new_clean(doc, None);
+        let owners = owners(&app);
+        let doc = &app.session.doc;
+        assert_eq!(owners.len(), doc.nodes.len());
+        for n in &doc.nodes {
+            let stack = lab_app::multi_select::stack(doc, n.id);
+            let mut parts = stack.extra;
+            parts.insert(0, doc.chain_root(n.id));
+            let optic = parts.iter().copied().find(|&p| is_optic(&app, p));
+            assert_eq!(owners[&n.id], optic.unwrap_or(n.id), "{}", n.name);
+        }
     }
 
     #[test]

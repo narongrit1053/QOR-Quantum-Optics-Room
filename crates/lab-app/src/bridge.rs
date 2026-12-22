@@ -91,6 +91,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 ViewportEvent::RenderFailed(error) => {
                     eprintln!("the 3D view stopped: {error}");
                     ui.set_viewport_failed(true);
+                    crate::agent::beams_impossible(&app.borrow());
                 }
                 ViewportEvent::SelectionChanged(target) => {
                     if matches!(iter.peek(), Some(ViewportEvent::ContextMenu { target: mt, .. }) if *mt == target) {
@@ -150,6 +151,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 }
                 ViewportEvent::Collisions(pairs) => {
                     app.borrow_mut().collisions = pairs.clone();
+                    controller::refresh_problems(&ui, &app.borrow(), &models);
                     if let Some(&(a, b)) = pairs.first() {
                         let state = app.borrow();
                         let name = |id| {
@@ -165,25 +167,18 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                         controller::show_toast(&ui, &state, &msg, false);
                     }
                 }
-                ViewportEvent::BeamsTraced { blocking_current, full_ms, trace } => {
-                    ui.set_beams_stale(!blocking_current);
-                    if let Some(trace) = trace {
-                        let mut state = app.borrow_mut();
-                        state.beams_full = Some(((state.doc_token, state.session.history.state_id()), trace));
-                        crate::beams::retrace(&mut state);
+                ViewportEvent::BeamsTraced { key, asked, lasers, trace, ms } => {
+                    eprintln!("beams: {} lasers calculated in {ms:.1} ms", lasers.len());
+                    let ours = crate::beams::calculated(&mut app.borrow_mut(), key, &lasers, &trace);
+                    if ours {
+                        let requested = std::mem::take(&mut app.borrow_mut().beams_recalc_requested);
+                        let state = app.borrow();
                         controller::refresh_all(&ui, &state, &models);
-                    }
-                    if let Some(ms) = full_ms {
-                        eprintln!("beams: full trace {ms:.1} ms");
-                        let requested = {
-                            let mut state = app.borrow_mut();
-                            std::mem::take(&mut state.beams_recalc_requested)
-                        };
                         if requested {
-                            let state = app.borrow();
                             controller::show_toast(&ui, &state, &format!("Beams recalculated ({ms:.0} ms)"), false);
                         }
                     }
+                    crate::agent::beams_calculated(&app.borrow(), key, asked.as_deref(), &lasers);
                 }
             }
         }

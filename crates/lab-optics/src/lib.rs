@@ -7,6 +7,7 @@
 pub mod coupling;
 pub mod pol;
 
+use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::{DAffine3, DQuat, DVec3};
@@ -160,6 +161,8 @@ pub struct Segment {
     pub frame_x: DVec3,
     /// Optical path from the source to `start`.
     pub path_start: f64,
+    /// The laser's wavelength when this was traced.
+    pub wavelength_nm: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -168,6 +171,17 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// Takes the beams of `lasers` from `new`, each in the place its old ones had (a laser without
+    /// old beams goes last). The segments of every other laser stay as they are, and each laser's
+    /// segments stay together in trace order, which `chain_to` relies on.
+    pub fn replace(&mut self, lasers: &[NodeId], new: &Trace) {
+        for &laser in lasers {
+            let at = self.segments.iter().position(|s| s.source == laser).unwrap_or(self.segments.len());
+            self.segments.retain(|s| s.source != laser);
+            self.segments.splice(at..at, new.segments.iter().filter(|s| s.source == laser).cloned());
+        }
+    }
+
     /// 1/e² radius where the beam first hits `node`.
     pub fn radius_at(&self, node: NodeId) -> Option<f64> {
         self.segments.iter().find(|s| s.hit.as_ref().is_some_and(|(n, _)| *n == node)).map(|s| s.w_end)
@@ -191,7 +205,7 @@ impl Trace {
         let mut out: Vec<Clip> = Vec::new();
         for s in &self.segments {
             let Some((node, name)) = &s.hit else { continue };
-            let Some(p) = ports.iter().find(|p| p.node == *node && p.port == *name) else { continue };
+            let Some(p) = find_port(ports, *node, name) else { continue };
             let (d, a) = (2.0 * s.w_end, 2.0 * p.radius);
             if matches!(p.kind, PortKind::Source | PortKind::Stop) || d <= CLIP_FRACTION * a {
                 continue;
@@ -389,6 +403,7 @@ pub fn trace_with(
                 lm2: ray.beam.lm2,
                 frame_x: ray.frame_x,
                 path_start: ray.path_start,
+                wavelength_nm: ray.wavelength_nm,
             });
             let Some((i, _)) = hit else { continue };
             let p = &ports[i];
@@ -484,6 +499,14 @@ pub fn trace_with(
     Trace { segments }
 }
 
+/// The port `name` of part `node`. The ports come from [`scene`] in the order of the parts, which is
+/// that of their ids, so halving the list finds it; in another order every port is looked at.
+pub fn find_port<'a>(ports: &'a [Port], node: NodeId, name: &str) -> Option<&'a Port> {
+    let from = ports.partition_point(|p| p.node < node);
+    let own = ports[from..].iter().take_while(|p| p.node == node).find(|p| p.port == name);
+    own.or_else(|| ports.iter().find(|p| p.node == node && p.port == name))
+}
+
 /// Nearest port plane the ray crosses inside the port's radius: (port index, distance).
 fn nearest_hit(ray: &Ray, ports: &[Port]) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64)> = None;
@@ -537,11 +560,14 @@ pub fn fiber_mfd_mm(node: &lab_core::Node, def: &PartDef) -> f64 {
 /// Sources and ports of every node, in world space. `part` looks a catalog def up by id.
 pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Source>, Vec<Port>) {
     let (mut sources, mut ports) = (Vec::new(), Vec::new());
+    // A room has many copies of few parts: each is looked up (and copied) once.
+    let mut defs: HashMap<&str, Option<PartDef>> = HashMap::new();
     for node in &doc.nodes {
         if !matches!(node.shape, Shape::Part) {
             continue;
         }
-        let Some(def) = part(&node.part).filter(|d| !d.optical_ports.is_empty()) else { continue };
+        let def = defs.entry(&node.part).or_insert_with(|| part(&node.part).filter(|d| !d.optical_ports.is_empty()));
+        let Some(def) = def else { continue };
         let Some(pose) = world_pose(doc, node.id) else { continue };
         // A node's own `focal_length_mm` (negative allowed, never 0) wins over the part's.
         let usable = |f: &f64| f.is_finite() && *f != 0.0;
@@ -550,7 +576,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
             .or_else(|| def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()).filter(usable));
         let beam_on = !matches!(node.params.get("beam_on"), Some(ParamValue::Flag(false)));
         for op in &def.optical_ports {
-            let kind = PortKind::of(&op.kind, &def);
+            let kind = PortKind::of(&op.kind, def);
             let origin = pose.transform_point3(op.frame.origin);
             let normal = pose.transform_vector3(op.frame.z).normalize_or_zero();
             if kind == PortKind::Source && beam_on {
@@ -593,7 +619,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
                 link: (op.kind == "fiber")
                     .then(|| param(node, "linked_to"))
                     .flatten()
-                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, &def) / 2.0)),
+                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, def) / 2.0)),
                 frame_x: pose.transform_vector3(op.frame.x),
             });
         }
@@ -603,17 +629,23 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
 
 /// [`scene`] + [`trace`].
 pub fn trace_document(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> Trace {
-    trace_document_with(doc, part, &|_, _, _, _| None)
+    let (sources, ports) = scene(doc, part);
+    trace(&sources, &ports)
 }
 
-/// [`scene`] + [`trace_with`].
-pub fn trace_document_with(
+/// [`scene`] + [`trace_with`], for every laser or `only` some: the lasers traced (those that are
+/// on) and their beams.
+pub fn trace_lasers(
     doc: &Document,
     part: &dyn Fn(&str) -> Option<PartDef>,
+    only: Option<&[NodeId]>,
     block: &BlockFn,
-) -> Trace {
-    let (sources, ports) = scene(doc, part);
-    trace_with(&sources, &ports, block)
+) -> (Vec<NodeId>, Trace) {
+    let (mut sources, ports) = scene(doc, part);
+    sources.retain(|s| only.is_none_or(|ids| ids.contains(&s.node)));
+    let mut lasers: Vec<NodeId> = sources.iter().map(|s| s.node).collect();
+    lasers.dedup();
+    (lasers, trace_with(&sources, &ports, block))
 }
 
 #[cfg(test)]
@@ -674,6 +706,23 @@ mod tests {
         assert_eq!(b.hit, None);
         assert!((b.end - b.start).length() - MAX_SEGMENT_LENGTH < 1e-9);
         assert_eq!(t.radius_at(NodeId(2)), Some(a.w_end));
+    }
+
+    /// Two lasers side by side: tracing one again takes only its beams, in its place and order.
+    #[test]
+    fn replacing_one_laser_leaves_the_others_and_the_order() {
+        let other = Source { node: NodeId(9), origin: DVec3::new(500.0, 0.0, 0.0), ..source() };
+        let m = |y: f64| port(2, PortKind::Mirror, DVec3::new(0.0, y, 0.0), DVec3::new(1.0, -1.0, 0.0));
+        let mut t = trace(&[source(), other.clone()], &[m(200.0)]);
+        let before = t.clone();
+        t.replace(&[NodeId(1)], &trace(&[source()], &[m(300.0)]));
+        assert_eq!(t.segments.iter().map(|s| s.source.0).collect::<Vec<_>>(), [1, 1, 9]);
+        assert_eq!(t.segments[2], before.segments[2]);
+        assert_eq!(t.segments[0].end.y, 300.0);
+        assert_eq!(t.chain_to(1), [0, 1]);
+        // A new laser goes last; one that no longer emits anything loses its beams.
+        t.replace(&[NodeId(5), NodeId(1)], &trace(&[Source { node: NodeId(5), ..other }], &[]));
+        assert_eq!(t.segments.iter().map(|s| s.source.0).collect::<Vec<_>>(), [9, 5]);
     }
 
     #[test]

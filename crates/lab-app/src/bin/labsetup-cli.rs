@@ -65,7 +65,7 @@ enum Live {
 
 /// Keys whose protocol type is a string: never turned into numbers (`--name 5` is "5").
 const STRING_KEYS: &[&str] =
-    &["part", "id", "name", "text", "search", "hole", "holder", "post", "mount", "base", "optic", "conn", "parent_conn", "path"];
+    &["part", "id", "name", "text", "search", "hole", "holder", "post", "mount", "base", "optic", "conn", "parent_conn", "path", "symbol"];
 
 /// String keys stay text (a `hole` may still be a `[col,row]` array), `flip`, `lock_rotation`, `on`, `all`, `stack`, `clear` and `overlay` take
 /// true/false, anything else goes out as JSON if it is a number, array or object, else as a string

@@ -1,12 +1,15 @@
-//! Laser beams in the app (M6-PLAN B): the document is re-traced with `lab_optics` on every
-//! refresh (the viewport traces its own copy) and the inspector shows the beam at the selection.
+//! Laser beams in the app (M6-PLAN B): the last calculated beams ([`BeamStore`]), which every view
+//! and panel shows until the next calculation, and the inspector's beam at the selection.
+
+use std::collections::BTreeSet;
 
 use lab_app::{EditError, EditFieldData, EditOutcome};
 use lab_core::part::ParamValue;
 use lab_core::units::format_length_with_unit;
-use lab_core::{Command, NodeId, SelectionTarget};
-use lab_optics::{PortKind, Trace};
+use lab_core::{Command, Document, Node, NodeId, Platform, SelectionTarget};
+use lab_optics::{PortKind, Segment, Trace};
 use lab_ui::AppWindow;
+use lab_viewport::{BeamKey, ViewportRequest};
 
 use crate::app_state::AppState;
 use crate::ui_models::{self, UiModels};
@@ -68,29 +71,244 @@ fn params_of(app: &AppState, id: NodeId) -> &'static [Param] {
     }
 }
 
-pub fn retrace(app: &mut AppState) {
-    let key = (app.doc_token, app.session.history.state_id());
-    if let Some((k, full)) = &app.beams_full {
-        if *k == key {
-            app.beams = full.clone();
-            return;
-        }
-        app.beams_full = None;
-    }
-    let catalog = app.catalog.clone();
-    app.beams = lab_optics::trace_document(&app.session.doc, &|id| catalog.get(id).cloned());
+/// The last calculated beams. Edits never change them: they stay as they were until the user (or an
+/// agent) recalculates, and an edit only takes the "up to date" mark from every laser.
+#[derive(Default)]
+pub struct BeamStore {
+    /// The last mesh-blocked result of each laser, also of those now off or deleted.
+    stored: Trace,
+    /// Lasers whose stored result was made for the scene as it is now.
+    current: BTreeSet<NodeId>,
+    /// Counts the edits that can change a beam, so a result knows which scene it was made for.
+    scene: u64,
+    /// The key of the last calculation asked for, until its result is in.
+    running: Option<BeamKey>,
+    /// This project's beams were asked for at least once.
+    asked: bool,
 }
 
-/// A pins-only change leaves the beams as drawn: the mesh-blocked trace made for state `before`
-/// stays valid for the new state.
-pub fn keep_full_trace(app: &mut AppState, before: (u64, u64), changes: &lab_core::ChangeSet) {
-    let now = (app.doc_token, app.session.history.state_id());
-    if let Some((k, _)) = &mut app.beams_full
-        && changes.only_pins()
-        && *k == before
-    {
-        *k = now;
+impl BeamStore {
+    pub fn running(&self) -> bool {
+        self.running.is_some()
     }
+}
+
+fn beam_key(app: &AppState) -> BeamKey {
+    (app.doc_token, app.beam_store.scene)
+}
+
+/// Lasers that are switched on, in document order.
+pub fn lasers_on(app: &AppState) -> Vec<NodeId> {
+    app.session.doc.nodes.iter().filter(|n| is_laser(app, n.id) && is_on(app, n.id)).map(|n| n.id).collect()
+}
+
+/// Brings `app.beams` (what every view and panel shows) and `app.beams_stale` in line with the
+/// stored result: the beams of lasers that exist and are on. Tells the 3D view when they changed.
+fn show(app: &mut AppState) {
+    let on = lasers_on(app);
+    let segments = app.beam_store.stored.segments.iter().filter(|s| on.contains(&s.source)).cloned().collect();
+    let beams = Trace { segments };
+    let stale: Vec<NodeId> = on.into_iter().filter(|id| !app.beam_store.current.contains(id)).collect();
+    if app.beams != beams || app.beams_stale != stale {
+        app.beams = beams;
+        app.beams_stale = stale;
+        app.send(ViewportRequest::ShowBeams { trace: app.beams.clone(), stale: app.beams_stale.clone() });
+    }
+}
+
+/// Every laser is out of date: a part may have entered any beam.
+pub fn mark_out_of_date(app: &mut AppState) {
+    app.beam_store.scene += 1;
+    app.beam_store.current.clear();
+    show(app);
+}
+
+/// After an edit, undo or redo of the document that was `old`. `new_ids`: the edit gives new parts
+/// ids of its own, so a laser with an id that was used before starts without a beam.
+pub fn edited(app: &mut AppState, old: &Document, new_ids: bool) {
+    if same_scene(old, &app.session.doc) {
+        return;
+    }
+    if new_ids {
+        let doc = &app.session.doc;
+        app.beam_store.stored.segments.retain(|s| old.node(s.source).is_some() || doc.node(s.source).is_none());
+    }
+    mark_out_of_date(app);
+}
+
+/// Whether the beams are the same in both: names, notes, locks, colours, pins, the room and the 2D
+/// diagram (its settings, a part's symbol) do not touch a beam.
+fn same_scene(old: &Document, new: &Document) -> bool {
+    let node = |o: &Node, n: &Node| {
+        o == n || {
+            let mut o = o.clone();
+            (o.name, o.note, o.symbol_2d) = (n.name.clone(), n.note.clone(), n.symbol_2d.clone());
+            (o.locked, o.select_lock, o.pickable, o.finish) = (n.locked, n.select_lock, n.pickable, n.finish.clone());
+            o == *n
+        }
+    };
+    let platform = |o: &Platform, n: &Platform| {
+        o == n || {
+            let mut o = o.clone();
+            (o.name, o.select_lock, o.hole_grid) = (n.name.clone(), n.select_lock, n.hole_grid.clone());
+            o == *n
+        }
+    };
+    old.nodes.len() == new.nodes.len()
+        && old.platforms.len() == new.platforms.len()
+        && old.nodes.iter().zip(&new.nodes).all(|(o, n)| node(o, n))
+        && old.platforms.iter().zip(&new.platforms).all(|(o, n)| platform(o, n))
+}
+
+/// Asks the 3D view to calculate every laser (`None`) or only these. The result arrives in
+/// [`calculated`] with the returned key, or a newer one when requests were joined.
+pub fn recalculate(app: &mut AppState, lasers: Option<Vec<NodeId>>) -> BeamKey {
+    let key = beam_key(app);
+    app.beam_store.asked = true;
+    app.beam_store.running = Some(key);
+    app.send(ViewportRequest::RecalculateBeams { lasers, key });
+    key
+}
+
+/// Calculates a project's beams the first time something shows them.
+pub fn first_calculation(app: &mut AppState) {
+    if !app.beam_store.asked {
+        recalculate(app, None);
+    }
+}
+
+/// Another project was opened (`doc_token` is its own): nothing of the old beams stays.
+pub fn opened(app: &mut AppState) {
+    app.beam_store = BeamStore { scene: app.beam_store.scene, ..Default::default() };
+    show(app);
+    if app.settings.show_beams {
+        first_calculation(app);
+    }
+}
+
+/// `ViewportEvent::BeamsTraced`: keeps the beams of `lasers`. They are up to date only when nothing
+/// was edited since the calculation was asked for. False: it belongs to a project no longer open.
+pub fn calculated(app: &mut AppState, key: BeamKey, lasers: &[NodeId], trace: &Trace) -> bool {
+    if key.0 != app.doc_token {
+        return false;
+    }
+    if app.beam_store.running == Some(key) {
+        app.beam_store.running = None;
+    }
+    app.beam_store.stored.replace(lasers, trace);
+    if key == beam_key(app) {
+        app.beam_store.current.extend(lasers);
+    }
+    show(app);
+    true
+}
+
+/// "" while every beam is up to date, else the label over the 3D view and the diagram.
+pub fn note(app: &AppState) -> String {
+    let (stale, all) = (&app.beams_stale, lasers_on(app).len());
+    match stale[..] {
+        [] => String::new(),
+        _ if app.beam_store.running() => "Calculating beams…".into(),
+        [one] if all > 1 => format!("Beams out of date: {}", app.session.doc.node(one).map_or("a laser", |n| n.name.as_str())),
+        _ if stale.len() < all => format!("Beams out of date: {} of {all} lasers", stale.len()),
+        _ => "Beams out of date".into(),
+    }
+}
+
+/// The lasers "Recalculate path" can start from: the one of the path picked in the open Beam
+/// profile, else those through the selected part or its stack, else the one of the path the
+/// open Beam profile shows. A frozen beam keeps its laser, so this also works when every mirror has
+/// moved away.
+pub fn path_lasers(ui: &AppWindow, app: &AppState) -> Vec<NodeId> {
+    let profile = ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE;
+    if let Some(laser) = profile.then(|| crate::profile_panel::picked_laser(app)).flatten() {
+        return vec![laser];
+    }
+    let mut lasers = match app.session.selection {
+        Some(SelectionTarget::Node(id)) => lasers_through_stack(app, id),
+        _ => Vec::new(),
+    };
+    if lasers.is_empty() && profile {
+        lasers.extend(crate::profile_panel::shown_laser(app));
+    }
+    lasers
+}
+
+/// The lasers through part `id`; for a base, post or mount without a beam of its own, those through
+/// the parts it stands together with.
+pub fn lasers_through_stack(app: &AppState, id: NodeId) -> Vec<NodeId> {
+    let own = lasers_through(app, id);
+    if !own.is_empty() {
+        return own;
+    }
+    let (doc, mut out) = (&app.session.doc, Vec::new());
+    let base = doc.chain_root(id);
+    for part in std::iter::once(base).chain(doc.descendants(base)) {
+        for laser in lasers_through(app, part) {
+            if !out.contains(&laser) {
+                out.push(laser);
+            }
+        }
+    }
+    out
+}
+
+/// The lasers whose shown beam ends on (or comes from) part `id`.
+pub fn lasers_through(app: &AppState, id: NodeId) -> Vec<NodeId> {
+    let on = |s: &Segment| s.source == id || s.blocked == Some(id) || s.hit.as_ref().is_some_and(|h| h.0 == id);
+    let mut out: Vec<NodeId> = Vec::new();
+    for s in app.beams.segments.iter().filter(|s| on(s)) {
+        if !out.contains(&s.source) {
+            out.push(s.source);
+        }
+    }
+    if out.is_empty() && is_laser(app, id) && is_on(app, id) {
+        out.push(id);
+    }
+    out
+}
+
+/// The out-of-date label and what "Recalculate path" offers.
+pub fn fill_recalculate(ui: &AppWindow, app: &AppState) {
+    ui.set_beams_stale(!app.beams_stale.is_empty());
+    ui.set_beams_note(note(app).into());
+    ui.set_beams_calculating(!app.beams_stale.is_empty() && app.beam_store.running());
+    let lasers = path_lasers(ui, app);
+    let name = |id: NodeId| app.session.doc.node(id).map_or_else(|| "laser".to_string(), |n| n.name.clone());
+    ui.set_recalc_path_enabled(!lasers.is_empty());
+    ui.set_recalc_path_tip(
+        match lasers[..] {
+            [] => "Recalculate path: select a part the beam reaches, or select the laser and use Calculate this laser".to_string(),
+            [one] => format!("Recalculate path: every beam of {}", name(one)),
+            _ => format!("Recalculate path: {} lasers pass through this part", lasers.len()),
+        }
+        .into(),
+    );
+    let mut rows = Vec::new();
+    if lasers.len() > 1 {
+        let row = |id: String, label: String| lab_ui::PresetRow { id: id.into(), group: "Lasers through this part".into(), label: label.into(), hint: "".into() };
+        rows.push(row("path".into(), format!("All {}", lasers.len())));
+        rows.extend(lasers.iter().map(|l| row(l.0.to_string(), name(*l))));
+    }
+    ui.set_recalc_path_lasers(slint::ModelRc::new(slint::VecModel::from(rows)));
+}
+
+/// `beam.recalc.<what>`: `path` (the selected part's or picked path's lasers), `laser` (the selected
+/// one) or a laser's id. The error says why there is nothing to calculate.
+pub fn recalculate_action(ui: &AppWindow, app: &mut AppState, what: &str) -> Result<(), &'static str> {
+    let lasers = match (what, app.session.selection) {
+        ("path", _) => path_lasers(ui, app),
+        ("laser", Some(SelectionTarget::Node(id))) => vec![id],
+        (id, _) => id.parse().map(NodeId).into_iter().collect(),
+    };
+    let lasers: Vec<NodeId> = lasers.into_iter().filter(|&id| is_laser(app, id) && is_on(app, id)).collect();
+    if lasers.is_empty() {
+        return Err(if what == "path" { "No beam reaches the selected part. Select its laser and use Calculate this laser." } else { "Select a laser that is switched on." });
+    }
+    app.beams_recalc_requested = true;
+    recalculate(app, Some(lasers));
+    fill_recalculate(ui, app);
+    Ok(())
 }
 
 /// The Beam section for node `id`: hidden for parts without optical ports.
@@ -126,7 +344,10 @@ pub fn fill(ui: &AppWindow, app: &AppState, models: &UiModels, id: NodeId) {
         None => String::new(),
         Some(p) if p.is_empty() => String::new(),
         _ if laser => String::new(),
-        _ => describe(&app.beams, id, app),
+        _ => {
+            let old = lasers_through(app, id).iter().any(|l| app.beams_stale.contains(l));
+            format!("{}{}", if old { "Out of date: from the last calculation.\n" } else { "" }, describe(&app.beams, id, app))
+        }
     };
     ui.set_beam_text(text.into());
 }
@@ -299,6 +520,15 @@ fn command(id: NodeId, params: lab_core::part::Params, label: &str) -> EditOutco
     EditOutcome::Command { command: Command::SetParams { id, params }, label: label.into(), select: None, fixes: Vec::new() }
 }
 
+/// Tests have no 3D view: the calculation at once, without mesh blocking.
+#[cfg(test)]
+pub fn calculate_now(app: &mut AppState, only: Option<&[NodeId]>) {
+    let catalog = app.catalog.clone();
+    let (lasers, trace) = lab_optics::trace_lasers(&app.session.doc, &|id| catalog.get(id).cloned(), only, &|_, _, _, _| None);
+    let key = beam_key(app);
+    assert!(calculated(app, key, &lasers, &trace));
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -325,7 +555,7 @@ mod tests {
 
     fn app_with(doc: Document) -> crate::app_state::AppState {
         let mut app = new_app(doc);
-        super::retrace(&mut app);
+        super::calculate_now(&mut app, None);
         app
     }
 
@@ -339,18 +569,201 @@ mod tests {
         assert!(d1.contains("50 % power"), "{d1}");
     }
 
-    #[test]
-    fn retrace_keeps_the_viewport_trace_until_the_document_changes() {
+    /// The demo with a second laser beside it: (app, first laser, second laser).
+    fn two_lasers() -> (crate::app_state::AppState, NodeId, NodeId) {
         let mut app = app_with(lab_core::sample::demo_document());
-        let key = (app.doc_token, app.session.history.state_id());
-        let mut full = app.beams.clone();
-        full.segments.truncate(1);
-        app.beams_full = Some((key, full.clone()));
-        super::retrace(&mut app);
-        assert_eq!(app.beams, full);
-        app.beams_full = Some(((key.0, key.1 + 1), full));
-        super::retrace(&mut app);
-        assert!(app.beams.segments.len() > 1 && app.beams_full.is_none());
+        let first = super::lasers_on(&app)[0];
+        let mut twin = app.session.doc.node(first).unwrap().clone();
+        twin.id = NodeId(app.session.doc.next_free_id());
+        twin.name = "Laser 2".into();
+        twin.position.z += 60.0;
+        let second = twin.id;
+        edit(&mut app, Command::AddNode { node: twin, index: None });
+        (app, first, second)
+    }
+
+    /// An edit as `controller::execute` makes it.
+    fn edit(app: &mut crate::app_state::AppState, command: Command) {
+        let old = app.session.doc.clone();
+        app.session.execute(command, None).unwrap();
+        super::edited(app, &old, true);
+    }
+
+    fn undo(app: &mut crate::app_state::AppState) {
+        let old = app.session.doc.clone();
+        app.session.undo().unwrap().unwrap();
+        super::edited(app, &old, false);
+    }
+
+    fn slide(app: &mut crate::app_state::AppState, id: NodeId, by: f64) {
+        let n = app.session.doc.node(id).unwrap();
+        let (position, rotation) = (n.position + DVec3::new(by, by, 0.0), n.rotation);
+        edit(app, Command::SetPlacement { id, position, rotation });
+    }
+
+    fn switch(app: &mut crate::app_state::AppState, id: NodeId) {
+        app.session.selection = Some(lab_core::SelectionTarget::Node(id));
+        let Ok(lab_app::EditOutcome::Command { command, .. }) = super::toggle(app) else { panic!() };
+        edit(app, command);
+    }
+
+    fn of(app: &crate::app_state::AppState, laser: NodeId) -> Vec<lab_optics::Segment> {
+        app.beams.segments.iter().filter(|s| s.source == laser).cloned().collect()
+    }
+
+    fn mirrors(app: &crate::app_state::AppState) -> Vec<NodeId> {
+        app.session.doc.nodes.iter().map(|n| n.id).filter(|&id| super::is_mirror(app, id)).collect()
+    }
+
+    #[test]
+    fn a_move_freezes_the_beams_and_pins_and_symbols_leave_them_up_to_date() {
+        let (mut app, first, second) = two_lasers();
+        super::calculate_now(&mut app, None);
+        assert!(app.beams_stale.is_empty() && super::note(&app).is_empty());
+        let before = app.beams.clone();
+        let m1 = mirrors(&app)[0];
+        let export = lab_core::model::SvgExport { symbols: true, holes: true, ..Default::default() };
+        let pin = lab_core::model::BeamPin { name: "p".into(), at: before.segments[0].end };
+        for command in [
+            Command::SetSymbol2d { id: m1, symbol: Some("none".into()) },
+            Command::SetSvgExport(Box::new(export)),
+            Command::SetBeamPins(vec![pin]),
+            Command::Rename { id: m1, name: "Mirror".into() },
+        ] {
+            edit(&mut app, command);
+            assert!(app.beams_stale.is_empty());
+        }
+        slide(&mut app, m1, 40.0);
+        assert_eq!(app.beams, before, "the drawn beams stay");
+        assert_eq!(app.beams_stale, [first, second]);
+        assert_eq!(super::note(&app), "Beams out of date");
+        undo(&mut app);
+        assert_eq!((&app.beams, app.beams_stale.len()), (&before, 2), "undo does not calculate either");
+    }
+
+    #[test]
+    fn recalculating_one_laser_leaves_the_other_as_it_was() {
+        let (mut app, first, second) = two_lasers();
+        assert!(of(&app, second).is_empty(), "a new laser has no beam until it is calculated");
+        assert!(app.beams_stale.contains(&second));
+        super::calculate_now(&mut app, None);
+        let (old_first, old_second) = (of(&app, first), of(&app, second));
+        // Every mirror goes: the frozen path still leads back to its laser.
+        let m1 = mirrors(&app)[0];
+        for m in mirrors(&app) {
+            slide(&mut app, m, 3000.0);
+        }
+        assert_eq!(super::lasers_through(&app, m1), [first]);
+        super::calculate_now(&mut app, Some(&[first]));
+        assert_ne!(of(&app, first), old_first);
+        assert_eq!(of(&app, second), old_second);
+        assert_eq!(app.beams_stale, [second]);
+        assert_eq!(super::note(&app), "Beams out of date: Laser 2");
+        // Together, and in trace order: every beam piece still finds the one before it.
+        let split = app.beams.segments.iter().position(|s| s.source == second).unwrap();
+        assert!(app.beams.segments[..split].iter().all(|s| s.source == first) && app.beams.segments[split..].iter().all(|s| s.source == second));
+        assert!(super::lasers_through(&app, m1).is_empty(), "no beam reaches it now");
+        super::calculate_now(&mut app, Some(&[second]));
+        assert!(app.beams_stale.is_empty());
+    }
+
+    /// People move the base, not the glass: a part without a beam stands for its stack.
+    #[test]
+    fn a_base_or_mount_leads_to_the_lasers_of_its_stack() {
+        let mut app = new_app(lab_core::sample::demo_document());
+        let m1 = mirrors(&app)[0];
+        let base = app.session.doc.nodes.iter().find(|n| n.name == "M1 · base").unwrap().id;
+        let mount = app.session.doc.nodes.iter().find(|n| n.name == "M1 · mount").unwrap().id;
+        for (part, on) in [(mount, base), (m1, mount)] {
+            app.session.doc.node_mut(part).unwrap().parent = Parent::Node(on);
+        }
+        // Placed as before, now measured from the part below.
+        let at = |app: &crate::app_state::AppState, id| app.session.doc.node(id).map(|n| (n.position, n.rotation)).unwrap();
+        for (part, on) in [(m1, mount), (mount, base)] {
+            let ((p, r), (p0, r0)) = (at(&app, part), at(&app, on));
+            let n = app.session.doc.node_mut(part).unwrap();
+            (n.position, n.rotation) = (r0.inverse() * (p - p0), r0.inverse() * r);
+        }
+        super::calculate_now(&mut app, None);
+        let laser = super::lasers_on(&app)[0];
+        assert_eq!(super::lasers_through(&app, m1), [laser]);
+        for part in [base, mount, m1] {
+            assert_eq!(super::lasers_through_stack(&app, part), [laser]);
+        }
+        assert!(super::lasers_through(&app, base).is_empty());
+        let alone = app.session.doc.nodes.iter().find(|n| n.name == "M2 · base").unwrap().id;
+        assert!(super::lasers_through_stack(&app, alone).is_empty(), "nothing on this one");
+    }
+
+    #[test]
+    fn a_laser_switched_off_or_deleted_hides_its_frozen_beam_and_gets_it_back() {
+        let (mut app, first, second) = two_lasers();
+        super::calculate_now(&mut app, None);
+        let (all, beam) = (app.beams.clone(), of(&app, second));
+        switch(&mut app, second);
+        assert!(of(&app, second).is_empty() && !of(&app, first).is_empty());
+        assert_eq!(app.beams_stale, [first], "a laser that is off is not out of date");
+        // Calculating the rest does not lose it.
+        super::calculate_now(&mut app, None);
+        switch(&mut app, second);
+        assert_eq!(of(&app, second), beam);
+        assert_eq!(app.beams_stale, [first, second]);
+        edit(&mut app, Command::RemoveNodes(vec![second]));
+        assert!(of(&app, second).is_empty());
+        undo(&mut app);
+        assert_eq!(app.beams, all);
+        assert!(app.beams_stale.contains(&second));
+        // A different laser that gets a used id starts without a beam.
+        let mut other = app.session.doc.node(second).unwrap().clone();
+        edit(&mut app, Command::RemoveNodes(vec![second]));
+        other.name = "Laser 3".into();
+        edit(&mut app, Command::AddNode { node: other, index: None });
+        assert!(of(&app, second).is_empty());
+    }
+
+    #[test]
+    fn a_result_older_than_the_last_edit_is_shown_but_stays_out_of_date() {
+        let mut app = app_with(lab_core::sample::demo_document());
+        let (first, m1) = (super::lasers_on(&app)[0], mirrors(&app)[0]);
+        let mut result = app.beams.clone();
+        result.segments.truncate(1);
+        super::recalculate(&mut app, None);
+        let asked = super::beam_key(&app);
+        slide(&mut app, m1, 40.0);
+        assert_eq!(super::note(&app), "Calculating beams…");
+        assert!(super::calculated(&mut app, asked, &[first], &result));
+        assert_eq!((&app.beams, &app.beams_stale[..]), (&result, &[first][..]));
+        assert_eq!(super::note(&app), "Beams out of date");
+        // Of a project that is no longer open: dropped.
+        let old = super::beam_key(&app);
+        app.doc_token += 1;
+        super::opened(&mut app);
+        assert!(!super::calculated(&mut app, old, &[first], &result));
+        assert!(app.beams.segments.is_empty());
+    }
+
+    /// The viewport calculates on opening, on a request and never on an edit or a visibility change.
+    #[test]
+    fn only_opening_and_asking_send_a_calculation() {
+        use lab_viewport::ViewportRequest as R;
+        let mut app = app_with(lab_core::sample::demo_document());
+        let (tx, rx) = async_channel::unbounded();
+        app.requests = Some(tx);
+        let sent = || std::iter::from_fn(|| rx.try_recv().ok()).map(|r| matches!(r, R::RecalculateBeams { .. })).filter(|r| *r).count();
+        app.settings.show_beams = false;
+        super::opened(&mut app);
+        assert_eq!(sent(), 0, "hidden: calculated when first shown");
+        super::first_calculation(&mut app);
+        super::first_calculation(&mut app);
+        assert_eq!(sent(), 1);
+        let m1 = mirrors(&app)[0];
+        slide(&mut app, m1, 40.0);
+        super::first_calculation(&mut app);
+        assert_eq!(sent(), 0);
+        app.settings.show_beams = true;
+        app.doc_token += 1;
+        super::opened(&mut app);
+        assert_eq!(sent(), 1);
     }
 
     #[test]
@@ -369,6 +782,7 @@ mod tests {
             source: NodeId(1), start: DVec3::ZERO, end: DVec3::X * 100.0, w_start: 0.5, w_end: 0.5, waist: None,
             hit: Some((hit, "p".into())), blocked: None, depth: 0, field: Field { re: DVec3::Y, im: DVec3::ZERO }, power: 1.0, q_start: (0.0, 1.0), lm2: 1e-3,
             frame_x: DVec3::X,
+            wavelength_nm: 780.0,
             path_start: 0.0,
         };
         let mut app = new_app(Document::new("x"));

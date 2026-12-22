@@ -5,13 +5,6 @@ use lab_core::part::PartDef;
 use lab_core::{Document, NodeId};
 use lab_optics::{PROBE_TOL_MM, Trace};
 
-pub fn wavelength_nm(doc: &Document, trace: &Trace, i: usize) -> f64 {
-    doc.node(trace.segments[i].source)
-        .and_then(|n| n.params.get("beam_wavelength_nm"))
-        .and_then(lab_core::part::ParamValue::as_f64)
-        .unwrap_or(780.0)
-}
-
 /// One line per pass that ends on a fiber port of `node`: the coupling into the fiber mode and the
 /// focal length of the lens upstream that would match best. Empty for any other node.
 pub fn coupling_lines(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, trace: &Trace, node: NodeId) -> Vec<String> {
@@ -25,7 +18,7 @@ pub fn coupling_lines(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, tr
         .enumerate()
         .filter(|(_, s)| s.hit.as_ref().is_some_and(|(h, _)| *h == node))
         .map(|(i, _)| {
-            let lambda = wavelength_nm(doc, trace, i);
+            let lambda = trace.segments[i].wavelength_nm;
             let now = trace.coupling(i, lambda, mfd);
             let mut line = format!("Coupling {:.0} % into a {mfd:.2} mm fiber mode", now * 100.0);
             if let Some(m) = trace.best_lens(i, &ports, lambda, mfd) {
@@ -44,7 +37,7 @@ pub fn best_coupling(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>, tra
         let Some((node, _)) = &s.hit else { continue };
         let Some(n) = doc.node(*node) else { continue };
         let Some(def) = part(&n.part).filter(|d| d.optical_ports.iter().any(|p| p.kind == "fiber")) else { continue };
-        let c = trace.coupling(i, wavelength_nm(doc, trace, i), lab_optics::fiber_mfd_mm(n, &def));
+        let c = trace.coupling(i, trace.segments[i].wavelength_nm, lab_optics::fiber_mfd_mm(n, &def));
         best = Some(best.map_or(c, |b| b.max(c)));
     }
     best

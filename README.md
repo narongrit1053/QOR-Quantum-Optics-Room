@@ -50,10 +50,10 @@ Made at the [**qSIM Laboratory**](https://qsim.science.cmu.ac.th/index.html) (Qu
 ### Highlights
 
 - 🧭 **3D layout and top view** of tables, platforms, room walls and zones.
-- 🔦 **Beam tracing** with a Beam profile dock, Beam Camera pins and a live Problems list.
+- 🔦 **Beam tracing** with a Beam profile dock, Beam Camera pins and a Problems list. Beams stay as they were while you edit, dimmed and marked *Beams out of date*, until you click *Recalculate* (or *Recalc. path* for one laser).
 - 🧩 **Thorlabs catalog** download and import, plus your own parts as JSON.
 - 📐 **2D Diagram and SVG export** with schematic symbols, colour or black and white.
-- 🤖 **AI agents** (Claude Code, Codex, Cursor and more) can read and edit the open project through MCP, and ask you before any file action.
+- 🤖 **AI agents** (Claude Code, Codex, Cursor and more) can read and edit the open project through MCP, recalculate the beams, choose 2D symbols, and ask you before any file action.
 - 🔒 **Offline by design:** nothing network-capable is linked in; it goes online only when you ask it to download.
 
 ## Install
@@ -149,7 +149,7 @@ Errors go to stderr with a non-zero exit code. The installer puts the LabSetup f
 
 ### Connecting an AI agent
 
-Turn on *Allow AI agents to control LabSetup* in Settings and click *Connect AI agents…* (or run `labsetup-cli agents install`). This adds a `labsetup` MCP server to the user config of each agent CLI it finds: Claude Code, the Claude desktop app, Codex CLI, Gemini CLI, Antigravity, Cursor, GitHub Copilot CLI, Windsurf, Devin CLI, VS Code, Trae, opencode and Hermes Agent. Only that entry is touched, and each file is backed up once to `<file>.labsetup-bak`. For other MCP-capable agents, `labsetup-cli agents install` prints a JSON snippet to paste into their config. Then any agent, opened in any folder, can see and edit the project open in LabSetup; each step is one undo entry. When it connects, every agent gets the same working rules (`INSTRUCTIONS` in `crates/lab-app/src/live/mcp.rs`): do only what you asked, use only catalog and library parts (importing a real part rather than building a look-alike), attach every part with constraints, build setups as they are in a real experiment, ask before removing parts or downloading catalog parts, never undo your own edits, look ids up instead of guessing, and report what changed. File actions (new, open, save, save as, export SVG) only happen after you press *Allow* in LabSetup.
+Turn on *Allow AI agents to control LabSetup* in Settings and click *Connect AI agents…* (or run `labsetup-cli agents install`). This adds a `labsetup` MCP server to the user config of each agent CLI it finds: Claude Code, the Claude desktop app, Codex CLI, Gemini CLI, Antigravity, Cursor, GitHub Copilot CLI, Windsurf, Devin CLI, VS Code, Trae, opencode and Hermes Agent. Only that entry is touched, and each file is backed up once to `<file>.labsetup-bak`. For other MCP-capable agents, `labsetup-cli agents install` prints a JSON snippet to paste into their config. Then any agent, opened in any folder, can see and edit the project open in LabSetup; each step is one undo entry. When it connects, every agent gets the same working rules (`INSTRUCTIONS` in `crates/lab-app/src/live/mcp.rs`): do only what you asked, use only catalog and library parts (importing a real part rather than building a look-alike), attach every part with constraints, recalculate the beams after edits before reading them, build setups as they are in a real experiment, ask before removing parts or downloading catalog parts, never undo your own edits, look ids up instead of guessing, and report what changed. File actions (new, open, save, save as, export SVG) only happen after you press *Allow* in LabSetup.
 
 ## Packaging
 
