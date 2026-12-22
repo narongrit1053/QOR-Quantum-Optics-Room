@@ -83,7 +83,7 @@ pub fn strongest_through(trace: &Trace, i: usize) -> Vec<usize> {
 
 fn port<'a>(ports: &'a [Port], hit: &Option<(NodeId, String)>) -> Option<&'a Port> {
     let (n, name) = hit.as_ref()?;
-    ports.iter().find(|p| p.node == *n && p.port == *name)
+    lab_optics::find_port(ports, *n, name)
 }
 
 fn name(doc: &Document, id: NodeId) -> String {

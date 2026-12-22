@@ -7,6 +7,7 @@
 pub mod coupling;
 pub mod pol;
 
+use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::{DAffine3, DQuat, DVec3};
@@ -204,7 +205,7 @@ impl Trace {
         let mut out: Vec<Clip> = Vec::new();
         for s in &self.segments {
             let Some((node, name)) = &s.hit else { continue };
-            let Some(p) = ports.iter().find(|p| p.node == *node && p.port == *name) else { continue };
+            let Some(p) = find_port(ports, *node, name) else { continue };
             let (d, a) = (2.0 * s.w_end, 2.0 * p.radius);
             if matches!(p.kind, PortKind::Source | PortKind::Stop) || d <= CLIP_FRACTION * a {
                 continue;
@@ -498,6 +499,14 @@ pub fn trace_with(
     Trace { segments }
 }
 
+/// The port `name` of part `node`. The ports come from [`scene`] in the order of the parts, which is
+/// that of their ids, so halving the list finds it; in another order every port is looked at.
+pub fn find_port<'a>(ports: &'a [Port], node: NodeId, name: &str) -> Option<&'a Port> {
+    let from = ports.partition_point(|p| p.node < node);
+    let own = ports[from..].iter().take_while(|p| p.node == node).find(|p| p.port == name);
+    own.or_else(|| ports.iter().find(|p| p.node == node && p.port == name))
+}
+
 /// Nearest port plane the ray crosses inside the port's radius: (port index, distance).
 fn nearest_hit(ray: &Ray, ports: &[Port]) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64)> = None;
@@ -551,11 +560,14 @@ pub fn fiber_mfd_mm(node: &lab_core::Node, def: &PartDef) -> f64 {
 /// Sources and ports of every node, in world space. `part` looks a catalog def up by id.
 pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Source>, Vec<Port>) {
     let (mut sources, mut ports) = (Vec::new(), Vec::new());
+    // A room has many copies of few parts: each is looked up (and copied) once.
+    let mut defs: HashMap<&str, Option<PartDef>> = HashMap::new();
     for node in &doc.nodes {
         if !matches!(node.shape, Shape::Part) {
             continue;
         }
-        let Some(def) = part(&node.part).filter(|d| !d.optical_ports.is_empty()) else { continue };
+        let def = defs.entry(&node.part).or_insert_with(|| part(&node.part).filter(|d| !d.optical_ports.is_empty()));
+        let Some(def) = def else { continue };
         let Some(pose) = world_pose(doc, node.id) else { continue };
         // A node's own `focal_length_mm` (negative allowed, never 0) wins over the part's.
         let usable = |f: &f64| f.is_finite() && *f != 0.0;
@@ -564,7 +576,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
             .or_else(|| def.meta.get("focal_length_mm").and_then(|f| f.trim().parse::<f64>().ok()).filter(usable));
         let beam_on = !matches!(node.params.get("beam_on"), Some(ParamValue::Flag(false)));
         for op in &def.optical_ports {
-            let kind = PortKind::of(&op.kind, &def);
+            let kind = PortKind::of(&op.kind, def);
             let origin = pose.transform_point3(op.frame.origin);
             let normal = pose.transform_vector3(op.frame.z).normalize_or_zero();
             if kind == PortKind::Source && beam_on {
@@ -607,7 +619,7 @@ pub fn scene(doc: &Document, part: &dyn Fn(&str) -> Option<PartDef>) -> (Vec<Sou
                 link: (op.kind == "fiber")
                     .then(|| param(node, "linked_to"))
                     .flatten()
-                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, &def) / 2.0)),
+                    .map(|id| (NodeId(id as u64), fiber_mfd_mm(node, def) / 2.0)),
                 frame_x: pose.transform_vector3(op.frame.x),
             });
         }
