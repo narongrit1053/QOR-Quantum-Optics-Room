@@ -1,6 +1,62 @@
+<div align="center">
+
+<img src="docs/images/icon.svg" width="88" height="88" alt="LabSetup icon">
+
 # LabSetup
 
-An offline, native Windows app for designing quantum-optics lab setups: optical tables and custom platforms, Thorlabs-style mounting hardware and lasers, shown in 3D and as a top view.
+**Design quantum-optics lab setups on your own PC: tables, mounts, lasers and beams, in 3D and as a clean 2D diagram.**
+
+[![Latest release](https://img.shields.io/github/v/release/narongrit1053/QOR-Quantum-Optics-Room?label=release&color=2ea44f)](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/narongrit1053/QOR-Quantum-Optics-Room/total?color=blue)](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases)
+![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+![Works offline](https://img.shields.io/badge/works-offline-555)
+![Rust](https://img.shields.io/badge/Rust-Slint%20%2B%20Bevy-B7410E?logo=rust&logoColor=white)
+
+[**⬇ Download**](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/latest) ·
+[**Website**](https://narongrit1053.github.io/QOR-Quantum-Optics-Room/) ·
+[**What's new**](CHANGELOG.md) ·
+[**Design notes**](docs/DESIGN.md)
+
+<img src="docs/images/app-3d-1200.webp" width="900" alt="LabSetup's 3D Layout view of the built-in demo project: a laser, mirrors and lenses on an optical table, with the scene list on the left.">
+
+</div>
+
+## At a glance
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/step-place.webp" alt="Close-up of the 3D Layout: a demo optical table with a laser, mirrors, lenses and a beam splitter on mounts."><br>
+<b>Build it in 3D.</b> Drop mounts, posts, optics and lasers onto the hole grid of a table or platform, and tie each part down with constraints.
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/step-trace.webp" alt="The demo beam path in 2D Diagram: laser, mirrors, lens, half-wave plate, polarizing beam splitter and two detectors joined by a red 780 nm beam."><br>
+<b>Trace the beam.</b> See the path through every optic, measure waists and apertures, and get a warning when a beam is blocked.
+</td>
+</tr>
+</table>
+
+<p align="center">
+<img src="docs/images/app-2d-1200.webp" width="900" alt="LabSetup's 2D Diagram of the demo setup with Symbols, Real outline, Colour and B&amp;W modes, a page title and a scale bar.">
+<br><i>The 2D Diagram: schematic symbols or real outlines, ready to export as SVG for papers and theses.</i>
+</p>
+
+### Highlights
+
+- 🧭 **3D layout and top view** of tables, platforms, room walls and zones.
+- 🔦 **Beam tracing** with a Beam profile dock, Beam Camera pins and a live Problems list.
+- 🧩 **Thorlabs catalog** download and import, plus your own parts as JSON.
+- 📐 **2D Diagram and SVG export** with schematic symbols, colour or black and white.
+- 🤖 **AI agents** (Claude Code, Codex, Cursor and more) can read and edit the open project through MCP, and ask you before any file action.
+- 🔒 **Offline by design:** nothing network-capable is linked in; it goes online only when you ask it to download.
+
+## Install
+
+1. Open the [latest release](https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/latest).
+2. Download the **`.msi`** for a normal install (Start-menu shortcut, `.labsetup` files open in LabSetup), or the **`-windows-x64.zip`**, unzip it anywhere and run `labsetup.exe`.
+3. Windows 10 or 11, 64-bit, with a DirectX 12 graphics card.
+
+## For developers
 
 Rust, with a [Slint](https://slint.dev) UI and a [Bevy](https://bevy.org) 3D viewport that share one GPU device. No web view, no networking code linked in, and no rendering while nothing changes. The app goes online only through Windows' `curl.exe`, when you download STEP files or thumbnails or press **Update catalog**.
 
@@ -66,7 +122,7 @@ The project menu (click the project name) has New, Open…, Open Demo, Save, Sav
 
 ## Command line
 
-`labsetup-cli.exe` (built next to `labsetup.exe`) reads the same project files and part library without a window or GPU. Read-only: no editing, no PNG export.
+`labsetup-cli.exe` (built next to `labsetup.exe`) reads the same project files and part library without a window or GPU. It never edits a project file and has no PNG export; `live` and `mcp` drive the app that is open.
 
 ```
 labsetup-cli --help | --version
@@ -87,7 +143,7 @@ Errors go to stderr with a non-zero exit code. The installer puts the LabSetup f
 
 ### Connecting an AI agent
 
-Turn on *Allow AI agents to control LabSetup* in Settings and click *Connect AI agents…* (or run `labsetup-cli agents install`). This adds a `labsetup` MCP server to the user config of each agent CLI it finds: Claude Code, the Claude desktop app, Codex CLI, Gemini CLI, Antigravity, Cursor, GitHub Copilot CLI, Windsurf, Devin CLI, VS Code, Trae, opencode and Hermes Agent. Only that entry is touched, and each file is backed up once to `<file>.labsetup-bak`. For other MCP-capable agents, `labsetup-cli agents install` prints a JSON snippet to paste into their config. Then any agent, opened in any folder, can see and edit the project open in LabSetup; each step is one undo entry. When it connects, every agent gets the same working rules (`INSTRUCTIONS` in `crates/lab-app/src/live/mcp.rs`): do only what you asked, use only catalog and library parts (importing a real part rather than building a look-alike), attach every part with constraints, build setups as they are in a real experiment, ask before removing parts or downloading catalog parts, never undo your own edits, look ids up instead of guessing, and report what changed. Agents can't save; you do.
+Turn on *Allow AI agents to control LabSetup* in Settings and click *Connect AI agents…* (or run `labsetup-cli agents install`). This adds a `labsetup` MCP server to the user config of each agent CLI it finds: Claude Code, the Claude desktop app, Codex CLI, Gemini CLI, Antigravity, Cursor, GitHub Copilot CLI, Windsurf, Devin CLI, VS Code, Trae, opencode and Hermes Agent. Only that entry is touched, and each file is backed up once to `<file>.labsetup-bak`. For other MCP-capable agents, `labsetup-cli agents install` prints a JSON snippet to paste into their config. Then any agent, opened in any folder, can see and edit the project open in LabSetup; each step is one undo entry. When it connects, every agent gets the same working rules (`INSTRUCTIONS` in `crates/lab-app/src/live/mcp.rs`): do only what you asked, use only catalog and library parts (importing a real part rather than building a look-alike), attach every part with constraints, build setups as they are in a real experiment, ask before removing parts or downloading catalog parts, never undo your own edits, look ids up instead of guessing, and report what changed. File actions (new, open, save, save as, export SVG) only happen after you press *Allow* in LabSetup.
 
 ## Packaging
 
