@@ -102,6 +102,10 @@ impl SvgEditor {
         self.drag = None;
         self.note_drag = None;
         self.frozen = None;
+        // A page of the large drawing before it must not replace the smaller one.
+        if !self.is_large() {
+            self.pages = None;
+        }
     }
 
     pub fn scene(&self) -> &SvgScene {
@@ -633,6 +637,25 @@ mod tests {
         assert!(e.asked_for(second.id) && e.asked_for(third.id));
         let other = SvgEditor { canvas: e.canvas, ..SvgEditor::new(SvgScene::new(&doc, &catalog, &Default::default()), SvgExport::default()) }.next_page(false).unwrap();
         assert!(!e.asked_for(other.id));
+    }
+
+    /// Parts are removed while the page of a large diagram is still drawn: the smaller diagram is
+    /// drawn at once, and the late page does not replace it. Large again, it is drawn on the side.
+    #[test]
+    fn a_late_page_does_not_replace_a_diagram_that_is_no_longer_large() {
+        let catalog = lab_catalog::Catalog::load_builtin().0;
+        let doc = lab_viewport::big_room::big_room(&catalog, LARGE + 50);
+        let scene = |doc: &lab_core::Document| SvgScene::new(doc, &catalog, &Default::default());
+        let small = lab_core::sample::demo_document();
+        let mut e = SvgEditor::new(scene(&doc), SvgExport::default());
+        e.set_canvas(900.0, 600.0);
+        let late = e.next_page(false).unwrap();
+        e.reload(scene(&small), SvgExport::default());
+        assert!(!e.is_large() && e.render_image(false).is_some());
+        assert!(!e.asked_for(late.id), "an old page would replace the new drawing");
+        e.reload(scene(&doc), SvgExport::default());
+        let next = e.next_page(false).unwrap();
+        assert!(e.asked_for(next.id) && !e.asked_for(late.id));
     }
 
     fn demo_editor() -> SvgEditor {
