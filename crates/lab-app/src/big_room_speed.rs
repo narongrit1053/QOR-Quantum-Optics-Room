@@ -56,6 +56,13 @@ fn times_of_one_edit() {
             controller::undo_redo(&ui, &app, &models, false);
             controller::undo_redo(&ui, &app, &models, true);
         });
+        time("collisions shown", &mut || controller::refresh_problems(&ui, &app.borrow(), &models));
+        app.borrow_mut().settings.show_beams = false;
+        time("a whole edit, beams hidden", &mut || {
+            let command = step(&app, base);
+            assert!(controller::execute(&ui, &app, &models, "", command, "Move".into(), None, Vec::new()));
+        });
+        app.borrow_mut().settings.show_beams = true;
         time("  refresh", &mut || controller::refresh(&ui, &app, &models));
         let a = app.borrow();
         let old = a.session.doc.clone();

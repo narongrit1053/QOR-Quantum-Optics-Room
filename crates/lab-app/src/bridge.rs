@@ -151,6 +151,7 @@ pub fn listen_to_viewport(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &
                 }
                 ViewportEvent::Collisions(pairs) => {
                     app.borrow_mut().collisions = pairs.clone();
+                    controller::refresh_problems(&ui, &app.borrow(), &models);
                     if let Some(&(a, b)) = pairs.first() {
                         let state = app.borrow();
                         let name = |id| {

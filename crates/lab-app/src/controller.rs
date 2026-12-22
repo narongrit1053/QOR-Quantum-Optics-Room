@@ -248,6 +248,22 @@ fn refresh_document(ui: &AppWindow, app: &AppState, models: &UiModels) {
     }
 }
 
+/// Shows newly found or cleared collisions: marks in the parts list, the Problems list and the
+/// selected part. The 3D view reports them a moment after the edit.
+pub fn refresh_problems(ui: &AppWindow, app: &AppState, models: &UiModels) {
+    crate::scene_dock::fill(app, models);
+    crate::bottom_dock::fill(ui, app);
+    if let Some(SelectionTarget::Node(id)) = app.session.selection {
+        show_part_warning(ui, app, id);
+    }
+}
+
+fn show_part_warning(ui: &AppWindow, app: &AppState, id: lab_core::NodeId) {
+    let (warning, level) = crate::scene_dock::issue(app, id).unwrap_or_default();
+    ui.set_part_warning(warning.into());
+    ui.set_part_warning_level(level);
+}
+
 /// The inspector for the current selection, including every choice property.
 fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
     let doc = &app.session.doc;
@@ -259,9 +275,7 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
                 ui_models::fill_node(ui, models, node_view(doc, &app.catalog, node, holes.as_deref(), units));
                 let category = app.catalog.get(&node.part).map_or(String::new(), |d| d.category.clone());
                 ui.set_part_line(if category.is_empty() { node.part.clone() } else { format!("{} · {category}", node.part) }.into());
-                let (warning, level) = crate::scene_dock::issue(app, id).unwrap_or_default();
-                ui.set_part_warning(warning.into());
-                ui.set_part_warning_level(level);
+                show_part_warning(ui, app, id);
                 ui.set_part_hidden(app.hidden.contains(&id));
                 ui.set_part_locked(node.locked);
                 ui_models::sync(&models.constraint_rows, crate::constrain::rows(node, units));
@@ -1632,6 +1646,26 @@ pub(crate) mod tests {
 
     /// Regression: a successful aim kept `app.borrow()` alive in the match head while the
     /// Ok arm called `borrow_mut`, so every aim closed the app ("RefCell already borrowed").
+    /// Collisions arrive a moment after an edit: the lists and the selected part show them then,
+    /// and stop showing them when they are gone.
+    #[test]
+    fn collisions_show_up_and_go_away_without_another_edit() {
+        let (ui, app, models) = demo_app();
+        let ids: Vec<_> = ["M1", "M2"].map(|name| app.borrow().session.doc.nodes.iter().find(|n| n.name == name).unwrap().id).to_vec();
+        app.borrow_mut().session.selection = Some(SelectionTarget::Node(ids[0]));
+        ui.set_bottom_open(true);
+        refresh(&ui, &app, &models);
+        let seen = || (ui.get_part_warning().to_string(), ui.get_preflight_rows().iter().filter(|r| r.kind == "Collision").count());
+        let before = seen();
+        assert_eq!(before.1, 0);
+        app.borrow_mut().collisions = vec![(ids[0], ids[1])];
+        refresh_problems(&ui, &app.borrow(), &models);
+        assert_eq!(seen(), ("Collision".to_string(), 1));
+        app.borrow_mut().collisions.clear();
+        refresh_problems(&ui, &app.borrow(), &models);
+        assert_eq!(seen(), before);
+    }
+
     #[test]
     fn aim_mirror_by_picking_a_target_turns_the_mirror() {
         let (ui, app, models) = demo_app();
