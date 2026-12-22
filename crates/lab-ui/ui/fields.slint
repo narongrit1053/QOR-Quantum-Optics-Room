@@ -16,6 +16,8 @@ export global EditState {
     in-out property <bool> field-dirty;
     // Some text field has keyboard focus (Delete and Backspace then edit text).
     in-out property <bool> text-focused;
+    // A dock list (Problems) has keyboard focus: arrows move its row, never nudge parts.
+    in-out property <bool> list-focused;
     // Incremented to ask AppWindow to move keyboard focus to the viewport.
     in-out property <int> focus-viewport;
     // Id of the field that has focus, "" when none. Focus-gained and focus-lost handlers run

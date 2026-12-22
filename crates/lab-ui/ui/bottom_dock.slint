@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { PillButton, IconButton } from "components.slint";
-import { NumberField } from "fields.slint";
+import { NumberField, EditState } from "fields.slint";
 import { PreflightRow, PartListRow, CompareRow } from "types.slint";
 
 // One live number beside the beam profile ("Power at PD": "50 %"); level 2 draws it in the
@@ -189,6 +189,17 @@ export component BottomDock inherits Rectangle {
     callback close();
     callback problem-select(int);
     callback problems-rerun();
+    // The Problems row the arrow keys move from.
+    property <int> problem-current: -1;
+    // Height the user dragged the top edge to (-1: the tab's default).
+    in-out property <length> user-height: -1px;
+    changed tab => {
+        // The Problems list is gone: hand its keys back to the viewport.
+        if (EditState.list-focused) {
+            EditState.list-focused = false;
+            EditState.focus-viewport += 1;
+        }
+    }
     callback part-select(int);
     callback set-stock(int, string) -> bool;
     callback set-price(int, string) -> bool;
@@ -659,9 +670,34 @@ export component BottomDock inherits Rectangle {
         }
 
 
-        // ── Problems ──
-        if root.tab == 1: VerticalLayout {
+        // ── Problems ── A click on a row gives the list the keys: Up/Down/Home/End move the row
+        // (and select its parts), Esc hands the keys back to the viewport.
+        if root.tab == 1: problem-keys := FocusScope {
             vertical-stretch: 1;
+            focus-on-click: false;
+            changed has-focus => { EditState.list-focused = self.has-focus; }
+            function go(i: int) {
+                if (root.problems.length == 0) { return; }
+                root.problem-current = Math.max(0, Math.min(i, root.problems.length - 1));
+                root.problem-select(root.problem-current);
+                // Keep the row in view (rows are 26px).
+                if (root.problem-current * 26px < -problem-flick.content-y) {
+                    problem-flick.content-y = -root.problem-current * 26px;
+                } else if ((root.problem-current + 1) * 26px > problem-flick.height - problem-flick.content-y) {
+                    problem-flick.content-y = problem-flick.height - (root.problem-current + 1) * 26px;
+                }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.DownArrow) { self.go(root.problem-current + 1); return accept; }
+                if (event.text == Key.UpArrow) { self.go(root.problem-current - 1); return accept; }
+                if (event.text == Key.Home) { self.go(0); return accept; }
+                if (event.text == Key.End) { self.go(root.problems.length - 1); return accept; }
+                if (event.text == Key.Escape) { EditState.focus-viewport += 1; return accept; }
+                // Left/Right do nothing here, but never nudge parts.
+                if (event.text == Key.LeftArrow || event.text == Key.RightArrow) { return accept; }
+                reject
+            }
+        VerticalLayout {
             HorizontalLayout {
                 height: 24px;
                 padding-left: 10px;
@@ -671,7 +707,7 @@ export component BottomDock inherits Rectangle {
                 Th { text: "Problem"; width: 130px; }
                 Th { text: "Detail"; horizontal-stretch: 1; }
             }
-            Flickable {
+            problem-flick := Flickable {
                 vertical-stretch: 1;
                 mouse-drag-pan-enabled: false;
                 content-height: problem-list.preferred-height;
@@ -686,8 +722,15 @@ export component BottomDock inherits Rectangle {
                     }
                     for row[i] in root.problems: Rectangle {
                         height: 26px;
-                        background: problem-touch.has-hover ? Theme.control-hover : transparent;
-                        problem-touch := TouchArea { mouse-cursor: pointer; clicked => { root.problem-select(i); } }
+                        background: i == root.problem-current && problem-keys.has-focus ? Theme.accent-soft : problem-touch.has-hover ? Theme.control-hover : transparent;
+                        problem-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                problem-keys.focus();
+                                root.problem-current = i;
+                                root.problem-select(i);
+                            }
+                        }
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
@@ -715,6 +758,7 @@ export component BottomDock inherits Rectangle {
                 Text { text: root.problems-note; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 PillButton { label: "Check again"; clicked => { root.problems-rerun(); } }
             }
+        }
         }
 
         // ── Parts list ──
@@ -866,6 +910,27 @@ export component BottomDock inherits Rectangle {
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
                     }
                 }
+            }
+        }
+    }
+
+    // Drag the top edge to resize (on top of the tab bar). Window coordinates: the dock's own y
+    // moves as it grows.
+    TouchArea {
+        y: 0;
+        height: 6px;
+        mouse-cursor: MouseCursor.ns-resize;
+        property <length> start-h;
+        property <length> start-y;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.start-h = root.height;
+                self.start-y = self.absolute-position.y + self.mouse-y;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.user-height = max(120px, self.start-h + (self.start-y - (self.absolute-position.y + self.mouse-y)));
             }
         }
     }

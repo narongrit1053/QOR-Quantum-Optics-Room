@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.0.22
+
+- **AI agents can read the Problems list.** New `problems` and `check` live and MCP tools return the same rows as the Problems panel (collisions, blocked or clipped beams, unattached parts, parts off the table and more), filtered by kind or by part. `check` runs the check again first.
+- **Arrow keys stay in the Problems list.** With the list focused, Up, Down, Home and End move through the rows instead of nudging the selected part; Esc goes back to the view. Clicking a row selects it.
+- **Resizable bottom dock.** Drag the top edge of the bottom dock to make it taller or shorter.
+- **Easier AI agent setup.** Settings > AI agents has *Copy setup for AI agent* (the CLI path, the MCP config and the rules for agents) and *Copy MCP config (JSON)*, plus a line showing which coding agents on this PC already have LabSetup registered.
+- **Agents can place parts anywhere on a platform and detach them.** `place` takes a platform and an x, y position in platform mm, and the new `detach` frees an attached part where it stands, so it can then be moved.
+- **Fixed: collisions on detailed parts.** A snug fit, such as a clamp around a post, is no longer reported as a collision, while real overlaps (from about half a millimetre on flat faces, about 1.5 mm on round parts) are still found, also between large CAD parts that were not really checked before.
+- **Fixed: parts placed directly in the room** (not on a platform) were not drawn.
+- **Fixed: 3D-model parts added during a session were never drawn.** A part whose model was first loaded after LabSetup started (for example a newly placed fork or amplifier) stayed invisible, even though it still counted for selection and collisions.
+- **Fixed: the Report a bug button** sits above the bottom dock and no longer covers *Check again*.
+- **Clearer agent errors.** Asking about a part number that does not exist now says "not found", and the `move` help explains that positions are in the platform's or the room's mm.
+
 ## v0.0.21
 
 - **AI agents can measure the beam.** New live and MCP tools read the beam paths, a path's profile (waists, optics, tightest aperture, power and sampled widths), the beam at a point or distance, and add, rename or remove Beam Camera pins.

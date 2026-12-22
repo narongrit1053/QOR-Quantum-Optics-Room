@@ -53,6 +53,15 @@ fn empty() -> Value {
 fn hole() -> Value {
     text("hole label like C14")
 }
+fn problem_filter() -> Value {
+    obj(
+        json!({
+            "kind": text("only this kind: blocked, clipped, collision, unattached, off_table, back_reflection or height_change"),
+            "node": int("only rows involving this node"),
+        }),
+        &[],
+    )
+}
 fn parent() -> Value {
     json!({"type": "object", "description": "{\"platform\": ID}, {\"node\": ID}, or {\"room\": null} for the room"})
 }
@@ -213,19 +222,28 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    Tool {
+        cmd: "problems",
+        group: Group::Read,
+        usage: "[--kind KIND] [--node ID]",
+        summary: "the Problems panel rows (mesh collisions, blocked/clipped beams, ...): kind, label, severity problem|note, message, nodes",
+        example: "live problems --kind collision --node 5",
+        example_args: || json!({"kind": "collision", "node": 5}),
+        schema: problem_filter,
+    },
     // Writes
     Tool {
         cmd: "place",
         group: Group::Write,
-        usage: "--part ID, then one of --platform ID --hole C14 | --on NODE --conn NAME --parent-conn NAME [--slide MM] [--twist DEG]\n             | --position \"[x,y,z]\" [--rotation \"[z,y,x]\"]; optional --name TEXT --rotate-z DEG",
-        summary: "add a part: in a platform hole (platform+hole), on another part's connector (on+conn+parent_conn), or at a position",
+        usage: "--part ID, then one of --platform ID --hole C14 | --platform ID --position \"[x,y]\" | --on NODE --conn NAME --parent-conn NAME\n             [--slide MM] [--twist DEG] | --position \"[x,y,z]\" [--rotation \"[z,y,x]\"]; optional --name TEXT --rotate-z DEG",
+        summary: "add a part: in a platform hole (platform+hole), off-grid on a platform (platform + position [x,y] platform mm, on its top), on another part's connector (on+conn+parent_conn), or free in the room (position [x,y,z])",
         example: "live place --part thorlabs:KM100 --platform 1 --hole C14 --rotate-z 90 --doc TOKEN",
         example_args: || json!({"part": "thorlabs:KM100", "platform": 1, "hole": "C14", "rotate_z": 90}),
         schema: || {
             obj(
                 json!({
                     "part": text("catalog id"),
-                    "platform": int("platform id, with hole"),
+                    "platform": int("platform id, with hole or with position [x,y]"),
                     "hole": hole(),
                     "on": int("node to mount on, with conn and parent_conn"),
                     "conn": text("connector of the new part"),
@@ -233,7 +251,7 @@ const TOOLS: &[Tool] = &[
                     "slide": num("mm along the connector"),
                     "twist": num("degrees about the connector"),
                     "parent": parent(),
-                    "position": vec3("[x,y,z] mm, when placing freely"),
+                    "position": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 3, "description": "[x,y] platform mm with platform, else [x,y,z] room mm (free); not with hole"},
                     "rotation": vec3("[z,y,x] degrees"),
                     "name": text("display name"),
                     "rotate_z": num("degrees about the vertical"),
@@ -311,10 +329,10 @@ const TOOLS: &[Tool] = &[
         cmd: "move",
         group: Group::Write,
         usage: "--node ID [--position \"[x,y,z]\"] [--rotation \"[z,y,x]\"]",
-        summary: "set a part's position and/or rotation",
+        summary: "set a free part's position and/or rotation (an attached part: detach it first); position is in the part's parent frame: platform mm (z from the top) for platform parts, room mm for room parts",
         example: "live move --node 5 --position \"[10,0,0]\" --doc TOKEN",
         example_args: || json!({"node": 5, "position": [10, 0, 0]}),
-        schema: || obj(json!({"node": int("node id"), "position": vec3("[x,y,z] mm"), "rotation": vec3("[z,y,x] degrees")}), &["node"]),
+        schema: || obj(json!({"node": int("node id"), "position": vec3("[x,y,z] mm in the parent frame: platform mm (z from the top) for platform parts, room mm for room parts"), "rotation": vec3("[z,y,x] degrees")}), &["node"]),
     },
     Tool {
         cmd: "set-params",
@@ -351,6 +369,15 @@ const TOOLS: &[Tool] = &[
         example: "live remove --nodes \"[5,6]\" --doc TOKEN",
         example_args: || json!({"nodes": [5, 6]}),
         schema: || obj(json!({"nodes": {"type": "array", "items": {"type": "integer"}, "description": "node ids"}}), &["nodes"]),
+    },
+    Tool {
+        cmd: "detach",
+        group: Group::Write,
+        usage: "--node ID",
+        summary: "free an attached part (hole, platform, mate, constraints) into the room where it stands, so move works on it",
+        example: "live detach --node 5 --doc TOKEN",
+        example_args: || json!({"node": 5}),
+        schema: || obj(json!({"node": int("node id")}), &["node"]),
     },
     Tool {
         cmd: "aim-mirror",
@@ -575,6 +602,15 @@ const TOOLS: &[Tool] = &[
         example_args: empty,
         schema: none,
     },
+    Tool {
+        cmd: "check",
+        group: Group::App,
+        usage: "[--kind KIND] [--node ID]",
+        summary: "the Problems panel's Check again: check the setup anew, show the Problems tab, answer as problems",
+        example: "live check",
+        example_args: empty,
+        schema: problem_filter,
+    },
     // What the user sees
     Tool {
         cmd: "set-view",
@@ -646,22 +682,27 @@ pub fn request_line(cmd: &str, args: Map<String, Value>, doc: Option<&str>) -> S
     Value::Object(env).to_string()
 }
 
-const PREAMBLE: &str = r#"labsetup-cli live <command> [--pid N] [--doc TOKEN] [--json ARGS] [--arg-name value ...]
+const USAGE: &str = "labsetup-cli live <command> [--pid N] [--doc TOKEN] [--json ARGS] [--arg-name value ...]";
 
-Read `status` first and pass its doc token with --doc on writes. Use `features <node>` before `constrain`. Units are mm and degrees.
+/// The agent rules of `live --help`; Settings' "Copy setup for AI agent" repeats them.
+pub const RULES: &str = r#"Read `status` first and pass its doc token with --doc on writes. Use `features <node>` before `constrain`. Units are mm and degrees.
+Pass --pid N when several LabSetup windows run.
+Place with `place --platform ID --hole C14` (or `--position "[x,y]"` platform mm, off the grid); `move` takes free parts only: `detach` an attached part first.
+`move` position is in the part's parent frame: platform mm (z from the top) for platform parts, room mm for room parts.
 Measure the beam (`beam-profile`, `beam-at`) before saying a setup works; `show-path` and `frame` show the user.
-`file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume.
+Verify with `problems` (collisions, blocked beams, as in the Problems panel); `check` runs the check again first.
+`file` asks the user to Allow it in LabSetup; poll `file-status`. A request refused as "stopped by user" waits for Resume."#;
 
-Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
+const FLAGS: &str = r#"Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
 a JSON number, array or object (--position "[10,0,0]", --to '{"node":4}') is sent as one, anything else as a
 string (--to room). String-valued options (part, id, name, text, search, hole, ...) are always sent as text, except
 --hole "[col,row]", which goes as an array. --json merges a
 JSON object of args over the flags. Prints the reply line; exit 0 if ok, 1 on an error reply, 2 on usage or
-connection failure. --pid picks the app when several run."#;
+connection failure."#;
 
 /// The full `labsetup-cli live --help` text.
 pub fn help_text() -> String {
-    let mut h = String::from(PREAMBLE);
+    let mut h = format!("{USAGE}\n\n{RULES}\n\n{FLAGS}");
     for (group, title) in [
         (Group::Read, "Reads:"),
         (Group::Write, "Writes (each is one undo step, labelled \"Agent: ...\"):"),
@@ -689,8 +730,8 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "aim_mirror",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets", "problems", "check",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "detach", "aim_mirror",
         "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
         "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload", "file", "file_status",

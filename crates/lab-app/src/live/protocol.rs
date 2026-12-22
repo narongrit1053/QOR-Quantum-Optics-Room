@@ -47,6 +47,9 @@ pub enum ReadRequest {
     Measure { a: MeasureEnd, b: MeasureEnd },
     /// Platform presets for `platform_add`.
     Presets,
+    /// The Problems panel rows (mesh collisions included), optionally only one `kind` or the rows
+    /// involving `node`.
+    Problems { kind: Option<String>, node: Option<u64> },
 }
 
 /// A node id, or a room point `[x,y,z]`.
@@ -69,6 +72,8 @@ pub enum WriteRequest {
     Rename { node: u64, name: String },
     Note { node: u64, text: String },
     Remove { nodes: Vec<u64> },
+    /// Frees an attached part into the room at its current world pose.
+    Detach { node: u64 },
     /// Turns a mirror so its reflected beam hits `target` (a node), `hole` (with optional `platform`), or `point` (world mm).
     AimMirror { node: u64, target: Option<u64>, point: Option<[f64; 3]>, hole: Option<HoleArg>, platform: Option<u64> },
     /// A Beam Camera pin at a world `point` on a beam, or at `z` along `path`.
@@ -114,6 +119,8 @@ pub enum AppRequest {
     /// with an id, then poll `file_status`.
     File { action: String },
     FileStatus,
+    /// The Problems panel's "Check again": checks the setup anew and answers with the rows.
+    Check { kind: Option<String>, node: Option<u64> },
 }
 
 /// What the user sees (view mode, camera, selection, the Beam profile dock): no undo entry, no doc
@@ -152,6 +159,7 @@ impl Request {
                 ReadRequest::BeamPins => "beam_pins",
                 ReadRequest::Measure { .. } => "measure",
                 ReadRequest::Presets => "presets",
+                ReadRequest::Problems { .. } => "problems",
             },
             Self::Write(w) => match w {
                 WriteRequest::Place(_) => "place",
@@ -163,6 +171,7 @@ impl Request {
                 WriteRequest::Rename { .. } => "rename",
                 WriteRequest::Note { .. } => "note",
                 WriteRequest::Remove { .. } => "remove",
+                WriteRequest::Detach { .. } => "detach",
                 WriteRequest::AimMirror { .. } => "aim_mirror",
                 WriteRequest::PinAdd { .. } => "pin_add",
                 WriteRequest::PinRemove { .. } => "pin_remove",
@@ -185,6 +194,7 @@ impl Request {
                 AppRequest::Reload => "reload",
                 AppRequest::File { .. } => "file",
                 AppRequest::FileStatus => "file_status",
+                AppRequest::Check { .. } => "check",
             },
             Self::View(v) => match v {
                 ViewRequest::SetView { .. } => "set_view",
@@ -199,7 +209,7 @@ impl Request {
 impl AppRequest {
     /// False for the reads, which are answered even while LabSetup is busy.
     pub fn mutates(&self) -> bool {
-        !matches!(self, Self::Book { .. } | Self::BookList | Self::FileStatus)
+        !matches!(self, Self::Book { .. } | Self::BookList | Self::FileStatus | Self::Check { .. })
     }
 }
 
@@ -218,6 +228,8 @@ pub struct PlaceArgs {
 pub enum PlaceAt {
     Hole { platform: u64, hole: HoleArg },
     Mate { on: u64, conn: String, parent_conn: String, slide: Option<f64>, twist: Option<f64> },
+    /// Off the hole grid on a platform: `[x,y]` platform-local mm, standing on its top.
+    Platform { platform: u64, position: [f64; 2] },
     Free { parent: Option<ParentArg>, position: [f64; 3], rotation: Option<[f64; 3]> },
 }
 
@@ -368,6 +380,8 @@ const ARGS: &[(&str, &[&str])] = &[
     ("beam_pins", &[]),
     ("measure", &["a", "b"]),
     ("presets", &[]),
+    ("problems", &["kind", "node"]),
+    ("check", &["kind", "node"]),
     (
         "place",
         &[
@@ -382,6 +396,7 @@ const ARGS: &[(&str, &[&str])] = &[
     ("rename", &["node", "name"]),
     ("note", &["node", "text"]),
     ("remove", &["nodes"]),
+    ("detach", &["node"]),
     ("aim_mirror", &["node", "target", "point", "hole", "platform"]),
     ("pin_add", &["point", "path", "z", "name"]),
     ("pin_remove", &["pin"]),
@@ -457,8 +472,17 @@ pub fn parse_line(line: &str) -> Result<Envelope, LiveError> {
     }
     // Untagged PlaceAt falls through to Free when hole/mate keys are incomplete, silently
     // dropping them; refuse instead of placing the part somewhere the agent did not ask.
+    let has = |k: &str| args.and_then(|a| a.get(k)).is_some();
+    if let Request::Write(WriteRequest::Place(_)) = &request
+        && has("hole")
+        && has("position")
+    {
+        return Err(LiveError::bad("place takes 'hole' or 'position', not both"));
+    }
     if let Request::Write(WriteRequest::Place(PlaceArgs { at: PlaceAt::Free { .. }, .. })) = &request {
-        let has = |k: &str| args.and_then(|a| a.get(k)).is_some();
+        if has("platform") && has("position") {
+            return Err(LiveError::bad("place on a platform takes 'position' [x,y] in platform mm (it stands on the top)"));
+        }
         if has("platform") || has("hole") {
             return Err(LiveError::bad("place in a hole needs both 'platform' and 'hole'"));
         }
@@ -507,6 +531,23 @@ mod tests {
         assert_eq!(p(r#"{"v":1,"cmd":"file","args":{"action":"save"}}"#), Request::App(AppRequest::File { action: "save".into() }));
         assert_eq!(p(r#"{"v":1,"cmd":"file_status"}"#), Request::App(AppRequest::FileStatus));
         assert!(!AppRequest::FileStatus.mutates());
+    }
+
+    #[test]
+    fn problems_and_check_parse() {
+        assert_eq!(p(r#"{"v":1,"cmd":"problems"}"#), r(ReadRequest::Problems { kind: None, node: None }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"problems","args":{"kind":"collision","node":7}}"#),
+            r(ReadRequest::Problems { kind: Some("collision".into()), node: Some(7) })
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"check"}"#), Request::App(AppRequest::Check { kind: None, node: None }));
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"check","args":{"node":3}}"#),
+            Request::App(AppRequest::Check { kind: None, node: Some(3) })
+        );
+        assert!(!AppRequest::Check { kind: None, node: None }.mutates());
+        let e = parse_line(r#"{"v":1,"cmd":"problems","args":{"severity":"note"}}"#).unwrap_err();
+        assert!(e.message.contains("'severity' for problems"), "{}", e.message);
     }
 
     #[test]
@@ -718,14 +759,31 @@ mod tests {
 
     #[test]
     fn place_partial_hole_args_is_bad_request() {
-        for line in [
-            r#"{"v":1,"cmd":"place","args":{"part":"x","platform":1,"position":[0,0,0]}}"#,
-            r#"{"v":1,"cmd":"place","args":{"part":"x","hole":"C14","position":[0,0,0]}}"#,
+        for (line, needle) in [
+            (r#"{"v":1,"cmd":"place","args":{"part":"x","platform":1,"position":[0,0,0]}}"#, "[x,y] in platform mm"),
+            (r#"{"v":1,"cmd":"place","args":{"part":"x","hole":"C14","position":[0,0,0]}}"#, "'hole' or 'position', not both"),
+            (r#"{"v":1,"cmd":"place","args":{"part":"x","platform":1,"hole":"C14","position":[0,0]}}"#, "'hole' or 'position', not both"),
+            (r#"{"v":1,"cmd":"place","args":{"part":"x","hole":"C14","parent":"room","position":[0,0,0]}}"#, "not both"),
         ] {
             let e = parse_line(line).unwrap_err();
             assert_eq!(e.code, ErrorCode::BadRequest, "{line}");
-            assert!(e.message.contains("'platform' and 'hole'"), "{}", e.message);
+            assert!(e.message.contains(needle), "{line}: {}", e.message);
         }
+    }
+
+    #[test]
+    fn place_on_platform_and_detach_parse() {
+        assert_eq!(
+            p(r#"{"v":1,"cmd":"place","args":{"part":"x","platform":1,"position":[120,-40],"rotate_z":90}}"#),
+            w(WriteRequest::Place(PlaceArgs {
+                part: "x".into(),
+                at: PlaceAt::Platform { platform: 1, position: [120.0, -40.0] },
+                name: None,
+                rotate_z: Some(90.0)
+            }))
+        );
+        assert_eq!(p(r#"{"v":1,"cmd":"detach","args":{"node":5}}"#), w(WriteRequest::Detach { node: 5 }));
+        assert!(parse_line(r#"{"v":1,"cmd":"detach","args":{"node":5,"to":"room"}}"#).is_err());
     }
 
     #[test]

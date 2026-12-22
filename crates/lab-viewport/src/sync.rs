@@ -22,11 +22,20 @@ pub(crate) enum SyncOp {
     SpawnNode(NodeId),
 }
 
-/// SpawnRoom, BuildPlatform(each), SpawnNode(each whose platform exists).
+/// A node the scene draws: its chain ends on an existing platform, or in the room (drawn in the
+/// room frame). A broken parent chain is not drawn.
+fn drawable(doc: &Document, id: NodeId) -> bool {
+    match doc.root_platform(id) {
+        Some(p) => doc.platform(p).is_some(),
+        None => doc.node_pose(id).is_some(),
+    }
+}
+
+/// SpawnRoom, BuildPlatform(each), SpawnNode(each drawable node).
 pub(crate) fn plan_full(doc: &Document) -> Vec<SyncOp> {
     let mut ops = vec![SyncOp::SpawnRoom];
     ops.extend(doc.platforms.iter().map(|p| SyncOp::BuildPlatform(p.id)));
-    ops.extend(doc.nodes.iter().filter(|n| doc.root_platform(n.id).is_some()).map(|n| SyncOp::SpawnNode(n.id)));
+    ops.extend(doc.nodes.iter().filter(|n| drawable(doc, n.id)).map(|n| SyncOp::SpawnNode(n.id)));
     ops
 }
 
@@ -36,7 +45,7 @@ pub(crate) fn plan_changes(old: &Document, new: &Document, changes: &ChangeSet) 
     let mut ops = Vec::new();
     let respawn_node = |ops: &mut Vec<SyncOp>, id: NodeId| {
         ops.push(SyncOp::DespawnNode(id));
-        if new.root_platform(id).is_some_and(|p| new.platform(p).is_some()) {
+        if drawable(new, id) {
             ops.push(SyncOp::SpawnNode(id));
         }
     };
@@ -200,7 +209,7 @@ mod tests {
                     }
                     SyncOp::SpawnNode(id) => {
                         let n = doc.node(id).expect("SpawnNode of a node that does not exist");
-                        assert!(doc.root_platform(id).is_some_and(|p| self.platforms.contains_key(&p)), "SpawnNode without its platform root");
+                        assert!(doc.root_platform(id).is_none_or(|p| self.platforms.contains_key(&p)), "SpawnNode without its platform root");
                         assert!(!self.nodes.contains_key(&id), "node {id:?} spawned twice");
                         self.nodes.insert(id, n.clone());
                     }
@@ -219,6 +228,7 @@ mod tests {
         assert!(ops.windows(2).all(|w| w[0] < w[1]), "ops not sorted and deduplicated: {ops:?}");
     }
 
+    /// A part on `platform`, or about one in five times a free part in the room.
     fn new_node(doc: &Document, platform: PlatformId, rng: &mut Rng) -> Node {
         let id = doc.next_free_id();
         Node { select_lock: false,
@@ -227,7 +237,7 @@ mod tests {
             id: NodeId(id),
             name: format!("Part {id}"),
             part: "generic:post-12.7-50".into(),
-            parent: lab_core::Parent::Platform(platform),
+            parent: if rng.chance(20) { lab_core::Parent::Room } else { lab_core::Parent::Platform(platform) },
             attach: lab_core::Attach::Free,
             params: Default::default(),
             locked: false,
@@ -410,6 +420,20 @@ mod tests {
         assert_eq!(ops[0], SyncOp::SpawnRoom);
         assert_eq!(ops.iter().filter(|op| matches!(op, SyncOp::BuildPlatform(_))).count(), doc.platforms.len());
         assert_eq!(ops.iter().filter(|op| matches!(op, SyncOp::SpawnNode(_))).count(), doc.nodes.len());
+    }
+
+    /// Regression: a free part placed in the room (live `place --position`) was never drawn.
+    #[test]
+    fn room_parented_node_is_spawned() {
+        let mut doc = default_document();
+        let platform = doc.platforms[0].id;
+        let mut node = new_node(&doc, platform, &mut Rng(1));
+        node.parent = lab_core::Parent::Room;
+        let id = node.id;
+        let old = doc.clone();
+        let changes = History::default().execute(&mut doc, Command::AddNode { node, index: None }).unwrap();
+        assert!(plan_changes(&old, &doc, &changes).contains(&SyncOp::SpawnNode(id)));
+        assert!(plan_full(&doc).contains(&SyncOp::SpawnNode(id)));
     }
 
     #[test]

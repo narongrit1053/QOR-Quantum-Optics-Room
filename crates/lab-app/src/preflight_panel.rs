@@ -15,7 +15,7 @@ use crate::controller;
 use crate::ui_models::UiModels;
 
 /// The open document's issues, notes last (the list rows, in order).
-fn issues(a: &AppState) -> Vec<Issue> {
+pub fn issues(a: &AppState) -> Vec<Issue> {
     let catalog = a.catalog.clone();
     let mut issues = lab_app::preflight::check_cached(&a.session.doc, &|id| catalog.get(id).cloned(), a.settings.show_beams.then_some(&a.beams), &a.collisions);
     issues.sort_by_key(|i| i.kind.is_note());
@@ -24,18 +24,23 @@ fn issues(a: &AppState) -> Vec<Issue> {
 
 /// Fills the Problems list and returns the issues.
 pub fn fill(ui: &AppWindow, a: &AppState) -> Vec<Issue> {
-    let note = if !a.settings.show_beams {
-        "Beams are hidden: turn beams on so the check can tell which beams parts block."
-    } else if ui.get_beams_stale() {
-        "Beams are stale: Recalculate beams (View menu) to include parts that block them."
-    } else {
-        ""
-    };
+    let note = note(ui, a);
     let issues = issues(a);
     let rows: Vec<PreflightRow> = issues.iter().map(|i| PreflightRow { kind: i.kind.label().into(), text: i.message.clone().into() }).collect();
     ui.set_preflight_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_preflight_note(note.into());
     issues
+}
+
+/// The footer note under the list: why blocked beams may be missing.
+pub fn note(ui: &AppWindow, a: &AppState) -> &'static str {
+    if !a.settings.show_beams {
+        "Beams are hidden: turn beams on so the check can tell which beams parts block."
+    } else if ui.get_beams_stale() {
+        "Beams are stale: Recalculate beams (View menu) to include parts that block them."
+    } else {
+        ""
+    }
 }
 
 /// Checks the open document again and shows the Problems tab.
@@ -58,4 +63,30 @@ pub fn select(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
         a.send(ViewportRequest::Frame(FrameTarget::Selection));
     }
     controller::refresh_all(ui, &app.borrow(), models);
+}
+
+#[cfg(test)]
+mod tests {
+    use slint::platform::{Key, WindowEvent};
+    use slint::ComponentHandle;
+
+    /// Arrows nudge the selected parts from the viewport, but never while a dock list (the
+    /// Problems list) has the keys.
+    #[test]
+    fn arrows_do_not_nudge_while_a_dock_list_has_focus() {
+        let (ui, _app, _models) = crate::controller::tests::demo_app();
+        let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let log = actions.clone();
+        ui.on_action(move |id| log.borrow_mut().push(id.to_string()));
+        ui.set_selection_kind(1);
+        let down = || {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::DownArrow.into() });
+            ui.window().dispatch_event(WindowEvent::KeyReleased { text: Key::DownArrow.into() });
+        };
+        down();
+        assert_eq!(*actions.borrow(), ["nudge.step:0:-1"]);
+        ui.global::<lab_ui::EditState>().set_list_focused(true);
+        down();
+        assert_eq!(actions.borrow().len(), 1, "{:?}", actions.borrow());
+    }
 }

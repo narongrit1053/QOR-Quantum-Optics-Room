@@ -390,16 +390,10 @@ fn run_on_demand(
                 Err(()) => return,
             }
         } else if loading {
-            // A GLB is loading: tick the main schedule (no rendering) until its events wake a frame.
-            match recv_until(requests, Instant::now() + LOAD_POLL) {
-                Ok(Some(request)) => Some(request),
-                Ok(None) => {
-                    let world = app.world_mut();
-                    world.run_schedule(Main);
-                    world.clear_trackers();
-                    loading = world.resource::<crate::glb::GlbLoading>().0;
-                    dirty = world.resource::<RedrawState>().keep_alive;
-                    None
+            match load_poll(requests) {
+                Ok((request, render)) => {
+                    dirty |= render;
+                    request
                 }
                 Err(()) => return,
             }
@@ -565,8 +559,19 @@ fn run_on_demand(
     }
 }
 
-/// How often the main schedule is ticked while a GLB loads.
+/// How often a frame is rendered while a GLB loads.
 const LOAD_POLL: Duration = Duration::from_millis(30);
+
+/// While a GLB loads: the next request, or after [`LOAD_POLL`] none and `true` for "render a frame".
+/// A full frame, not a bare Main tick: the render world must extract the GLB's mesh and image
+/// asset events, which expire after a tick without rendering, so a part whose GLB first loads
+/// after startup was never drawn.
+fn load_poll(requests: &async_channel::Receiver<ViewportRequest>) -> Result<(Option<ViewportRequest>, bool), ()> {
+    Ok(match recv_until(requests, Instant::now() + LOAD_POLL)? {
+        Some(request) => (Some(request), false),
+        None => (None, true),
+    })
+}
 
 /// How long motion must stop before a full-resolution frame replaces the reduced one.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -749,6 +754,19 @@ fn send_frame_to_ui(sender: Res<FrameSender>, back_buffer: Res<BackBuffer>, box_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: while a GLB loads, an idle poll asks for a rendered frame (a bare tick let the
+    /// GLB's asset events expire before extraction, so late-loaded parts were never drawn); a
+    /// request is handed on as is; a closed channel ends the loop.
+    #[test]
+    fn idle_load_poll_renders_a_frame() {
+        let (tx, rx) = async_channel::unbounded::<ViewportRequest>();
+        assert!(matches!(load_poll(&rx), Ok((None, true))));
+        tx.try_send(ViewportRequest::RecalculateBeams).unwrap();
+        assert!(matches!(load_poll(&rx), Ok((Some(ViewportRequest::RecalculateBeams), false))));
+        drop(tx);
+        assert!(load_poll(&rx).is_err());
+    }
 
     #[test]
     fn scaler_shrinks_when_slow_and_grows_when_fast() {
