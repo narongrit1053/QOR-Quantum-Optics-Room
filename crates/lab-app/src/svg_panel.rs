@@ -3,7 +3,7 @@
 //! Diagram. The adjustments live in a draft; they reach the
 //! project (as `svg_export`, one undo step) only when the drawing is saved, and never the 3D scene.
 
-use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene};
+use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to};
 use lab_core::glam::DVec2;
 use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteKind, PartExport, SvgExport, SvgTheme};
 use lab_ui::{AppWindow, SvgPartRow};
@@ -47,6 +47,8 @@ struct Pan {
 }
 
 const MAX_ZOOM: f64 = 16.0;
+/// One notch of the mouse wheel.
+const WHEEL_STEP: f64 = 1.25;
 
 /// Draft state of the open export panel.
 pub struct SvgEditor {
@@ -60,6 +62,8 @@ pub struct SvgEditor {
     /// Preview zoom (1 = the whole drawing) and the page point at its centre. Preview only.
     zoom: f64,
     centre: DVec2,
+    /// Width / height of the canvas the preview fills; `None` shows just the page.
+    aspect: Option<f64>,
     pan: Option<Pan>,
     /// The selected diagram note (index into `draft.notes`); a part and a note are never both selected.
     selected_note: Option<usize>,
@@ -71,7 +75,7 @@ impl SvgEditor {
         // Entries of parts that no longer exist would only sit in the file.
         draft.parts.retain(|p| scene.has_part(p.id));
         let last = scene.render(&SvgOptions::from(&draft));
-        Self { scene, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, pan: None, selected_note: None, note_drag: None }
+        Self { scene, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, aspect: None, pan: None, selected_note: None, note_drag: None }
     }
 
     /// Takes a new scene and settings (after an edit, undo or a 3D change), keeping the
@@ -175,6 +179,7 @@ impl SvgEditor {
         o.selected = self.selected;
         // The hole grid can be thousands of circles: leave it out while dragging.
         o.holes &= !fast;
+        o.aspect = self.aspect;
         o.page = self.frozen.or_else(|| self.zoom_page());
         o.selected_note = self.selected_note;
         o
@@ -185,7 +190,7 @@ impl SvgEditor {
         if self.zoom <= 1.0 {
             return None;
         }
-        let [_, _, w, h] = self.last.fit;
+        let [_, _, w, h] = grow_to(self.last.fit, self.aspect);
         let (w, h) = (w / self.zoom, h / self.zoom);
         Some([self.centre.x - w / 2.0, self.centre.y - h / 2.0, w, h])
     }
@@ -198,6 +203,33 @@ impl SvgEditor {
             self.centre = part.unwrap_or(DVec2::new(x + w / 2.0, y + h / 2.0));
         }
         self.zoom = (self.zoom * factor).clamp(1.0, MAX_ZOOM);
+    }
+
+    /// Fills a canvas of this shape (width / height) with the drawing. Returns true when it changed.
+    pub fn set_aspect(&mut self, aspect: f64) -> bool {
+        let new = (aspect.is_finite() && aspect > 0.0).then_some(aspect);
+        let changed = new != self.aspect;
+        self.aspect = new;
+        changed
+    }
+
+    /// Zooms by wheel notches (positive: in), keeping what is under the pointer in place.
+    pub fn wheel(&mut self, notches: f64, x: f64, y: f64, w: f64, h: f64) -> bool {
+        if w < 1.0 || h < 1.0 || self.dragging() || self.pan.is_some() {
+            return false;
+        }
+        let at = self.to_page(x, y, w, h);
+        let [vx, vy, vw, vh] = self.last.view_box;
+        let middle = DVec2::new(vx + vw / 2.0, vy + vh / 2.0);
+        let zoom = (self.zoom * WHEEL_STEP.powf(notches)).clamp(1.0, MAX_ZOOM);
+        // Rounding must not leave a drawing at "100%" that still pans.
+        let zoom = if zoom < 1.001 { 1.0 } else { zoom };
+        if zoom == self.zoom {
+            return false;
+        }
+        self.centre = at - (at - middle) * (self.zoom / zoom);
+        self.zoom = zoom;
+        true
     }
 
     /// Page position (mm) of a pointer position inside the preview box.
@@ -558,6 +590,36 @@ mod tests {
         // Zooming out below the whole drawing is not possible.
         e.action("zoom:out");
         assert_eq!(e.zoom, 1.0);
+    }
+
+    #[test]
+    fn the_drawing_fills_the_canvas_and_the_wheel_zooms_at_the_pointer() {
+        let mut e = demo_editor();
+        let file = e.final_svg();
+        let (w, h) = (1300.0, 540.0);
+        assert!(e.set_aspect(w / h) && !e.set_aspect(w / h));
+        e.render_image(false);
+        let shape = |v: [f64; 4]| v[2] / v[3];
+        assert!((shape(e.last.view_box) - w / h).abs() < 1e-9, "no empty bars at 100%");
+        // The corners of the canvas are the corners of the page.
+        let [vx, vy, vw, vh] = e.last.view_box;
+        assert!(e.to_page(0.0, 0.0, w, h).distance(DVec2::new(vx, vy)) < 1e-6);
+        assert!(e.to_page(w, h, w, h).distance(DVec2::new(vx + vw, vy + vh)) < 1e-6);
+        // Three notches in at a point near the right edge: it stays under the pointer.
+        let under = e.to_page(1200.0, 100.0, w, h);
+        for _ in 0..3 {
+            assert!(e.wheel(1.0, 1200.0, 100.0, w, h));
+            e.render_image(false);
+            assert!((shape(e.last.view_box) - w / h).abs() < 1e-9, "zoomed, it still fills the canvas");
+            assert!(e.to_page(1200.0, 100.0, w, h).distance(under) < 1e-6);
+        }
+        for _ in 0..3 {
+            e.wheel(-1.0, 300.0, 400.0, w, h);
+            e.render_image(false);
+        }
+        assert_eq!(e.zoom, 1.0);
+        assert!(!e.wheel(-1.0, 300.0, 400.0, w, h));
+        assert_eq!(e.final_svg(), file, "the saved drawing does not depend on the canvas");
     }
 
     #[test]

@@ -1677,6 +1677,7 @@ export component AppWindow inherits Window {
             width: root.width - root.left-w - root.right-w;
             height: root.area-h - root.dock-h;
             visible: root.workspace == 1;
+            active: root.workspace == 1;
         }
         DiagramLeftDock {
             x: 0;

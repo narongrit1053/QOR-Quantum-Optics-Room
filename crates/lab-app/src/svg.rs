@@ -32,6 +32,9 @@ pub struct SvgOptions {
     pub selected: Option<NodeId>,
     /// Preview only: keep this page rectangle `[x, y, w, h]`, so the picture does not rescale mid-drag.
     pub page: Option<[f64; 4]>,
+    /// Preview only: width / height of the canvas. The page grows around its centre to this
+    /// shape, so the drawing fills the canvas; the saved file keeps its own page.
+    pub aspect: Option<f64>,
     /// Free text, arrows and dimensions drawn on top.
     pub notes: Vec<DiagramNote>,
     /// Preview only: frame this note.
@@ -55,6 +58,7 @@ impl Default for SvgOptions {
             parts: Vec::new(),
             selected: None,
             page: None,
+            aspect: None,
             notes: Vec::new(),
             selected_note: None,
             area: None,
@@ -81,6 +85,13 @@ impl From<&SvgExport> for SvgOptions {
             ..Self::default()
         }
     }
+}
+
+/// `rect` grown around its centre to the shape `aspect` (width / height); never smaller.
+pub fn grow_to([x, y, w, h]: [f64; 4], aspect: Option<f64>) -> [f64; 4] {
+    let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else { return [x, y, w, h] };
+    let (gw, gh) = (w.max(h * aspect), h.max(w / aspect));
+    [x - (gw - w) / 2.0, y - (gh - h) / 2.0, gw, gh]
 }
 
 /// Mesh vertices kept per part for its footprint; the hull of a spread-out sample is close enough.
@@ -199,6 +210,26 @@ fn point_in_convex(p: DVec2, outer: &[DVec2]) -> bool {
     })
 }
 
+/// The part of the line `a` → `b` (as fractions 0..1) inside the convex polygon, either winding.
+fn clip_convex(a: DVec2, b: DVec2, poly: &[DVec2]) -> Option<(f64, f64)> {
+    let area: f64 = (0..poly.len()).map(|i| poly[i].perp_dot(poly[(i + 1) % poly.len()])).sum();
+    let sign = if area >= 0.0 { 1.0 } else { -1.0 };
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (i, p) in poly.iter().enumerate() {
+        let edge = poly[(i + 1) % poly.len()] - *p;
+        // Distance to the edge's inner side at both ends; inside is positive.
+        let (da, db) = (sign * edge.perp_dot(a - *p), sign * edge.perp_dot(b - *p));
+        if da < 0.0 && db < 0.0 {
+            return None;
+        } else if da < 0.0 {
+            t0 = t0.max(da / (da - db));
+        } else if db < 0.0 {
+            t1 = t1.min(da / (da - db));
+        }
+    }
+    (t0 < t1).then_some((t0, t1))
+}
+
 /// Whether the convex polygon `inner` lies inside the convex polygon `outer` (either winding).
 fn inside_convex(inner: &[DVec2], outer: &[DVec2]) -> bool {
     inner.len() >= 3 && inner.iter().all(|p| point_in_convex(*p, outer))
@@ -252,6 +283,9 @@ struct ScenePart {
     /// Direction the symbol's +x takes on the page, radians.
     angle: f64,
     optical: bool,
+    /// Light starts at the part or passes through it, whether or not the library knows its
+    /// optical ports (an imported iris or fibre coupler has none).
+    in_light: bool,
     /// For a base, post or mount: the optic in its stack, whose move and hide it follows.
     holds: Option<NodeId>,
     symbol: Option<&'static Symbol>,
@@ -490,6 +524,15 @@ impl SvgScene {
                 holes.extend(set.iter().map(|i| flip(to_world(set.position(i)))));
             }
         }
+        let in_light = |id: NodeId, shape: &[DVec2], bottom: f64, top: f64| {
+            trace.segments.iter().any(|s| {
+                s.source == id
+                    || clip_convex(flip(s.start.truncate()), flip(s.end.truncate()), shape).is_some_and(|(t0, t1)| {
+                        let z = s.start.z + (s.end.z - s.start.z) * (t0 + t1) / 2.0;
+                        (bottom..=top).contains(&z)
+                    })
+            })
+        };
         let mut kinds: Vec<String> = Vec::new();
         for node in &doc.nodes {
             let def = catalog.get(&node.part);
@@ -497,6 +540,7 @@ impl SvgScene {
             let world = |p: DVec3| flip(pose.transform_point3(p).truncate());
             let local = local_points(def, node);
             let top = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MIN, f64::max);
+            let bottom = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MAX, f64::min);
             let points: Vec<DVec2> = local.into_iter().map(world).collect();
             let shape = hull(points);
             if shape.len() < 3 {
@@ -573,6 +617,8 @@ impl SvgScene {
                 origin,
                 angle,
                 optical: !ports.is_empty(),
+                // Mounting hardware is not part of the light path, even where a beam crosses it.
+                in_light: !category.starts_with("posts") && !category.starts_with("mounts") && in_light(node.id, &shape, bottom, top),
                 holds: None,
                 symbol,
                 length,
@@ -580,6 +626,19 @@ impl SvgScene {
                 hull: shape,
                 top,
             });
+        }
+        // What an optic stands in or on is its mount, not one more optic in the beam.
+        let optics: Vec<NodeId> = parts.iter().filter(|p| p.optical).map(|p| p.id).collect();
+        for optic in optics {
+            let mut at = doc.node(optic);
+            // At most one step per node, so a broken file with a loop ends too.
+            for _ in 0..doc.nodes.len() {
+                let Some(lab_core::model::Parent::Node(holder)) = at.map(|n| n.parent) else { break };
+                if let Some(p) = parts.iter_mut().find(|p| p.id == holder) {
+                    p.in_light = false;
+                }
+                at = doc.node(holder);
+            }
         }
         // Tags: a short name the author gave wins; the rest are numbered when they repeat.
         let mut taken: Vec<String> = parts.iter().filter(|p| p.optical).filter_map(|p| own_tag(&p.name)).collect();
@@ -721,6 +780,9 @@ impl SvgScene {
                 }
             })
             .collect();
+        // A symbol diagram shows the light path: a clamp, base or other hardware beside or below
+        // the beam is left out, unless it has a symbol. The real outline shows it.
+        let left_out = |p: &ScenePart| options.symbols && p.symbol.is_none() && !p.optical && !p.in_light;
 
         // Bounds of what the page is fitted to: the optics (parts on the optical path and the
         // beams) when cropping, else also the platforms and every part. An open beam end (up to
@@ -824,17 +886,27 @@ impl SvgScene {
         let (x0, y0) = (min.x - margin, min.y - margin - header);
         let (w, h) = (max.x - min.x + 2.0 * margin, max.y - min.y + 2.0 * margin + header + footer);
         let fit = options.area.unwrap_or([x0, y0, w, h]);
-        let [x0, y0, w, h] = options.page.unwrap_or(fit);
+        // The title and legend stay with the drawing when the preview page is larger or zoomed.
+        let top = fit[1];
+        let preview = options.page.is_some() || options.aspect.is_some();
+        let [x0, y0, w, h] = options.page.unwrap_or_else(|| grow_to(fit, options.aspect));
+        // A page that lies on one table is table all over. The canvas around it is drawn the same,
+        // so the table's edges do not split it into empty bands.
+        let [fx, fy, fw, fh] = fit;
+        let corners = [DVec2::new(fx, fy), DVec2::new(fx + fw, fy), DVec2::new(fx + fw, fy + fh), DVec2::new(fx, fy + fh)];
+        let on_table = options.aspect.is_some() && self.outlines.iter().any(|o| inside_convex(&corners, o));
         let print = if options.scale > 0.0 { options.scale } else { 1.0 };
 
         let mut svg = String::new();
         let _ = writeln!(
             svg,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x0:.1} {y0:.1} {w:.1} {h:.1}\" width=\"{:.0}mm\" height=\"{:.0}mm\" font-family=\"Inter, 'Helvetica Neue', Arial, sans-serif\">",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x0:.1} {y0:.1} {w:.1} {h:.1}\" width=\"{:.digits$}mm\" height=\"{:.digits$}mm\" font-family=\"Inter, 'Helvetica Neue', Arial, sans-serif\">",
             w / print,
-            h / print
+            h / print,
+            // Whole mm on paper; a zoomed preview must keep the exact shape of the canvas.
+            digits = if preview { 3 } else { 0 },
         );
-        let _ = writeln!(svg, "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"{}\"/>", pal.bg);
+        let _ = writeln!(svg, "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"{}\"/>", if on_table { pal.platform_fill } else { pal.bg });
         let poly = |pts: &[DVec2]| {
             let mut d = String::new();
             for (i, p) in pts.iter().enumerate() {
@@ -871,21 +943,22 @@ impl SvgScene {
             let _ = writeln!(svg, "</defs>");
         }
         let _ = writeln!(svg, "<g id=\"platforms\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.2}\">", pal.platform_fill, pal.platform_stroke, stroke * 2.0);
-        for o in &self.outlines {
+        for o in self.outlines.iter().filter(|_| !on_table) {
             let _ = writeln!(svg, "<path d=\"{}\"/>", poly(o));
         }
         let _ = writeln!(svg, "</g>");
         if options.holes && !self.holes.is_empty() {
             let hole_r = self.hole_r;
             let mut d = String::new();
-            for p in self.holes.iter().filter(|p| p.cmpge(clip_lo).all() && p.cmple(clip_hi).all()) {
+            let (lo, hi) = if preview { (DVec2::new(x0, y0), DVec2::new(x0 + w, y0 + h)) } else { (clip_lo, clip_hi) };
+            for p in self.holes.iter().filter(|p| p.cmpge(lo).all() && p.cmple(hi).all()) {
                 let _ = write!(d, "M {:.1} {:.1} a {hole_r:.2} {hole_r:.2} 0 1 0 {:.2} 0 a {hole_r:.2} {hole_r:.2} 0 1 0 {:.2} 0 ", p.x - hole_r, p.y, 2.0 * hole_r, -2.0 * hole_r);
             }
             let _ = writeln!(svg, "<path id=\"holes\" d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{stroke:.2}\"/>", pal.hole);
         }
         let _ = writeln!(svg, "<g id=\"parts\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{stroke:.2}\">", pal.part_fill, pal.part_stroke);
         for (i, (p, _, shape)) in shown.iter().enumerate() {
-            if using(p).is_none() && !covered[i] {
+            if using(p).is_none() && !covered[i] && !left_out(p) {
                 let _ = writeln!(svg, "<path d=\"{}\"/>", poly(shape));
             }
         }
@@ -963,9 +1036,9 @@ impl SvgScene {
         }
         // Title and legend above the drawing; scale bar below it.
         let _ = writeln!(svg, "<g id=\"legend\" font-size=\"{font:.1}\" fill=\"{}\">", pal.ink);
-        let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" font-weight=\"bold\">{}</text>", min.x, y0 + font * 2.0, font * 1.4, escape(&self.name));
+        let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" font-weight=\"bold\">{}</text>", min.x, top + font * 2.0, font * 1.4, escape(&self.name));
         for (k, nm) in legend.values().enumerate() {
-            let y = y0 + font * (3.8 + 1.6 * k as f64);
+            let y = top + font * (3.8 + 1.6 * k as f64);
             let (colour, pattern) = look(*nm);
             let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" stroke=\"{colour}\" stroke-width=\"{:.2}\"{}/>", min.x, min.x + font * 3.0, stroke * 5.0, dash(pattern));
             let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\">{nm:.0} nm</text>", min.x + font * 4.0, y + font * 0.35);
@@ -983,6 +1056,10 @@ impl SvgScene {
             min.x + bar + font, y + font * 0.35,
             ink = pal.ink,
         );
+        // Preview only: what of a wider canvas is on the page.
+        if let ([ax, ay, aw, ah], true) = (fit, options.area.is_some() && options.aspect.is_some()) {
+            let _ = writeln!(svg, "<rect id=\"page-area\" x=\"{ax:.1}\" y=\"{ay:.1}\" width=\"{aw:.1}\" height=\"{ah:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{stroke:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", pal.part_stroke, font * 0.5, font * 0.4);
+        }
         // Preview only: frame the selected part.
         if let Some((_, _, shape)) = options.selected.and_then(|id| shown.iter().find(|(p, ..)| p.id == id)) {
             let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(shape), stroke * 3.0, font * 0.5, font * 0.4);
@@ -993,9 +1070,12 @@ impl SvgScene {
         }
         svg.push_str("</svg>\n");
 
+        // What is left out cannot be clicked, except a mount around a symbol: it picks its optic.
         let hits = shown
             .iter()
-            .map(|(p, _, shape)| {
+            .zip(&covered)
+            .filter(|((p, ..), covered)| **covered || !left_out(p))
+            .map(|((p, _, shape), _)| {
                 let label = tags.iter().find(|(id, ..)| *id == p.id).map(|(_, text, at)| tag_box(text, *at));
                 PartHit { id: p.id, outline: shape.clone(), label }
             })
@@ -1178,7 +1258,7 @@ mod tests {
         assert!(svg.contains("href=\"#sym-lens-plano-convex\"") && !svg.contains("sym-lens-convex"));
         assert!(svg.contains("fill=\"#"), "symbols carry their own fill colours");
         let parts = &svg[svg.find("<g id=\"parts\"").unwrap()..svg.find("<g id=\"symbols\"").unwrap()];
-        assert!(parts.contains("<path"), "posts and mounts fall back to outlines");
+        assert!(!parts.contains("<path"), "posts, mounts and clamps are not part of a symbol diagram");
     }
 
     /// The `<path>` polygons of the `parts` group (the grey outlines).
@@ -1221,6 +1301,77 @@ mod tests {
     }
 
     #[test]
+    fn symbols_mode_leaves_out_clamps_beside_an_optic() {
+        let (mut doc, scene) = demo_scene();
+        let mirror = scene.parts.iter().find(|p| p.symbol.is_some_and(|s| s.id == "mirror")).unwrap();
+        // A clamp that reaches out of the mirror's stack, attached to nothing.
+        let mut clamp = doc.node(mirror.id).unwrap().clone();
+        clamp.id = NodeId(9_999);
+        clamp.name = "Clamping fork".into();
+        clamp.part = String::new();
+        clamp.shape = Shape::Box { size: DVec3::new(20.0, 20.0, 5.0) };
+        clamp.position += DVec3::new(45.0, 45.0, 0.0);
+        doc.nodes.push(clamp);
+        let catalog = Catalog::load_builtin().0;
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let drawn = |doc: &Document, symbols| {
+            let r = SvgScene::new(doc, &catalog, &trace).render(&SvgOptions { symbols, ..Default::default() });
+            (part_outlines(&r.svg).len(), r.hits.iter().any(|h| h.id == NodeId(9_999)))
+        };
+        assert_eq!(drawn(&doc, true), (0, false), "no outline, and nothing invisible to click");
+        assert!(drawn(&doc, false).1, "the real outline still shows it");
+        // At beam height in the path it is an optic the library knows no ports of (an iris).
+        let seg = trace.segments.iter().find(|s| s.start.distance(s.end) > 50.0 && (s.start.z - s.end.z).abs() < 1e-6).unwrap();
+        let mut iris = doc.clone();
+        let n = iris.nodes.last_mut().unwrap();
+        n.parent = lab_core::model::Parent::Room;
+        n.attach = lab_core::model::Attach::Free;
+        n.position = (seg.start + seg.end) / 2.0;
+        n.shape = Shape::Box { size: DVec3::splat(6.0) };
+        assert_eq!(drawn(&iris, true), (1, true), "a part in the beam stays");
+        // The same part with the mirror fixed to it is that mirror's mount.
+        let mut mount = iris.clone();
+        mount.nodes.iter_mut().find(|n| n.id == mirror.id).unwrap().parent = lab_core::model::Parent::Node(NodeId(9_999));
+        assert_eq!(drawn(&mount, true).0, 0);
+        iris.nodes.last_mut().unwrap().position.z -= 30.0;
+        assert_eq!(drawn(&iris, true), (0, false), "below the beam it does not");
+        // A symbol the user picked for it is drawn.
+        doc.nodes.last_mut().unwrap().symbol_2d = Some("block".into());
+        assert!(drawn(&doc, true).1);
+    }
+
+    #[test]
+    fn the_preview_page_takes_the_shape_of_the_canvas() {
+        assert_eq!(grow_to([0.0, 0.0, 100.0, 100.0], Some(2.0)), [-50.0, 0.0, 200.0, 100.0]);
+        assert_eq!(grow_to([0.0, 0.0, 100.0, 100.0], Some(0.5)), [0.0, -50.0, 100.0, 200.0]);
+        assert_eq!(grow_to([1.0, 2.0, 3.0, 4.0], None), [1.0, 2.0, 3.0, 4.0]);
+        let (_, scene) = demo_scene();
+        let file = scene.render(&SvgOptions::default());
+        let wide = scene.render(&SvgOptions { aspect: Some(3.0), ..Default::default() });
+        assert!((wide.view_box[2] / wide.view_box[3] - 3.0).abs() < 1e-9);
+        assert_eq!(wide.fit, file.view_box, "the page itself is the same");
+        // The drawing did not move: title, tags and scale bar are where the file has them.
+        let from = |svg: &str| svg[svg.find("<g id=\"labels\"").unwrap()..].to_string();
+        assert_eq!(from(&wide.svg), from(&file.svg));
+        // A page inside the table: one even canvas, no table edges across it. The file keeps them.
+        let [x, y, w, h] = file.view_box;
+        let (mid, small) = (DVec2::new(x + w / 2.0, y + h / 2.0), 20.0);
+        let inner = Some([mid.x - small, mid.y - small, 2.0 * small, 2.0 * small]);
+        let platforms = |o: SvgOptions| {
+            let svg = scene.render(&o).svg;
+            let at = svg.find("<g id=\"platforms\"").unwrap();
+            svg[at..at + svg[at..].find("</g>").unwrap()].matches("<path").count()
+        };
+        assert_eq!(platforms(SvgOptions { area: inner, aspect: Some(30.0), ..Default::default() }), 0);
+        assert!(platforms(SvgOptions { area: inner, ..Default::default() }) > 0);
+        assert!(platforms(SvgOptions { crop: false, aspect: Some(3.0), ..Default::default() }) > 0, "the whole table keeps its edges");
+        // A page with its own area shows where it ends.
+        let area = Some([0.0, 0.0, 200.0, 100.0]);
+        assert!(scene.render(&SvgOptions { area, aspect: Some(3.0), ..Default::default() }).svg.contains("id=\"page-area\""));
+        assert!(!scene.render(&SvgOptions { area, ..Default::default() }).svg.contains("id=\"page-area\""));
+    }
+
+    #[test]
     fn neutral_adjustments_leave_the_drawing_alone() {
         let (doc, scene) = demo_scene();
         let base = scene.render(&SvgOptions::default()).svg;
@@ -1250,7 +1401,8 @@ mod tests {
         assert_ne!(moved_label.svg, base.svg, "dragging the label changes it");
         let hidden = adj(&|a| a.hidden = true);
         assert!(!hidden.svg.contains(">M1<") && base.svg.contains(">M1<"), "a hidden part loses its label too");
-        let stack = scene.parts.iter().filter(|p| p.id == m1 || p.holds == Some(m1)).count();
+        let stack = base.hits.iter().filter(|h| scene.optic_for(h.id) == m1).count();
+        assert!(stack > 1, "M1 and what it stands on can be clicked");
         assert_eq!(hidden.hits.len() + stack, base.hits.len(), "its mount and post hide with it");
         assert!(doc.content_eq(&before), "the document never changes");
         // The same adjustments work on the real outline.

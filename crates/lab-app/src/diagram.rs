@@ -142,7 +142,14 @@ fn pointer(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, k
         let a = app.borrow();
         let mut slot = a.diagram.borrow_mut();
         let Some(editor) = slot.as_mut() else { return };
-        if editor.pointer(kind, x, y, w, h) {
+        let changed = match kind {
+            // The canvas has a new shape or was just shown.
+            "size" => editor.set_aspect(w / h),
+            "wheel-in" => editor.wheel(1.0, x, y, w, h),
+            "wheel-out" => editor.wheel(-1.0, x, y, w, h),
+            _ => editor.pointer(kind, x, y, w, h),
+        };
+        if changed {
             show(ui, editor, kind == "move");
         }
     }
