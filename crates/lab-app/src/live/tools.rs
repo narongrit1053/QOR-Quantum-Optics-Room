@@ -374,10 +374,10 @@ const TOOLS: &[Tool] = &[
         cmd: "set-symbol",
         group: Group::Write,
         usage: "--node ID --symbol NAME",
-        summary: "choose a part's symbol in the 2D Diagram (a name from symbols), or Auto to let LabSetup pick it",
+        summary: "choose a part's symbol in the 2D Diagram (a name from symbols), None to leave the part out of the diagram, or Auto to let LabSetup pick it",
         example: "live set-symbol --node 5 --symbol \"Beam block\" --doc TOKEN",
         example_args: || json!({"node": 5, "symbol": "Beam block"}),
-        schema: || obj(json!({"node": int("node id"), "symbol": text("symbol name from symbols, or Auto")}), &["node", "symbol"]),
+        schema: || obj(json!({"node": int("node id"), "symbol": text("symbol name from symbols, None (not drawn) or Auto")}), &["node", "symbol"]),
     },
     Tool {
         cmd: "remove",

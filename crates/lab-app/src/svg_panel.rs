@@ -461,6 +461,9 @@ impl SvgEditor {
     fn selection_text(&self) -> String {
         let Some(id) = self.selected else { return "No part selected. Click one in the preview or the list.".into() };
         let name = self.scene.part_name(id).unwrap_or("?");
+        if self.scene.is_none(id) {
+            return format!("{name}: not shown (2D symbol: None)");
+        }
         let Some(p) = self.draft.part(id).filter(|p| !p.is_neutral()) else { return format!("{name}: unchanged") };
         let mut notes = Vec::new();
         if p.dx != 0.0 || p.dy != 0.0 {
@@ -510,7 +513,7 @@ impl SvgEditor {
                 SvgPartRow {
                     name: name.into(),
                     selected: self.selected == Some(id),
-                    hidden: p.is_some_and(|p| p.hidden),
+                    hidden: self.scene.is_none(id) || p.is_some_and(|p| p.hidden),
                     symbol,
                     edited: p.is_some_and(|p| !p.is_neutral()),
                 }

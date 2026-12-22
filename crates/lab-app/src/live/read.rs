@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::features::node_features;
 use crate::beam_paths;
 use crate::preflight::{Issue, Kind};
-use crate::svg_symbols::{AUTO, symbol, symbol_choices};
+use crate::svg_symbols::{choice_name, symbol_choices};
 use super::protocol::{ErrorCode, LiveError, ReadRequest};
 use super::resolve::{quat_to_euler_deg, Ctx};
 
@@ -55,7 +55,7 @@ fn list_item(n: &Node, ctx: &Ctx) -> Value {
         "parent": parent_json(&n.parent), "attach": attach_name(&n.attach),
         "position": [n.position.x, n.position.y, n.position.z],
         "rotation": quat_to_euler_deg(n.rotation), "locked": n.locked,
-        "symbol_2d": n.symbol_2d.as_deref().and_then(symbol).map_or(AUTO, |s| s.name.as_str()),
+        "symbol_2d": choice_name(n.symbol_2d.as_deref()),
     })
 }
 
@@ -457,9 +457,11 @@ mod tests {
         assert!(names.as_array().unwrap().len() > 30);
         let choice = |w: &World| w.read(ReadRequest::List { platform: None }).unwrap()[0]["symbol_2d"].clone();
         assert_eq!(choice(&w), "Auto");
-        let block = symbol("block").unwrap();
+        let block = crate::svg_symbols::symbol("block").unwrap();
         w.doc.nodes[0].symbol_2d = Some(block.id.clone());
         assert_eq!(choice(&w), block.name.as_str());
+        w.doc.nodes[0].symbol_2d = Some("none".into());
+        assert_eq!(choice(&w), "None");
         w.doc.nodes[0].symbol_2d = Some("no-such-symbol".into());
         assert_eq!(choice(&w), "Auto", "an unknown id draws the automatic symbol");
     }

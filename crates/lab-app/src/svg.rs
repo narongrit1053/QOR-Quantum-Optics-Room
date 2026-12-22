@@ -11,7 +11,7 @@ use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteKind, PartExp
 use lab_core::part::{Geometry, PartDef};
 use lab_optics::Trace;
 
-use crate::svg_symbols::{Symbol, lens_shape, symbol as symbol_by_id, symbol_for};
+use crate::svg_symbols::{NONE_ID, Symbol, lens_shape, symbol as symbol_by_id, symbol_for};
 
 /// What the SVG shows besides outlines and beams, and the per-part adjustments of the export.
 #[derive(Clone, Debug)]
@@ -289,6 +289,10 @@ struct ScenePart {
     /// For a base, post or mount: the optic in its stack, whose move and hide it follows.
     holds: Option<NodeId>,
     symbol: Option<&'static Symbol>,
+    /// The user chose the symbol "None": the part is not in the diagram.
+    none: bool,
+    /// The user chose the symbol (or "None"), so the part does not follow its optic's "None".
+    picked: bool,
     /// Port-to-port length (mm) a stretching symbol (the cavity) is drawn at.
     length: Option<f64>,
     /// Short label drawn next to the part.
@@ -621,6 +625,8 @@ impl SvgScene {
                 in_light: !category.starts_with("posts") && !category.starts_with("mounts") && in_light(node.id, &shape, bottom, top),
                 holds: None,
                 symbol,
+                none: node.symbol_2d.as_deref() == Some(NONE_ID),
+                picked: node.symbol_2d.is_some(),
                 length,
                 tag: String::new(),
                 hull: shape,
@@ -709,6 +715,11 @@ impl SvgScene {
         self.parts.iter().find(|p| p.id == id).map(|p| p.name.as_str())
     }
 
+    /// The part has the symbol "None": it is not drawn.
+    pub fn is_none(&self, id: NodeId) -> bool {
+        self.parts.iter().any(|p| p.id == id && p.none)
+    }
+
     /// Some beam starts or ends on the part.
     pub fn beam_touches(&self, id: NodeId) -> bool {
         self.beam_parts.iter().any(|ends| ends.contains(&Some(id)))
@@ -747,7 +758,8 @@ impl SvgScene {
         let mut shown: Vec<(&ScenePart, PartExport, Vec<DVec2>)> = Vec::new();
         for p in &self.parts {
             let a = adj_of(p);
-            if a.hidden {
+            // Like a hidden part: what an optic stands on goes with it, the beams stay.
+            if a.hidden || p.none || (!p.picked && p.holds.is_some_and(|o| self.is_none(o))) {
                 continue;
             }
             let poly: Vec<DVec2> = match p.symbol.filter(|_| options.symbols) {
@@ -1578,6 +1590,34 @@ mod tests {
         assert_eq!(render_symbols(&doc, &catalog), auto);
         doc.node_mut(m1).unwrap().symbol_2d = None;
         assert_eq!(render_symbols(&doc, &catalog), auto);
+    }
+
+    #[test]
+    fn a_part_with_the_symbol_none_is_not_in_the_diagram() {
+        let (mut doc, scene) = demo_scene();
+        let m1 = id_of(&doc, "M1");
+        let catalog = Catalog::load_builtin().0;
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let draw = |doc: &Document, symbols| SvgScene::new(doc, &catalog, &trace).render(&SvgOptions { symbols, ..Default::default() });
+        let lines = |r: &Rendered| r.svg.matches("<line ").count();
+        let before = [true, false].map(|s| draw(&doc, s));
+        doc.node_mut(m1).unwrap().symbol_2d = Some("none".into());
+        let (loaded, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();
+        for (symbols, before) in [true, false].into_iter().zip(&before) {
+            let r = draw(&loaded, symbols);
+            assert!(before.svg.contains(">M1<") && !r.svg.contains(">M1<"), "no label");
+            assert!(before.hits.iter().any(|h| h.id == m1));
+            assert!(!r.hits.iter().any(|h| scene.optic_for(h.id) == m1), "neither the part nor what it stands on");
+            assert_eq!(lines(&r), lines(before), "the beams stay");
+            assert!(r.svg.contains(">M2<"), "the other tags keep their numbers");
+        }
+        // It is still listed, so its symbol can be put back.
+        let hidden = SvgScene::new(&loaded, &catalog, &trace);
+        assert!(hidden.is_none(m1) && hidden.optical_parts().any(|(id, ..)| id == m1));
+        // A mount with a symbol of its own stays.
+        let mount = scene.parts.iter().find(|p| p.holds == Some(m1)).unwrap().id;
+        doc.node_mut(mount).unwrap().symbol_2d = Some("block".into());
+        assert!(draw(&doc, true).hits.iter().any(|h| h.id == mount));
     }
 
     #[test]

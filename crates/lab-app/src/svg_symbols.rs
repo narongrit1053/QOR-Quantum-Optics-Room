@@ -132,14 +132,29 @@ pub fn symbol(id: &str) -> Option<&'static Symbol> {
 /// The inspector's entry for "pick the symbol automatically".
 pub const AUTO: &str = "Auto";
 
-/// The symbol with this display name (`None` for [`AUTO`] or an unknown name).
-pub fn symbol_named(name: &str) -> Option<&'static Symbol> {
-    symbols().iter().find(|s| s.name == name)
+/// The entry for "leave this part out of the 2D diagram", saved as [`NONE_ID`].
+pub const NONE: &str = "None";
+pub const NONE_ID: &str = "none";
+
+/// The `symbol_2d` value of a list entry (`None` for [`AUTO`] or an unknown name).
+pub fn choice_id(name: &str) -> Option<String> {
+    if name == NONE {
+        return Some(NONE_ID.into());
+    }
+    symbols().iter().find(|s| s.name == name).map(|s| s.id.clone())
 }
 
-/// The entries of the inspector's "2D symbol" list: [`AUTO`], then every symbol by name.
+/// The list entry of a `symbol_2d` value ([`AUTO`] when it is not set or no symbol has the id).
+pub fn choice_name(id: Option<&str>) -> &'static str {
+    match id {
+        Some(NONE_ID) => NONE,
+        _ => id.and_then(symbol).map_or(AUTO, |s| s.name.as_str()),
+    }
+}
+
+/// The entries of the inspector's "2D symbol" list: [`AUTO`], [`NONE`], then every symbol by name.
 pub fn symbol_choices() -> Vec<&'static str> {
-    std::iter::once(AUTO).chain(symbols().iter().map(|s| s.name.as_str())).collect()
+    [AUTO, NONE].into_iter().chain(symbols().iter().map(|s| s.name.as_str())).collect()
 }
 
 /// Which lens drawing a lens part gets: `convex`, `concave`, `plano-convex`, `plano-concave`,

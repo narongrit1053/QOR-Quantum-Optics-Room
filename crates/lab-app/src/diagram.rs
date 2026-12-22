@@ -104,6 +104,9 @@ pub fn ribbon(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
 
 /// One action from the page, its docks or the ribbon.
 fn run(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, action: &str) {
+    // Showing a part whose symbol is "None" gives it its automatic symbol back.
+    let none = app.borrow().diagram.borrow().as_ref().is_some_and(|e| e.selected_note().is_none() && e.selected().is_some_and(|id| e.scene().is_none(id)));
+    let action = if none && matches!(action, "hide" | "delete") { "symbol:Auto" } else { action };
     match action {
         "export" => return export(ui, app),
         _ if action.starts_with("symbol:") => {
@@ -248,7 +251,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
                 name: name.into(),
                 tag: tag(id).into(),
                 selected: editor.selected() == Some(id),
-                hidden: p.is_some_and(|p| p.hidden),
+                hidden: scene.is_none(id) || p.is_some_and(|p| p.hidden),
                 edited: p.is_some_and(|p| !p.is_neutral()),
             }
         })
@@ -301,7 +304,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         let r = p.rotation.rem_euclid(360.0);
         d.set_sel_rot([0.0, 90.0, 180.0, 270.0].iter().position(|q| (r - q).abs() < 1e-6).map_or(-1, |i| i as i32));
         d.set_sel_flip(p.flip);
-        d.set_sel_hidden(p.hidden);
+        d.set_sel_hidden(scene.is_none(id) || p.hidden);
         let moved = p.dx != 0.0 || p.dy != 0.0 || p.rotation != 0.0 || p.flip || p.scale != 1.0;
         d.set_sel_moved(
             if moved {

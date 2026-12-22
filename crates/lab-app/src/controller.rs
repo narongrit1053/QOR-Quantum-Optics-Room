@@ -270,7 +270,7 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
                 let choices: Vec<slint::SharedString> = if part { lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect() } else { Vec::new() };
                 ui.set_symbol_options(slint::ModelRc::new(slint::VecModel::from(choices)));
                 // Where the part's symbol sits in that list (0 is Auto), set on every refresh.
-                let picked = node.symbol_2d.as_deref().and_then(lab_app::svg_symbols::symbol).map_or(lab_app::svg_symbols::AUTO, |s| s.name.as_str());
+                let picked = lab_app::svg_symbols::choice_name(node.symbol_2d.as_deref());
                 let index = lab_app::svg_symbols::symbol_choices().iter().position(|c| *c == picked).unwrap_or(0);
                 ui.set_symbol_index(index as i32);
                 1
@@ -1100,9 +1100,10 @@ fn execute_sel_raw(
         let before = current_sel(&a.session);
         let select_requested = select.is_some();
         let key = (a.doc_token, a.session.history.state_id());
+        let old = a.session.doc.clone();
         match a.session.execute(command, Some(label)) {
             Ok(changes) => {
-                crate::beams::keep_full_trace(&mut a, key, &changes);
+                crate::beams::keep_full_trace(&mut a, key, &old);
                 if let Some(sel) = select {
                     let norm = normalize_sel(&a.session.doc, sel);
                     if norm.primary.is_some() {
@@ -1167,11 +1168,12 @@ pub(crate) fn undo_redo(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc
         let label = if redo { history.redo_label() } else { history.undo_label() }.map(str::to_owned);
         let before = current_sel(&a.session);
         let key = (a.doc_token, a.session.history.state_id());
+        let old = a.session.doc.clone();
         let result = if redo { a.session.redo() } else { a.session.undo() };
         match result {
             None => return,
             Some(Ok(changes)) => {
-                crate::beams::keep_full_trace(&mut a, key, &changes);
+                crate::beams::keep_full_trace(&mut a, key, &old);
                 if let Some(target) = changes.single_target()
                     && Some(target) != a.session.selection
                     && target.exists_in(&a.session.doc)

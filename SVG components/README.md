@@ -18,8 +18,9 @@ cavity drawings: `cavity-open` (the default), `cavity` (spacer body) and `cavity
 Beams, platforms, legend and scale bar are drawn in both modes.
 
 **2D symbol per part.** The Item Properties panel of a part has a **2D symbol** list: `Auto`
-(the matching described below) or any symbol of this folder. The choice is saved with the part
-in the project (`symbol_2d`, the symbol id), is one undo step, wins over `Auto` in the
+(the matching described below), `None` (the part, its label and the mount it stands in are not
+drawn; beams stay) or any symbol of this folder. The choice is saved with the part
+in the project (`symbol_2d`, the symbol id or `none`), is one undo step, wins over `Auto` in the
 export (GUI and CLI), and an id no symbol has is ignored.
 
 Also in both modes (settings of the **Export SVG** dialog, saved in the project as `svg_export`;

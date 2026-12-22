@@ -5,6 +5,8 @@
 - **AI agents can choose 2D symbols.** The new `set-symbol` live and MCP tool sets a part's symbol in the 2D Diagram, or puts it back to Auto, as one undo step. `symbols` lists the names, and `list` shows each part's choice.
 - **The 2D Diagram uses the whole canvas.** The drawing no longer sits in a strip between two empty white areas: the canvas is filled at every zoom, and the mouse wheel zooms at the pointer in smaller steps. A page with its own area shows a dashed frame where the exported page ends. The exported file is the same.
 - **No clamps in the symbol diagram.** With *Symbols* on, clamps, bases and other hardware beside or below the beam are left out, in the 2D Diagram and in the exported drawing. *Real outline* still shows them, and a part you give a symbol is always drawn.
+- **2D symbol "None".** Choose *None* in a part's 2D symbol list, or in the Symbols palette of the 2D Diagram, to leave the part out of the diagram and the exported drawing, with its label and mount. Beams through it stay. *Auto* (or *Hidden* in the diagram's properties) brings it back. AI agents can use it too.
+- **Fixed: beams ran past the parts that stop them** in the 2D Diagram after any edit made there.
 
 ## v0.0.23
 

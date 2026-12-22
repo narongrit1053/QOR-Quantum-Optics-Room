@@ -81,16 +81,27 @@ pub fn retrace(app: &mut AppState) {
     app.beams = lab_optics::trace_document(&app.session.doc, &|id| catalog.get(id).cloned());
 }
 
-/// A pins-only change leaves the beams as drawn: the mesh-blocked trace made for state `before`
-/// stays valid for the new state.
-pub fn keep_full_trace(app: &mut AppState, before: (u64, u64), changes: &lab_core::ChangeSet) {
+/// A change of the pins or of the 2D diagram (its settings, a part's symbol) leaves the beams as
+/// drawn: the mesh-blocked trace made for state `before` (document `old`) stays valid. The 3D
+/// view does not run behind the 2D diagram, so nothing would make a new one there.
+pub fn keep_full_trace(app: &mut AppState, before: (u64, u64), old: &lab_core::Document) {
     let now = (app.doc_token, app.session.history.state_id());
     if let Some((k, _)) = &mut app.beams_full
-        && changes.only_pins()
         && *k == before
+        && same_scene(old, &app.session.doc)
     {
         *k = now;
     }
+}
+
+fn same_scene(old: &lab_core::Document, new: &lab_core::Document) -> bool {
+    let mut old = old.clone();
+    old.svg_export = new.svg_export.clone();
+    old.beam_pins = new.beam_pins.clone();
+    for (o, n) in old.nodes.iter_mut().zip(&new.nodes) {
+        o.symbol_2d = n.symbol_2d.clone();
+    }
+    old.content_eq(new)
 }
 
 /// The Beam section for node `id`: hidden for parts without optical ports.
@@ -351,6 +362,33 @@ mod tests {
         app.beams_full = Some(((key.0, key.1 + 1), full));
         super::retrace(&mut app);
         assert!(app.beams.segments.len() > 1 && app.beams_full.is_none());
+    }
+
+    #[test]
+    fn a_2d_diagram_edit_keeps_the_viewport_trace_and_a_move_does_not() {
+        use lab_core::Command;
+        let mut app = app_with(lab_core::sample::demo_document());
+        let mut full = app.beams.clone();
+        full.segments.truncate(1);
+        let id = app.session.doc.nodes[0].id;
+        let export = lab_core::model::SvgExport { symbols: true, holes: true, ..Default::default() };
+        let mut moved = app.session.doc.nodes[0].position;
+        moved.x += 5.0;
+        let rotation = app.session.doc.nodes[0].rotation;
+        for (command, kept) in [
+            (Command::SetSymbol2d { id, symbol: Some("none".into()) }, true),
+            (Command::SetSvgExport(Box::new(export)), true),
+            (Command::SetPlacement { id, position: moved, rotation }, false),
+        ] {
+            let key = (app.doc_token, app.session.history.state_id());
+            app.beams_full = Some((key, full.clone()));
+            let old = app.session.doc.clone();
+            app.session.execute(command, None).unwrap();
+            assert_ne!(key.1, app.session.history.state_id(), "the document changed");
+            super::keep_full_trace(&mut app, key, &old);
+            super::retrace(&mut app);
+            assert_eq!(app.beams == full, kept);
+        }
     }
 
     #[test]

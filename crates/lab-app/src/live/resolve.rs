@@ -1086,6 +1086,8 @@ frame = { origin = [0, 0, 50], z = [0, 0, 1], x = [1, 0, 0] }
         assert_eq!(set(&w, "Beam blok").err().unwrap().code, ErrorCode::NotFound);
         assert_eq!(set(&w, &block.name).err().unwrap().code, ErrorCode::Refused, "nothing to change");
 
+        set(&w, "none").unwrap().command.apply(&mut w.doc).unwrap();
+        assert_eq!(w.doc.node(id).unwrap().symbol_2d.as_deref(), Some("none"));
         set(&w, "auto").unwrap().command.apply(&mut w.doc).unwrap();
         assert_eq!(w.doc.node(id).unwrap().symbol_2d, None);
 

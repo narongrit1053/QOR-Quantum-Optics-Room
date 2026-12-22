@@ -741,7 +741,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
     /// The 2D symbol the SVG export draws for this part, by symbol id (`None`: picked from the
-    /// part automatically). An id no symbol has is ignored.
+    /// part automatically). `none` leaves the part out of the diagram; any other id no symbol has
+    /// is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_2d: Option<String>,
 }
