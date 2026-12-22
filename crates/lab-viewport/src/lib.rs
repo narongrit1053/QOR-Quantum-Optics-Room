@@ -15,6 +15,8 @@
 //! picked; edits go through `lab_core::Command` on the UI side.
 
 mod beams;
+#[doc(hidden)]
+pub mod big_room;
 mod collide;
 mod export;
 mod camera;

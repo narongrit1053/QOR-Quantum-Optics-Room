@@ -47,6 +47,8 @@ mod ui_models;
 mod view_cube;
 mod wizard;
 mod zone;
+#[cfg(test)]
+mod big_room_speed;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
