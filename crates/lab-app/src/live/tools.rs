@@ -223,6 +223,15 @@ const TOOLS: &[Tool] = &[
         schema: none,
     },
     Tool {
+        cmd: "symbols",
+        group: Group::Read,
+        usage: "",
+        summary: "the 2D Diagram symbols that set-symbol takes; list shows each part's current choice as symbol_2d",
+        example: "live symbols",
+        example_args: empty,
+        schema: none,
+    },
+    Tool {
         cmd: "problems",
         group: Group::Read,
         usage: "[--kind KIND] [--node ID]",
@@ -360,6 +369,15 @@ const TOOLS: &[Tool] = &[
         example: "live note --node 5 --text \"Check angle\" --doc TOKEN",
         example_args: || json!({"node": 5, "text": "Check angle"}),
         schema: || obj(json!({"node": int("node id"), "text": text("note text")}), &["node", "text"]),
+    },
+    Tool {
+        cmd: "set-symbol",
+        group: Group::Write,
+        usage: "--node ID --symbol NAME",
+        summary: "choose a part's symbol in the 2D Diagram (a name from symbols), or Auto to let LabSetup pick it",
+        example: "live set-symbol --node 5 --symbol \"Beam block\" --doc TOKEN",
+        example_args: || json!({"node": 5, "symbol": "Beam block"}),
+        schema: || obj(json!({"node": int("node id"), "symbol": text("symbol name from symbols, or Auto")}), &["node", "symbol"]),
     },
     Tool {
         cmd: "remove",
@@ -695,7 +713,7 @@ Verify with `problems` (collisions, blocked beams, as in the Problems panel); `c
 
 const FLAGS: &str = r#"Flags become args one-to-one, with - turned into _ (--axis-height 75 sends axis_height: 75). A value that is
 a JSON number, array or object (--position "[10,0,0]", --to '{"node":4}') is sent as one, anything else as a
-string (--to room). String-valued options (part, id, name, text, search, hole, ...) are always sent as text, except
+string (--to room). String-valued options (part, id, name, text, symbol, search, hole, ...) are always sent as text, except
 --hole "[col,row]", which goes as an array. --json merges a
 JSON object of args over the flags. Prints the reply line; exit 0 if ok, 1 on an error reply, 2 on usage or
 connection failure."#;
@@ -730,8 +748,8 @@ mod tests {
 
     const ALL_CMDS: &[&str] = &[
         "status", "list", "platforms", "holes", "part", "catalog", "features", "beams", "bundles", "snapshot",
-        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets", "problems", "check",
-        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "remove", "detach", "aim_mirror",
+        "beam_paths", "beam_profile", "beam_at", "beam_pins", "measure", "presets", "symbols", "problems", "check",
+        "place", "stack", "place_bundle", "constrain", "move", "set_params", "rename", "note", "set_symbol", "remove", "detach", "aim_mirror",
         "pin_add", "pin_remove", "pin_rename", "zone_add", "zone_edit", "zone_remove", "room_set", "room_walls", "platform_add",
         "undo", "redo",
         "book", "book_list", "book_add", "book_remove", "book_import", "reload", "file", "file_status",

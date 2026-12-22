@@ -47,6 +47,8 @@ pub enum ReadRequest {
     Measure { a: MeasureEnd, b: MeasureEnd },
     /// Platform presets for `platform_add`.
     Presets,
+    /// The names `set_symbol` takes.
+    Symbols,
     /// The Problems panel rows (mesh collisions included), optionally only one `kind` or the rows
     /// involving `node`.
     Problems { kind: Option<String>, node: Option<u64> },
@@ -71,6 +73,8 @@ pub enum WriteRequest {
     SetParams { node: u64, params: Map<String, Value> },
     Rename { node: u64, name: String },
     Note { node: u64, text: String },
+    /// The part's symbol in the 2D Diagram: a name from `symbols`, or "Auto".
+    SetSymbol { node: u64, symbol: String },
     Remove { nodes: Vec<u64> },
     /// Frees an attached part into the room at its current world pose.
     Detach { node: u64 },
@@ -159,6 +163,7 @@ impl Request {
                 ReadRequest::BeamPins => "beam_pins",
                 ReadRequest::Measure { .. } => "measure",
                 ReadRequest::Presets => "presets",
+                ReadRequest::Symbols => "symbols",
                 ReadRequest::Problems { .. } => "problems",
             },
             Self::Write(w) => match w {
@@ -170,6 +175,7 @@ impl Request {
                 WriteRequest::SetParams { .. } => "set_params",
                 WriteRequest::Rename { .. } => "rename",
                 WriteRequest::Note { .. } => "note",
+                WriteRequest::SetSymbol { .. } => "set_symbol",
                 WriteRequest::Remove { .. } => "remove",
                 WriteRequest::Detach { .. } => "detach",
                 WriteRequest::AimMirror { .. } => "aim_mirror",
@@ -380,6 +386,7 @@ const ARGS: &[(&str, &[&str])] = &[
     ("beam_pins", &[]),
     ("measure", &["a", "b"]),
     ("presets", &[]),
+    ("symbols", &[]),
     ("problems", &["kind", "node"]),
     ("check", &["kind", "node"]),
     (
@@ -395,6 +402,7 @@ const ARGS: &[(&str, &[&str])] = &[
     ("set_params", &["node", "params"]),
     ("rename", &["node", "name"]),
     ("note", &["node", "text"]),
+    ("set_symbol", &["node", "symbol"]),
     ("remove", &["nodes"]),
     ("detach", &["node"]),
     ("aim_mirror", &["node", "target", "point", "hole", "platform"]),
@@ -697,6 +705,7 @@ mod tests {
             r(ReadRequest::Measure { a: MeasureEnd::Node(5), b: MeasureEnd::Point([1.0, 2.0, 3.0]) })
         );
         assert_eq!(p(r#"{"v":1,"cmd":"presets"}"#), r(ReadRequest::Presets));
+        assert_eq!(p(r#"{"v":1,"cmd":"symbols"}"#), r(ReadRequest::Symbols));
         assert_eq!(
             p(r#"{"v":1,"cmd":"zone_add","args":{"platform":1,"shape":"circle","center":[0,0],"radius":40}}"#),
             w(WriteRequest::ZoneAdd { platform: 1, shape: "circle".into(), center: Some([0.0, 0.0]), size: None, radius: Some(40.0), name: None })

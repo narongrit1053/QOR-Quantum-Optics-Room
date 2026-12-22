@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **AI agents can choose 2D symbols.** The new `set-symbol` live and MCP tool sets a part's symbol in the 2D Diagram, or puts it back to Auto, as one undo step. `symbols` lists the names, and `list` shows each part's choice.
+
 ## v0.0.23
 
 - **New LabSetup icon.** An atom array with a red L, in the style of the qSIM Laboratory logo, on the window, the taskbar, the program file and the installer.

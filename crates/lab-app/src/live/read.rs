@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::features::node_features;
 use crate::beam_paths;
 use crate::preflight::{Issue, Kind};
+use crate::svg_symbols::{AUTO, symbol, symbol_choices};
 use super::protocol::{ErrorCode, LiveError, ReadRequest};
 use super::resolve::{quat_to_euler_deg, Ctx};
 
@@ -54,6 +55,7 @@ fn list_item(n: &Node, ctx: &Ctx) -> Value {
         "parent": parent_json(&n.parent), "attach": attach_name(&n.attach),
         "position": [n.position.x, n.position.y, n.position.z],
         "rotation": quat_to_euler_deg(n.rotation), "locked": n.locked,
+        "symbol_2d": n.symbol_2d.as_deref().and_then(symbol).map_or(AUTO, |s| s.name.as_str()),
     })
 }
 
@@ -178,6 +180,7 @@ pub fn read(req: &ReadRequest, ctx: &Ctx, status: &StatusInfo) -> Result<Value, 
                 .chain([json!({"preset": "raised-bb", "label": "Raised breadboard (needs on: a platform)"})])
                 .collect(),
         ),
+        ReadRequest::Symbols => json!(symbol_choices()),
         ReadRequest::BeamPaths => beam_paths(ctx),
         ReadRequest::BeamProfile { path, node, samples } => beam_profile(ctx, path.as_deref(), *node, *samples)?,
         ReadRequest::BeamAt { point, path, z } => beam_at(ctx, *point, path.as_deref(), *z)?,
@@ -444,6 +447,21 @@ mod tests {
             assert!(items[0].get(k).is_some(), "missing {k}");
         }
         assert_eq!(items[0]["rotation"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn symbols_are_listed_and_list_shows_the_choice() {
+        let mut w = World::new();
+        let names = w.read(ReadRequest::Symbols).unwrap();
+        assert_eq!(names[0], "Auto");
+        assert!(names.as_array().unwrap().len() > 30);
+        let choice = |w: &World| w.read(ReadRequest::List { platform: None }).unwrap()[0]["symbol_2d"].clone();
+        assert_eq!(choice(&w), "Auto");
+        let block = symbol("block").unwrap();
+        w.doc.nodes[0].symbol_2d = Some(block.id.clone());
+        assert_eq!(choice(&w), block.name.as_str());
+        w.doc.nodes[0].symbol_2d = Some("no-such-symbol".into());
+        assert_eq!(choice(&w), "Auto", "an unknown id draws the automatic symbol");
     }
 
     #[test]
