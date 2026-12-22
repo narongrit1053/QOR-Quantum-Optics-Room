@@ -21,7 +21,7 @@ description: Production design tokens and rules for the LabSetup v0.0.18 GitHub 
 ## Typography & Geometry
 - **Font:** Self-hosted `Geist` (`fonts/geist-latin.woff2`), tabular numerals on specifications and package sizes, monospace (`"Cascadia Code", Consolas, monospace`) for CLI commands and filenames.
 - **Container:** `min(1160px, 100% - 32px)` (`1240px` for `.hero-shot`).
-- **Logo:** Exact unchanged `img/favicon.svg` (`28x28`) paired with live `LabSetup` text.
+- **Logo:** Exact unchanged `img/icon.svg` (`28x28`, the small atom-array icon) paired with live `LabSetup` text.
 - **Radii & Elevation:** `10px` window frames and mobile drawer, `6px` controls and code blocks, `999px` pill Download buttons and preview badge; frame shadow `0 10px 28px rgba(0, 0, 0, 0.50)`.
 - **Motion:** Single `260ms` hero rise-in (`cubic-bezier(0.16, 1, 0.3, 1)`), disabled under `@media (prefers-reduced-motion: reduce)`.
 - **Engineering:** Zero JS (`<details>/<summary>` mobile drawer), strict `<meta http-equiv="Content-Security-Policy">` with no inline styles or executable scripts, `44px` minimum mobile tap targets.
