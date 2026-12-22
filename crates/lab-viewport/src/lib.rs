@@ -29,6 +29,7 @@ mod inspect;
 mod isolate;
 mod measure;
 mod mesh;
+mod nearby;
 mod outline;
 mod overlay;
 mod part_box;

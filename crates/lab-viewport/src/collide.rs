@@ -1,5 +1,8 @@
 //! Collision detection between placed part nodes (broad-phase OBB + narrow-phase mesh SAT).
-//! Runs only when the scene or catalog changes, or when async GLB meshes finish loading.
+//! Runs only when the scene or catalog changes, or when async GLB meshes finish loading, and then
+//! only for the parts that changed (see [`Nearby`]).
+
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bevy::{
     camera::{primitives::Aabb, visibility::VisibilitySystems},
@@ -10,6 +13,7 @@ use lab_core::{Document, NodeId, Parent, Shape};
 
 use crate::glb::GlbLoading;
 use crate::host::{EventSender, PendingRequests, SettleFrames};
+use crate::nearby::{Bounds, Grid, world_bounds};
 use crate::scene::{MM, SceneIndex, SceneNode};
 use crate::{CatalogRes, FrameRequest, ViewportEvent};
 
@@ -24,7 +28,7 @@ pub(crate) struct CollidePlugin;
 
 impl Plugin for CollidePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Collisions>().add_systems(
+        app.init_resource::<Collisions>().init_resource::<Nearby>().add_systems(
             PostUpdate,
             detect_collisions
                 .after(VisibilitySystems::CalculateBounds)
@@ -258,17 +262,123 @@ pub(crate) fn is_ancestor(doc: &Document, ancestor: NodeId, mut id: NodeId) -> b
     false
 }
 
-struct PieceBox<'a> {
+/// One mesh piece of a part, as the last check saw it.
+struct Piece {
     id: NodeId,
+    mesh: AssetId<Mesh>,
+    aabb: Aabb,
+    global: GlobalTransform,
     obb: Obb,
+    /// World box of `obb` (shrunk by the tolerance).
     wmin: Vec3,
     wmax: Vec3,
-    mesh: &'a Mesh3d,
-    global: GlobalTransform,
+    /// World box of the whole piece, as entered in the grid.
+    bounds: Bounds,
+}
+
+/// The parts' mesh pieces and where they are, and the pairs that collide. The next check only looks
+/// at the parts whose pieces changed. A moved part, everything on it, and all parts of a loaded
+/// project come as new pieces, so nobody has to say what an edit did.
+#[derive(Resource, Default)]
+pub(crate) struct Nearby {
+    pieces: HashMap<Entity, Piece>,
+    of_node: HashMap<NodeId, Vec<Entity>>,
+    pub grid: Grid,
+    pairs: BTreeSet<(NodeId, NodeId)>,
+    /// Boxes the last check compared, for the tests that keep it from growing with the room.
+    looked: usize,
+}
+
+/// A piece in the world: its entity, part, mesh, box and place.
+type PieceRef<'a> = (Entity, NodeId, &'a Mesh3d, &'a Aabb, &'a GlobalTransform);
+
+/// Most triangles kept for the rest of a check (about 60 bytes each).
+const KEEP_TRIANGLES: usize = 2_000_000;
+
+impl Nearby {
+    fn take_out(&mut self, e: Entity) -> Option<NodeId> {
+        let old = self.pieces.remove(&e)?;
+        self.grid.remove(e, old.bounds);
+        if let Some(list) = self.of_node.get_mut(&old.id) {
+            list.retain(|o| *o != e);
+            if list.is_empty() {
+                self.of_node.remove(&old.id);
+            }
+        }
+        Some(old.id)
+    }
+
+    /// Brings the pieces and the colliding pairs up to date with the world.
+    fn update<'a>(&mut self, doc: &Document, meshes: &Assets<Mesh>, world: impl Iterator<Item = PieceRef<'a>>) {
+        let mut changed = BTreeSet::new();
+        let mut seen = HashSet::with_capacity(self.pieces.len());
+        for (e, id, mesh, aabb, global) in world {
+            seen.insert(e);
+            let mesh = mesh.0.id();
+            let same = |p: &Piece| {
+                p.id == id && p.mesh == mesh && p.global == *global && p.aabb.center == aabb.center && p.aabb.half_extents == aabb.half_extents
+            };
+            if self.pieces.get(&e).is_some_and(same) {
+                continue;
+            }
+            changed.extend(self.take_out(e));
+            changed.insert(id);
+            let (obb, wmin, wmax) = obb_from_aabb(aabb, global);
+            let bounds = world_bounds(aabb, global);
+            self.grid.insert(e, bounds);
+            self.of_node.entry(id).or_default().push(e);
+            self.pieces.insert(e, Piece { id, mesh, aabb: *aabb, global: *global, obb, wmin, wmax, bounds });
+        }
+        let gone: Vec<Entity> = self.pieces.keys().filter(|e| !seen.contains(*e)).copied().collect();
+        changed.extend(gone.into_iter().filter_map(|e| self.take_out(e)));
+
+        self.looked = 0;
+        self.pairs.retain(|(a, b)| !changed.contains(a) && !changed.contains(b));
+        let mut triangles: HashMap<Entity, Option<Vec<WorldTri>>> = HashMap::new();
+        let mut kept = 0;
+        for id in &changed {
+            for e in self.of_node.get(id).into_iter().flatten() {
+                let a = &self.pieces[e];
+                let mut near = Vec::new();
+                self.looked += self.grid.overlapping(a.bounds, |o| near.push(o));
+                for o in near {
+                    let b = &self.pieces[&o];
+                    // Two changed parts are compared once, from the one with the lower id.
+                    if b.id == *id || (b.id < *id && changed.contains(&b.id)) || !aabb_overlap(a.wmin, a.wmax, b.wmin, b.wmax) {
+                        continue;
+                    }
+                    let pair = (a.id.min(b.id), a.id.max(b.id));
+                    if self.pairs.contains(&pair)
+                        || is_ancestor(doc, a.id, b.id)
+                        || is_ancestor(doc, b.id, a.id)
+                        || !obb_overlap(&a.obb, &b.obb)
+                    {
+                        continue;
+                    }
+                    for (e, p) in [(*e, a), (o, b)] {
+                        triangles.entry(e).or_insert_with(|| {
+                            let t = meshes.get(p.mesh).and_then(|m| piece_triangles(m, &p.global));
+                            kept += t.as_ref().map_or(0, Vec::len);
+                            t
+                        });
+                    }
+                    if let (Some(ta), Some(tb)) = (&triangles[e], &triangles[&o])
+                        && meshes_collide(ta, a.wmin, a.wmax, tb, b.wmin, b.wmax)
+                    {
+                        self.pairs.insert(pair);
+                    }
+                    if kept > KEEP_TRIANGLES {
+                        triangles.clear();
+                        kept = 0;
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn detect_collisions(
+pub(crate) fn detect_collisions(
     pending: Res<PendingRequests>,
     index: Res<SceneIndex>,
     catalog: Res<CatalogRes>,
@@ -276,8 +386,9 @@ fn detect_collisions(
     // Not `Changed<Mesh3d>`: Bevy also sets it when a material changes, so every hover tint would
     // check all parts again. Meshes are never swapped in place; edits arrive as `ApplyChanges`.
     added: Query<(), (With<SceneNode>, Or<(Added<SceneNode>, Added<Mesh3d>, Added<Aabb>)>)>,
-    pieces: Query<(&SceneNode, &Mesh3d, &Aabb, &GlobalTransform)>,
+    pieces: Query<(Entity, &SceneNode, &Mesh3d, &Aabb, &GlobalTransform)>,
     meshes: Res<Assets<Mesh>>,
+    mut nearby: ResMut<Nearby>,
     mut collisions: ResMut<Collisions>,
     events: Res<EventSender>,
     mut settle: ResMut<SettleFrames>,
@@ -296,63 +407,23 @@ fn detect_collisions(
     }
     *dirty = false;
 
-    let mut pairs = Vec::new();
-    if let Some(doc) = index.snapshot.as_ref() {
-        let boxes: Vec<PieceBox<'_>> = pieces
-            .iter()
-            .filter_map(|(scene_node, mesh, aabb, global)| {
-                let node = doc.node(scene_node.0)?;
-                if !matches!(node.shape, Shape::Part) {
-                    return None;
-                }
-                let (obb, wmin, wmax) = obb_from_aabb(aabb, global);
-                Some(PieceBox { id: scene_node.0, obb, wmin, wmax, mesh, global: *global })
-            })
-            .collect();
-        let mut piece_tris: Vec<Option<Option<Vec<WorldTri>>>> = vec![None; boxes.len()];
-
-        for i in 0..boxes.len() {
-            for j in (i + 1)..boxes.len() {
-                let (a, b) = (&boxes[i], &boxes[j]);
-                if a.id == b.id || is_ancestor(doc, a.id, b.id) || is_ancestor(doc, b.id, a.id) {
-                    continue;
-                }
-                let pair = (a.id.min(b.id), a.id.max(b.id));
-                if pairs.contains(&pair) {
-                    continue;
-                }
-                if !aabb_overlap(a.wmin, a.wmax, b.wmin, b.wmax) || !obb_overlap(&a.obb, &b.obb) {
-                    continue;
-                }
-                for idx in [i, j] {
-                    if piece_tris[idx].is_none() {
-                        piece_tris[idx] = Some(meshes.get(&boxes[idx].mesh.0).and_then(|m| piece_triangles(m, &boxes[idx].global)));
-                    }
-                }
-                let (Some(ta), Some(tb)) = (
-                    piece_tris[i].as_ref().and_then(|o| o.as_deref()),
-                    piece_tris[j].as_ref().and_then(|o| o.as_deref()),
-                ) else {
-                    continue;
-                };
-                if meshes_collide(ta, a.wmin, a.wmax, tb, b.wmin, b.wmax) {
-                    pairs.push(pair);
-                }
-            }
+    match index.snapshot.as_ref() {
+        Some(doc) => {
+            let parts = pieces.iter().filter(|(_, n, ..)| doc.node(n.0).is_some_and(|n| matches!(n.shape, Shape::Part)));
+            nearby.update(doc, &meshes, parts.map(|(e, n, mesh, aabb, global)| (e, n.0, mesh, aabb, global)));
         }
-        pairs.sort();
-        pairs.dedup();
+        None => *nearby = Nearby::default(),
     }
 
-    if collisions.0 != pairs {
-        collisions.0 = pairs.clone();
-        events.send(ViewportEvent::Collisions(pairs));
+    if !collisions.0.iter().eq(&nearby.pairs) {
+        collisions.0 = nearby.pairs.iter().copied().collect();
+        events.send(ViewportEvent::Collisions(collisions.0.clone()));
         settle.0 = settle.0.max(2);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::f32::consts::FRAC_PI_4;
 
@@ -368,6 +439,7 @@ mod tests {
             .init_resource::<GlbLoading>()
             .init_resource::<SettleFrames>()
             .init_resource::<Collisions>()
+            .init_resource::<Nearby>()
             .insert_resource(Assets::<Mesh>::default())
             .insert_resource(EventSender::new(tx, || {}))
             .add_systems(Update, detect_collisions);
@@ -592,5 +664,160 @@ mod tests {
             Vec3::new(0.0, 0.0, -0.005),
             Vec3::new(0.02, 0.02, 0.005),
         ));
+    }
+
+    /// The check as it was before [`Nearby`]: every pair of pieces, from nothing.
+    fn all_pairs(world: &mut World) -> Vec<(NodeId, NodeId)> {
+        let doc = world.resource::<SceneIndex>().snapshot.clone().unwrap();
+        let mut query = world.query::<(&SceneNode, &Mesh3d, &Aabb, &GlobalTransform)>();
+        let pieces: Vec<_> = query
+            .iter(world)
+            .filter(|(n, ..)| doc.node(n.0).is_some_and(|n| matches!(n.shape, Shape::Part)))
+            .map(|(n, mesh, aabb, global)| (n.0, mesh, obb_from_aabb(aabb, global), global))
+            .collect();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let triangles: Vec<_> = pieces.iter().map(|(_, mesh, _, global)| piece_triangles(meshes.get(&mesh.0).unwrap(), global).unwrap()).collect();
+        let mut pairs = BTreeSet::new();
+        for (i, (a, _, (obb_a, min_a, max_a), _)) in pieces.iter().enumerate() {
+            for (j, (b, _, (obb_b, min_b, max_b), _)) in pieces.iter().enumerate().skip(i + 1) {
+                if a != b
+                    && aabb_overlap(*min_a, *max_a, *min_b, *max_b)
+                    && !is_ancestor(&doc, *a, *b)
+                    && !is_ancestor(&doc, *b, *a)
+                    && obb_overlap(obb_a, obb_b)
+                    && meshes_collide(&triangles[i], *min_a, *max_a, &triangles[j], *min_b, *max_b)
+                {
+                    pairs.insert((*a.min(b), *a.max(b)));
+                }
+            }
+        }
+        pairs.into_iter().collect()
+    }
+
+    /// The scene of `doc` with everything the check needs, without a renderer.
+    pub(crate) fn scene_app(doc: &Document, catalog: std::sync::Arc<lab_catalog::Catalog>) -> App {
+        let (tx, _rx) = async_channel::unbounded();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::mesh::MeshPlugin, bevy::transform::TransformPlugin))
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::hole_material::HoleTopMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<PendingRequests>()
+            .init_resource::<GlbLoading>()
+            .init_resource::<SettleFrames>()
+            .init_resource::<crate::picking::Selection>()
+            .insert_resource(crate::host::Shadows(false, false))
+            .insert_resource(EventSender::new(tx, || {}))
+            .add_plugins((crate::scene::ScenePlugin { document: doc.clone() }, CollidePlugin))
+            .insert_resource(CatalogRes(catalog))
+            .add_systems(PostUpdate, bevy::camera::visibility::calculate_bounds.in_set(VisibilitySystems::CalculateBounds));
+        // As Bevy's visibility plugin does; its ray cast only sees pieces that have one.
+        app.world_mut().register_required_components::<Mesh3d, Visibility>();
+        app.update();
+        app.world_mut().resource_mut::<PendingRequests>().0.clear();
+        app
+    }
+
+    pub(crate) fn send(app: &mut App, request: FrameRequest) {
+        app.world_mut().resource_mut::<PendingRequests>().0 = vec![request];
+        app.update();
+        app.world_mut().resource_mut::<PendingRequests>().0.clear();
+    }
+
+    /// Random edits of a test room: after each one the pairs are those of a check from nothing, and
+    /// the check looked at few parts.
+    #[test]
+    fn checking_only_what_changed_finds_the_same_collisions() {
+        use lab_core::glam::{DQuat, DVec3};
+        use lab_core::{Attach, Command, History, Parent};
+        let catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
+        let mut doc = crate::big_room::big_room(&catalog, 160);
+        let mut app = scene_app(&doc, catalog.clone());
+        let first = all_pairs(app.world_mut());
+        assert!(!first.is_empty(), "the room has collisions");
+        assert_eq!(app.world().resource::<Collisions>().0, first);
+
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) as usize % n
+        };
+        let mut history = History::default();
+        let (mut done, mut results) = ([0; 9], BTreeSet::new());
+        for step in 0..400 {
+            let node = doc.nodes[next(doc.nodes.len())].clone();
+            let shift = DVec3::new(next(160) as f64 - 80.0, next(160) as f64 - 80.0, next(20) as f64 - 5.0);
+            let turn = DQuat::from_rotation_z(next(628) as f64 / 100.0);
+            let set = |parent, attach, position, rotation| Command::SetAttach { id: node.id, parent, attach, position, rotation };
+            let kind = next(9);
+            let changes = match kind {
+                0 | 1 => history.execute(&mut doc, set(node.parent, Attach::Free, node.position + shift, node.rotation)),
+                2 => history.execute(&mut doc, set(node.parent, Attach::Free, node.position, turn * node.rotation)),
+                3 => {
+                    let mut copy = node.clone();
+                    (copy.id, copy.attach) = (NodeId(doc.next_free_id()), Attach::Free);
+                    copy.position += shift;
+                    history.execute(&mut doc, Command::PlaceAssembly { nodes: vec![copy] })
+                }
+                4 if doc.nodes.len() > 120 => history.execute(&mut doc, Command::RemoveNodes(vec![node.id])),
+                5 | 6 => match if kind == 5 { history.undo(&mut doc) } else { history.redo(&mut doc) } {
+                    Some(result) => result,
+                    None => continue,
+                },
+                // Off its mount, where it is; then onto another part, where it is or beside it.
+                7 => {
+                    let (Some((p, q)), Some(table)) = (doc.node_pose(node.id), doc.root_platform(node.id)) else { continue };
+                    history.execute(&mut doc, set(Parent::Platform(table), Attach::Free, p, q))
+                }
+                8 => {
+                    let on = doc.nodes[next(doc.nodes.len())].id;
+                    history.execute(&mut doc, set(Parent::Node(on), Attach::Free, shift / 4.0, node.rotation))
+                }
+                _ => continue,
+            };
+            // Onto itself or a part it carries: refused.
+            let Ok(changes) = changes else { continue };
+            done[kind] += 1;
+            send(&mut app, FrameRequest::ApplyChanges(Box::new(doc.clone()), changes));
+            let want = all_pairs(app.world_mut());
+            assert_eq!(app.world().resource::<Collisions>().0, want, "step {step}, edit {kind}");
+            results.insert(want);
+            if step % 60 == 59 {
+                send(&mut app, FrameRequest::LoadDocument(Box::new(doc.clone())));
+                assert_eq!(all_pairs(app.world_mut()), app.world().resource::<Collisions>().0, "loaded again");
+            }
+        }
+        assert!(done.iter().all(|&n| n >= 5) && results.len() > 60, "too few kinds of edit: {done:?}, {} results", results.len());
+
+        // A new catalog draws every part again.
+        app.insert_resource(CatalogRes(catalog));
+        app.update();
+        assert_eq!(all_pairs(app.world_mut()), app.world().resource::<Collisions>().0);
+    }
+
+    /// Work counted, not timed: a check from nothing grows with the room, not with its square, and
+    /// moving one stack looks at its neighbours only.
+    #[test]
+    fn the_work_does_not_grow_with_the_square_of_the_room() {
+        use lab_core::{Command, History};
+        let catalog = std::sync::Arc::new(lab_catalog::Catalog::load_builtin().0);
+        let work: Vec<(usize, usize)> = [900, 3600]
+            .into_iter()
+            .map(|parts| {
+                let mut doc = crate::big_room::big_room(&catalog, parts);
+                let mut app = scene_app(&doc, catalog.clone());
+                let full = app.world().resource::<Nearby>().looked;
+                let base = doc.nodes.iter().find(|n| n.name == "S5 base").unwrap().clone();
+                let command = Command::SetPlacement { id: base.id, position: base.position + lab_core::glam::DVec3::X, rotation: base.rotation };
+                let changes = History::default().execute(&mut doc, command).unwrap();
+                send(&mut app, FrameRequest::ApplyChanges(Box::new(doc), changes));
+                (full, app.world().resource::<Nearby>().looked)
+            })
+            .collect();
+        println!("boxes looked at (whole room, one stack moved): {work:?}");
+        assert!(work[1].0 < 5 * work[0].0, "{work:?}");
+        assert!(work[1].1 < 3 * work[0].1 && work[1].1 * 100 < work[1].0, "{work:?}");
     }
 }
