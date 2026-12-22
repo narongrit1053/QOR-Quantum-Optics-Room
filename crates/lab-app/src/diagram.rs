@@ -47,7 +47,7 @@ pub fn set_workspace(ui: &AppWindow, app: &Rc<RefCell<AppState>>, diagram: bool)
         return;
     }
     if a.diagram.borrow().is_none() {
-        let scene = SvgScene::new(&a.session.doc, &a.catalog, &a.beams).stale(&a.beams_stale);
+        let scene = SvgScene::after(None, &a.session.doc, &a.catalog, &a.beams).stale(&a.beams_stale);
         let mut editor = SvgEditor::new(scene, a.session.doc.svg_export.clone());
         // Start on the part selected in 3D.
         if let Some(SelectionTarget::Node(id)) = a.session.selection {
@@ -65,7 +65,7 @@ pub fn refresh(ui: &AppWindow, app: &AppState) {
     if editor.dragging() {
         return;
     }
-    let scene = SvgScene::new(&app.session.doc, &app.catalog, &app.beams).stale(&app.beams_stale);
+    let scene = SvgScene::after(Some(editor.scene()), &app.session.doc, &app.catalog, &app.beams).stale(&app.beams_stale);
     editor.reload(scene, app.session.doc.svg_export.clone());
     if editor.selected_note().is_none()
         && let Some(SelectionTarget::Node(id)) = app.session.selection

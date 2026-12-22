@@ -82,6 +82,12 @@ fn times_of_one_edit() {
         });
         let a = app.borrow();
         time("  2D: the drawing's parts", &mut || drop(lab_app::svg::SvgScene::new(&a.session.doc, &a.catalog, &a.beams)));
+        let scene = lab_app::svg::SvgScene::new(&a.session.doc, &a.catalog, &a.beams);
+        let options = lab_app::svg::SvgOptions { aspect: Some(1.5), ..(&a.session.doc.svg_export).into() };
+        time("  2D: hole grids", &mut || a.session.doc.platforms.iter().for_each(|p| drop(lab_core::compute_holes(p))));
+        time("  2D: the page as text", &mut || drop(scene.render(&options)));
+        let svg = scene.render(&options).svg;
+        time(&format!("  2D: the text ({} kB) as an image", svg.len() / 1000), &mut || drop(slint::Image::load_from_svg_data(svg.as_bytes())));
         drop(a);
         time("a whole edit in 2D", &mut || {
             let command = step(&app, base);

@@ -2,13 +2,14 @@
 //! at real size, placed at each part's optical port) and short tags, the beams coloured by
 //! wavelength, a scale bar and a legend, as one SVG string. Pure: no GPU, no window.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::Arc;
 
 use lab_catalog::Catalog;
-use lab_core::glam::{DVec2, DVec3};
+use lab_core::glam::{DAffine3, DVec2, DVec3};
 use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteKind, PartExport, Shape, SvgExport, SvgTheme};
-use lab_core::part::{Geometry, PartDef};
+use lab_core::part::{Geometry, Params, PartDef};
 use lab_optics::Trace;
 
 use crate::svg_symbols::{NONE_ID, Symbol, lens_shape, symbol as symbol_by_id, symbol_for};
@@ -249,6 +250,72 @@ fn centroid(poly: &[DVec2]) -> DVec2 {
     c / (3.0 * area2)
 }
 
+/// Page boxes by the square of the page they reach into, so a part is compared with what is around
+/// it and not with the whole room.
+struct Near {
+    size: f64,
+    squares: HashMap<(i64, i64), Vec<usize>>,
+    /// Boxes over too many squares, and those with no limits: near everything.
+    always: Vec<usize>,
+}
+
+impl Near {
+    /// `size`: the edge of a square, mm, about the size of what is put in.
+    fn new(size: f64) -> Self {
+        Self { size, squares: HashMap::new(), always: Vec::new() }
+    }
+
+    fn of(size: f64, boxes: impl Iterator<Item = (DVec2, DVec2)>) -> Self {
+        let mut near = Self::new(size);
+        boxes.enumerate().for_each(|(i, b)| near.insert(i, b));
+        near
+    }
+
+    fn squares((lo, hi): (DVec2, DVec2), size: f64) -> Option<impl Iterator<Item = (i64, i64)>> {
+        let (a, b) = ((lo / size).floor(), (hi / size).floor());
+        let n = (b - a + 1.0).max(DVec2::ZERO);
+        // Also refuses boxes that are not numbers.
+        (n.x * n.y <= 256.0 && a.is_finite() && b.is_finite())
+            .then(|| (a.x as i64..=b.x as i64).flat_map(move |x| (a.y as i64..=b.y as i64).map(move |y| (x, y))))
+    }
+
+    fn insert(&mut self, i: usize, b: (DVec2, DVec2)) {
+        match Self::squares(b, self.size) {
+            Some(squares) => squares.for_each(|s| self.squares.entry(s).or_default().push(i)),
+            None => self.always.push(i),
+        }
+    }
+
+    /// Everything that may touch the box, in the order of its number.
+    fn near(&self, b: (DVec2, DVec2)) -> Vec<usize> {
+        let mut out = self.always.clone();
+        #[cfg(test)]
+        let b = if tests::COMPARE_ALL.get() { (DVec2::MIN, DVec2::MAX) } else { b };
+        match Self::squares(b, self.size) {
+            Some(squares) => squares.filter_map(|s| self.squares.get(&s)).for_each(|v| out.extend(v)),
+            None => self.squares.values().for_each(|v| out.extend(v)),
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// The box outside which no point counts as inside the convex polygon ([`point_in_convex`] has a
+/// tolerance, which reaches far beyond a very sharp corner: such a polygon has no limits).
+fn limits(poly: &[DVec2]) -> (DVec2, DVec2) {
+    let edges: Vec<DVec2> = (0..poly.len()).map(|i| poly[(i + 1) % poly.len()] - poly[i]).filter(|e| e.length() >= 1e-9).collect();
+    let sharp = (0..edges.len()).any(|i| {
+        let (a, b) = (edges[i], edges[(i + 1) % edges.len()]);
+        a.dot(b) < 0.0 && a.perp_dot(b).abs() < 0.04 * a.length() * b.length()
+    });
+    if sharp || edges.len() < 3 {
+        return (DVec2::MIN, DVec2::MAX);
+    }
+    let (lo, hi) = box_of(poly);
+    (lo - DVec2::splat(5.0), hi + DVec2::splat(5.0))
+}
+
 /// A round length near `target` (1, 2 or 5 times a power of ten).
 fn nice_length(target: f64) -> f64 {
     let pow = 10f64.powf(target.log10().floor());
@@ -274,11 +341,14 @@ fn clip_line(a: DVec2, b: DVec2, lo: DVec2, hi: DVec2) -> Option<(DVec2, DVec2)>
 /// A part as the export sees it: footprint, symbol and placement, in page space (mm, y down).
 struct ScenePart {
     id: NodeId,
+    /// What the footprint was made from: with the same again, it is the same.
+    made_from: (String, Params, Shape, DAffine3),
     name: String,
     /// Convex footprint seen from above.
     hull: Vec<DVec2>,
     /// Highest point of the part (world z, mm): what is lower is drawn under it.
     top: f64,
+    bottom: f64,
     /// Centre of the footprint's box along and across the beam: pivot of an outline's adjustments.
     pivot: DVec2,
     /// The part's optical port (mean of its ports): where a symbol's origin goes.
@@ -307,10 +377,14 @@ struct ScenePart {
 /// while the user drags.
 pub struct SvgScene {
     name: String,
+    /// The library the parts were drawn from, when the next drawing may reuse their footprints.
+    catalog: Option<Arc<Catalog>>,
     outlines: Vec<Vec<DVec2>>,
     holes: Vec<DVec2>,
     hole_r: f64,
     parts: Vec<ScenePart>,
+    /// Where each part is in `parts`.
+    index: HashMap<NodeId, usize>,
     /// (start, end, wavelength nm, ends in free space)
     beams: Vec<(DVec2, DVec2, f64, bool)>,
     /// The laser of each beam, and the lasers whose beams are out of date.
@@ -422,6 +496,10 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
     let font = TAG_FONT * u;
     let solids: Vec<_> = items.iter().map(|(.., poly)| box_of(poly)).collect();
     let mut placed: Vec<(DVec2, DVec2)> = Vec::new();
+    let size = 100.0 * u;
+    let near_solids = Near::of(size, solids.iter().copied());
+    let near_beams = Near::of(size, beams.iter().map(|(a, b)| (a.min(*b), a.max(*b))));
+    let mut near_placed = Near::new(size);
     let mut out = Vec::new();
     for (i, (axis, text, poly)) in items.iter().enumerate() {
         let c = poly.iter().sum::<DVec2>() / poly.len().max(1) as f64;
@@ -437,9 +515,11 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
                 let half = dir.x.abs() * size.x / 2.0 + dir.y.abs() * size.y / 2.0;
                 let at = c + *dir * (reach + half + 3.0 * u * (1.0 + ring));
                 let tag = (at - size / 2.0, at + size / 2.0);
-                let crowd = solids.iter().enumerate().filter(|(j, b)| *j != i && overlap(tag, **b, 1.5 * u)).count()
-                    + beams.iter().filter(|(a, b)| clip_line(*a, *b, tag.0 - DVec2::splat(1.6 * u), tag.1 + DVec2::splat(1.6 * u)).is_some()).count()
-                    + placed.iter().filter(|b| overlap(tag, **b, u)).count();
+                // What is further than this from the tag cannot touch it, with any of the gaps below.
+                let around = (tag.0 - DVec2::splat(2.0 * u), tag.1 + DVec2::splat(2.0 * u));
+                let crowd = near_solids.near(around).into_iter().filter(|&j| j != i && overlap(tag, solids[j], 1.5 * u)).count()
+                    + near_beams.near(around).into_iter().filter(|&j| clip_line(beams[j].0, beams[j].1, tag.0 - DVec2::splat(1.6 * u), tag.1 + DVec2::splat(1.6 * u)).is_some()).count()
+                    + near_placed.near(around).into_iter().filter(|&j| overlap(tag, placed[j], u)).count();
                 if crowd == 0 {
                     best = Some((0, at));
                     break 'search;
@@ -450,6 +530,7 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
             }
         }
         let at = best.map_or(c, |(_, at)| at);
+        near_placed.insert(placed.len(), (at - size / 2.0, at + size / 2.0));
         placed.push((at - size / 2.0, at + size / 2.0));
         out.push(at);
     }
@@ -518,6 +599,17 @@ fn beam_look(nm: f64, rank: usize, theme: SvgTheme) -> (String, &'static [f64]) 
 
 impl SvgScene {
     pub fn new(doc: &Document, catalog: &Catalog, trace: &Trace) -> Self {
+        Self::build(doc, catalog, trace, None)
+    }
+
+    /// The same as [`SvgScene::new`], sooner: takes the footprints of the parts that are as they
+    /// were (part, parameters and place) from the drawing `before` this one.
+    pub fn after(before: Option<&SvgScene>, doc: &Document, catalog: &Arc<Catalog>, trace: &Trace) -> Self {
+        let before = before.filter(|b| b.catalog.as_ref().is_some_and(|c| Arc::ptr_eq(c, catalog)));
+        Self { catalog: Some(catalog.clone()), ..Self::build(doc, catalog, trace, before) }
+    }
+
+    fn build(doc: &Document, catalog: &Catalog, trace: &Trace, before: Option<&SvgScene>) -> Self {
         let flip = |p: DVec2| DVec2::new(p.x, -p.y);
         let mut outlines: Vec<Vec<DVec2>> = Vec::new();
         let mut holes: Vec<DVec2> = Vec::new();
@@ -534,10 +626,13 @@ impl SvgScene {
                 holes.extend(set.iter().map(|i| flip(to_world(set.position(i)))));
             }
         }
+        let sources: HashSet<NodeId> = trace.segments.iter().map(|s| s.source).collect();
+        let near_beams = Near::of(200.0, trace.segments.iter().map(|s| (flip(s.start.truncate()), flip(s.end.truncate()))).map(|(a, b)| (a.min(b), a.max(b))));
         let in_light = |id: NodeId, shape: &[DVec2], bottom: f64, top: f64| {
-            trace.segments.iter().any(|s| {
-                s.source == id
-                    || clip_convex(flip(s.start.truncate()), flip(s.end.truncate()), shape).is_some_and(|(t0, t1)| {
+            let (lo, hi) = box_of(shape);
+            sources.contains(&id)
+                || near_beams.near((lo - DVec2::ONE, hi + DVec2::ONE)).into_iter().map(|i| &trace.segments[i]).any(|s| {
+                    clip_convex(flip(s.start.truncate()), flip(s.end.truncate()), shape).is_some_and(|(t0, t1)| {
                         let z = s.start.z + (s.end.z - s.start.z) * (t0 + t1) / 2.0;
                         (bottom..=top).contains(&z)
                     })
@@ -548,11 +643,19 @@ impl SvgScene {
             let def = catalog.get(&node.part);
             let Some(pose) = lab_optics::world_pose(doc, node.id) else { continue };
             let world = |p: DVec3| flip(pose.transform_point3(p).truncate());
-            let local = local_points(def, node);
-            let top = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MIN, f64::max);
-            let bottom = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MAX, f64::min);
-            let points: Vec<DVec2> = local.into_iter().map(world).collect();
-            let shape = hull(points);
+            let old = before.and_then(|b| b.part(node.id)).filter(|p| {
+                let (part, params, shape, at) = &p.made_from;
+                *at == pose && *part == node.part && *params == node.params && *shape == node.shape
+            });
+            let (shape, top, bottom) = match old {
+                Some(p) => (p.hull.clone(), p.top, p.bottom),
+                None => {
+                    let local = local_points(def, node);
+                    let top = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MIN, f64::max);
+                    let bottom = local.iter().map(|p| pose.transform_point3(*p).z).fold(f64::MAX, f64::min);
+                    (hull(local.into_iter().map(world).collect()), top, bottom)
+                }
+            };
             if shape.len() < 3 {
                 continue;
             }
@@ -622,6 +725,7 @@ impl SvgScene {
             kinds.push(kind.unwrap_or("").to_string());
             parts.push(ScenePart {
                 id: node.id,
+                made_from: (node.part.clone(), node.params.clone(), node.shape.clone(), pose),
                 name: node.name.clone(),
                 pivot,
                 origin,
@@ -637,8 +741,10 @@ impl SvgScene {
                 tag: String::new(),
                 hull: shape,
                 top,
+                bottom,
             });
         }
+        let index: HashMap<NodeId, usize> = parts.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
         // What an optic stands in or on is its mount, not one more optic in the beam.
         let optics: Vec<NodeId> = parts.iter().filter(|p| p.optical).map(|p| p.id).collect();
         for optic in optics {
@@ -646,24 +752,32 @@ impl SvgScene {
             // At most one step per node, so a broken file with a loop ends too.
             for _ in 0..doc.nodes.len() {
                 let Some(lab_core::model::Parent::Node(holder)) = at.map(|n| n.parent) else { break };
-                if let Some(p) = parts.iter_mut().find(|p| p.id == holder) {
-                    p.in_light = false;
+                if let Some(&i) = index.get(&holder) {
+                    parts[i].in_light = false;
                 }
                 at = doc.node(holder);
             }
         }
         // Tags: a short name the author gave wins; the rest are numbered when they repeat.
-        let mut taken: Vec<String> = parts.iter().filter(|p| p.optical).filter_map(|p| own_tag(&p.name)).collect();
+        let mut taken: HashSet<String> = parts.iter().filter(|p| p.optical).filter_map(|p| own_tag(&p.name)).collect();
         let autos: Vec<Option<(String, bool)>> =
             parts.iter().zip(&kinds).map(|(p, k)| (p.optical && own_tag(&p.name).is_none()).then(|| auto_tag(p.symbol, k, &p.name))).collect();
+        let mut shared: HashMap<&str, usize> = HashMap::new();
+        for (base, _) in autos.iter().flatten() {
+            *shared.entry(base).or_default() += 1;
+        }
+        // The numbers below this are taken for a tag, and stay so.
+        let mut from: HashMap<&str, usize> = HashMap::new();
         for (i, p) in parts.iter_mut().enumerate() {
             p.tag = match &autos[i] {
                 None => own_tag(&p.name).unwrap_or_default(),
                 Some((base, numbered)) => {
-                    let repeats = autos.iter().flatten().filter(|(b, _)| b == base).count() > 1;
+                    let repeats = shared[base.as_str()] > 1;
                     if (*numbered || repeats) && !base.starts_with('λ') {
-                        let n = (1..).find(|n| !taken.contains(&format!("{base}{n}"))).unwrap_or(1);
-                        taken.push(format!("{base}{n}"));
+                        let from = from.entry(base).or_insert(1);
+                        let n = (*from..).find(|n| !taken.contains(&format!("{base}{n}"))).unwrap_or(1);
+                        *from = n;
+                        taken.insert(format!("{base}{n}"));
                         format!("{base}{n}")
                     } else {
                         base.clone()
@@ -690,19 +804,30 @@ impl SvgScene {
             .collect();
         // A stack (base, post, mount, optic) follows its optic: linked by node parents, else by a
         // group, else by name ("M1 · mount" holds "M1").
-        let group = |id| doc.group_of(id).map(|g| g.id);
-        let optics: Vec<(NodeId, NodeId, String)> = parts.iter().filter(|p| p.optical).map(|p| (p.id, doc.chain_root(p.id), p.name.clone())).collect();
-        for p in parts.iter_mut().filter(|p| !p.optical) {
-            let root = doc.chain_root(p.id);
-            let owner = p.name.split_once(" · ").map(|(o, _)| o);
-            p.holds = optics
-                .iter()
-                .find(|(_, r, _)| *r == root)
-                .or_else(|| optics.iter().find(|(id, ..)| group(*id).is_some() && group(*id) == group(p.id)))
-                .or_else(|| optics.iter().find(|(.., name)| Some(name.as_str()) == owner))
-                .map(|(id, ..)| *id);
+        let mut groups = HashMap::new();
+        for g in &doc.groups {
+            for m in &g.members {
+                groups.entry(*m).or_insert(g.id);
+            }
         }
-        Self { name: doc.name.clone(), outlines, holes, hole_r, parts, beams, beam_lasers: trace.segments.iter().map(|s| s.source).collect(), stale: Vec::new(), beam_parts }
+        // The first optic of each stack, group and name.
+        let (mut of_stack, mut of_group, mut of_name) = (HashMap::new(), HashMap::new(), HashMap::new());
+        for p in parts.iter().filter(|p| p.optical) {
+            of_stack.entry(doc.chain_root(p.id)).or_insert(p.id);
+            if let Some(g) = groups.get(&p.id) {
+                of_group.entry(*g).or_insert(p.id);
+            }
+            of_name.entry(p.name.clone()).or_insert(p.id);
+        }
+        for p in parts.iter_mut().filter(|p| !p.optical) {
+            let owner = p.name.split_once(" · ").map(|(o, _)| o);
+            p.holds = of_stack
+                .get(&doc.chain_root(p.id))
+                .or_else(|| of_group.get(groups.get(&p.id)?))
+                .or_else(|| of_name.get(owner?))
+                .copied();
+        }
+        Self { name: doc.name.clone(), catalog: None, outlines, holes, hole_r, parts, index, beams, beam_lasers: trace.segments.iter().map(|s| s.source).collect(), stale: Vec::new(), beam_parts }
     }
 
     /// Marks the beams of these lasers as out of date: [`SvgOptions::dim_stale`] draws them faint.
@@ -711,9 +836,13 @@ impl SvgScene {
         self
     }
 
+    fn part(&self, id: NodeId) -> Option<&ScenePart> {
+        self.index.get(&id).map(|&i| &self.parts[i])
+    }
+
     /// The part a click on `id` moves: the optic a holder carries, else the part itself.
     pub fn optic_for(&self, id: NodeId) -> NodeId {
-        self.parts.iter().find(|p| p.id == id).and_then(|p| p.holds).unwrap_or(id)
+        self.part(id).and_then(|p| p.holds).unwrap_or(id)
     }
 
     /// The parts the panel lists: those on the optical path.
@@ -722,12 +851,12 @@ impl SvgScene {
     }
 
     pub fn part_name(&self, id: NodeId) -> Option<&str> {
-        self.parts.iter().find(|p| p.id == id).map(|p| p.name.as_str())
+        self.part(id).map(|p| p.name.as_str())
     }
 
     /// The part has the symbol "None": it is not drawn.
     pub fn is_none(&self, id: NodeId) -> bool {
-        self.parts.iter().any(|p| p.id == id && p.none)
+        self.part(id).is_some_and(|p| p.none)
     }
 
     /// Some beam starts or ends on the part.
@@ -736,23 +865,28 @@ impl SvgScene {
     }
 
     pub fn has_part(&self, id: NodeId) -> bool {
-        self.parts.iter().any(|p| p.id == id)
+        self.index.contains_key(&id)
     }
 
     /// The tag a part gets (`M1`, `PBS`, ...), empty for parts that are not on the optical path.
     pub fn part_tag(&self, id: NodeId) -> Option<&str> {
-        self.parts.iter().find(|p| p.id == id).map(|p| p.tag.as_str())
+        self.part(id).map(|p| p.tag.as_str())
     }
 
     /// Where the part's symbol is anchored, ignoring its adjustment: its optical port (page mm).
     pub fn part_origin(&self, id: NodeId) -> Option<DVec2> {
-        self.parts.iter().find(|p| p.id == id).map(|p| p.origin)
+        self.part(id).map(|p| p.origin)
     }
 
     pub fn render(&self, options: &SvgOptions) -> Rendered {
         let pal = palette(options.theme);
         let neutral = |id| PartExport::new(id);
-        let own = |id: NodeId| options.parts.iter().find(|a| a.id == id).cloned();
+        // The first adjustment of a part counts.
+        let mut adjusted: HashMap<NodeId, &PartExport> = HashMap::new();
+        for a in &options.parts {
+            adjusted.entry(a.id).or_insert(a);
+        }
+        let own = |id: NodeId| adjusted.get(&id).map(|a| PartExport::clone(a));
         // A holder without its own adjustment moves and hides with its optic (no turn: it has no symbol).
         let adj_of = |p: &ScenePart| {
             own(p.id).unwrap_or_else(|| {
@@ -790,15 +924,21 @@ impl SvgScene {
         shown.sort_by(|x, y| x.0.top.total_cmp(&y.0.top));
         // Only the top item of a stack is outlined: a part under a higher one (its centre, or all
         // of it, is below that part) is the post, mount or plate it stands on, so it is not drawn.
+        let boxes = Near::of(100.0, shown.iter().map(|(.., poly)| limits(poly)));
+        let ports: Vec<DVec2> = shown.iter().filter(|(q, ..)| q.symbol.is_some()).map(|(q, qa, _)| q.origin + DVec2::new(qa.dx, qa.dy)).collect();
+        let near_ports = Near::of(100.0, ports.iter().map(|p| (*p, *p)));
         let covered: Vec<bool> = (0..shown.len())
             .map(|i| {
                 shown[i].0.symbol.filter(|_| options.symbols).is_none() && {
                     let mid = centroid(&shown[i].2);
-                    shown[i + 1..].iter().any(|(_, _, over)| point_in_convex(mid, over) || inside_convex(&shown[i].2, over))
+                    // A polygon with the centre or the corners of this one in it reaches into its box.
+                    let (lo, hi) = box_of(&shown[i].2);
+                    let over = boxes.near((lo.min(mid), hi.max(mid)));
+                    over.into_iter().filter(|&j| j > i).map(|j| &shown[j].2).any(|over| point_in_convex(mid, over) || inside_convex(&shown[i].2, over))
                         // In symbols mode a part around a symbol's port is that optic's mount,
                         // post or holder: the symbol alone stands for the stack.
                         || (options.symbols
-                            && shown.iter().any(|(q, qa, _)| q.symbol.is_some() && point_in_convex(q.origin + DVec2::new(qa.dx, qa.dy), &shown[i].2)))
+                            && near_ports.near(limits(&shown[i].2)).into_iter().any(|j| point_in_convex(ports[j], &shown[i].2)))
                 }
             })
             .collect();
@@ -814,7 +954,7 @@ impl SvgScene {
         let outline_pts = self.outlines.iter().flatten().copied().filter(|_| !crop);
         let drawn = outline_pts.chain(shown.iter().filter(|(p, ..)| p.optical || !crop).flat_map(|(_, _, poly)| poly.iter().copied()));
         // Beams follow the parts they start and end on.
-        let shift = |id: Option<NodeId>| id.map_or(DVec2::ZERO, |id| options.parts.iter().find(|a| a.id == id).map_or(DVec2::ZERO, |a| DVec2::new(a.dx, a.dy)));
+        let shift = |id: Option<NodeId>| id.and_then(|id| adjusted.get(&id)).map_or(DVec2::ZERO, |a| DVec2::new(a.dx, a.dy));
         let moved: Vec<(DVec2, DVec2, f64, bool)> = self.beams.iter().zip(&self.beam_parts).map(|(&(a, b, nm, open), [from, to])| (a + shift(*from), b + shift(*to), nm, open)).collect();
         let faint = |laser: &NodeId| options.dim_stale && self.stale.contains(laser);
         let beam_pts = moved.iter().flat_map(|b| if b.3 { vec![b.0] } else { vec![b.0, b.1] });
@@ -1100,13 +1240,13 @@ impl SvgScene {
         svg.push_str("</svg>\n");
 
         // What is left out cannot be clicked, except a mount around a symbol: it picks its optic.
+        let labels: HashMap<NodeId, (DVec2, DVec2)> = tags.iter().map(|(id, text, at)| (*id, tag_box(text, *at))).collect();
         let hits = shown
             .iter()
             .zip(&covered)
             .filter(|((p, ..), covered)| **covered || !left_out(p))
             .map(|((p, _, shape), _)| {
-                let label = tags.iter().find(|(id, ..)| *id == p.id).map(|(_, text, at)| tag_box(text, *at));
-                PartHit { id: p.id, outline: shape.clone(), label }
+                PartHit { id: p.id, outline: shape.clone(), label: labels.get(&p.id).copied() }
             })
             .collect();
         Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes }
@@ -1121,6 +1261,96 @@ pub fn top_view_svg(doc: &Document, catalog: &Catalog, trace: &Trace, options: S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// [`Near`] answers with everything: each part is compared with all others, as it was before.
+        pub(super) static COMPARE_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Looking only at what is near gives the drawing that a look at everything gives: in both
+    /// styles, whole or cropped, with moved, turned, resized and hidden parts.
+    #[test]
+    fn a_large_room_is_drawn_as_if_every_part_was_compared_with_all() {
+        let (catalog, _) = Catalog::load_builtin();
+        let mut doc = lab_viewport::big_room::big_room(&catalog, 700);
+        // Some parts without a name of their own, some named after their optic, some in a group.
+        for (i, n) in doc.nodes.iter_mut().enumerate() {
+            match i % 11 {
+                3 => n.name = String::new(),
+                5 => n.name = format!("Optic number {}", i % 4),
+                7 => n.name = "S9 optic · mount".into(),
+                _ => {}
+            }
+        }
+        let trace = lab_optics::trace_document(&doc, &|id| catalog.get(id).cloned());
+        let edits: Vec<PartExport> = doc
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i % 6 == 0)
+            .map(|(i, n)| {
+                let k = i as f64;
+                PartExport { dx: k % 90.0 - 45.0, dy: k % 50.0 - 25.0, rotation: k % 360.0, scale: 1.0 + k % 3.0, flip: i % 4 == 0, hidden: i % 5 == 0, ..PartExport::new(n.id) }
+            })
+            .collect();
+        for case in 0..8 {
+            let draw = |all| {
+                COMPARE_ALL.set(all);
+                let options = SvgOptions { symbols: case & 1 == 0, crop: case & 2 == 0, parts: if case & 4 == 0 { Vec::new() } else { edits.clone() }, ..Default::default() };
+                let r = SvgScene::new(&doc, &catalog, &trace).render(&options);
+                COMPARE_ALL.set(false);
+                (r.svg, r.hits.iter().map(|h| (h.id, h.label)).collect::<Vec<_>>())
+            };
+            assert!(draw(false) == draw(true), "case {case}: another drawing");
+        }
+    }
+
+    /// Footprints taken from the drawing before an edit give the drawing made from nothing.
+    #[test]
+    fn a_drawing_that_reuses_the_one_before_is_the_same() {
+        use lab_core::{Command, History, Parent};
+        let catalog = Arc::new(Catalog::load_builtin().0);
+        let mut doc = lab_viewport::big_room::big_room(&catalog, 150);
+        let trace = lab_optics::trace_document(&doc, &|id| catalog.get(id).cloned());
+        let mut history = History::default();
+        let mut last = SvgScene::after(None, &doc, &catalog, &trace);
+        let draw = |s: &SvgScene| s.render(&SvgOptions { symbols: false, ..Default::default() }).svg;
+        let mut drawings = std::collections::HashSet::new();
+        for i in 0..40 {
+            let n = doc.nodes[i * 37 % doc.nodes.len()].clone();
+            let command = match i % 6 {
+                0 => Command::SetPlacement { id: n.id, position: n.position + DVec3::X * 40.0, rotation: n.rotation },
+                1 => Command::SetPlacement { id: n.id, position: n.position, rotation: lab_core::glam::DQuat::from_rotation_z(0.6) * n.rotation },
+                2 => Command::RemoveNodes(vec![n.id]),
+                3 => {
+                    let params = Params::from([("length".to_string(), lab_core::part::ParamValue::Number(40.0 + i as f64)), ("diameter".to_string(), lab_core::part::ParamValue::Number(50.0))]);
+                    Command::SetParams { id: n.id, params }
+                }
+                4 => {
+                    let mut p = doc.platforms[0].clone();
+                    p.position.y += 25.0;
+                    Command::UpdatePlatform { platform: Box::new(p) }
+                }
+                _ => {
+                    let mut copy = n.clone();
+                    (copy.id, copy.parent, copy.attach) = (NodeId(doc.next_free_id()), Parent::Room, lab_core::Attach::Free);
+                    Command::PlaceAssembly { nodes: vec![copy] }
+                }
+            };
+            history.execute(&mut doc, command).unwrap();
+            if i % 5 == 4 {
+                history.undo(&mut doc).unwrap().unwrap();
+            }
+            last = SvgScene::after(Some(&last), &doc, &catalog, &trace);
+            let svg = draw(&last);
+            assert!(svg == draw(&SvgScene::new(&doc, &catalog, &trace)), "edit {i}: another drawing");
+            drawings.insert(svg);
+        }
+        assert!(drawings.len() > 20);
+        // Another library: nothing is taken over.
+        let other = Arc::new(Catalog::load_builtin().0);
+        assert!(draw(&SvgScene::after(Some(&last), &doc, &other, &trace)) == draw(&last));
+    }
 
     fn demo_svg(options: SvgOptions) -> String {
         let catalog = Catalog::load_builtin().0;
