@@ -6,6 +6,7 @@
 - **Fixed: hidden clamps and mounts could still be clicked and framed** in the 2D Diagram. Only what is drawn reacts now, and a thin symbol is also picked a few pixels beside it.
 - **Fixed: a click on empty paper did not unselect** while the 2D Diagram was zoomed in. Dragging the paper still keeps the selection. The status bar no longer keeps the name of a part after it is unselected.
 - **Fixed: beam splitter cubes from the supplier catalog were drawn turned by 45°** in the symbol diagram. The faces are now square to the beam and the diagonal is the splitting face. The 3D layout and the beams were right and have not changed.
+- **Beams pass behind the components in the 2D Diagram** and the exported drawing, not across them. Housings such as lasers, isolators and AOMs hide the beam; glass such as lenses, wave plates and splitter cubes shows it through. Parts lower than the beam stay under it.
 
 ## v0.0.24
 

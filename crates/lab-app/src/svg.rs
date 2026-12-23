@@ -378,6 +378,8 @@ struct ScenePart {
     /// Light starts at the part or passes through it, whether or not the library knows its
     /// optical ports (an imported iris or fibre coupler has none).
     in_light: bool,
+    /// A beam passes over it, and none through it: drawn under the beams.
+    below_beams: bool,
     /// A post, holder, base or clamp ([`is_support`]).
     support: bool,
     /// For a base, post or mount: the optic in its stack, whose move and hide it follows.
@@ -578,6 +580,27 @@ fn black_and_white(inner: &str) -> String {
     out + rest
 }
 
+/// Light can be seen in the part: a beam behind its symbol shows through. Other symbols hide it.
+fn is_glass(symbol: &str) -> bool {
+    ["cube-", "lens-", "plate-", "cavity-open"].iter().any(|s| symbol.starts_with(s)) || matches!(symbol, "prism" | "box-cell" | "aperture")
+}
+
+/// The solid shape of a symbol: its bodies without a colour of their own.
+fn silhouette(drawing: &str) -> String {
+    let mut out = String::new();
+    for tag in drawing.split('<').filter(|t| t.contains("class=\"body\"")) {
+        out.push('<');
+        let mut rest = tag.split('>').next().unwrap_or("");
+        while let Some(i) = [" fill=\"", " fill-opacity=\""].iter().filter_map(|a| rest.find(a)).min() {
+            out.push_str(&rest[..i]);
+            rest = rest[i..].splitn(3, '"').nth(2).unwrap_or("");
+        }
+        out.push_str(rest);
+        out.push('>');
+    }
+    out
+}
+
 /// Colours of one export theme.
 struct Palette {
     bg: &'static str,
@@ -650,15 +673,15 @@ impl SvgScene {
         }
         let sources: HashSet<NodeId> = trace.segments.iter().map(|s| s.source).collect();
         let near_beams = Near::of(200.0, trace.segments.iter().map(|s| (flip(s.start.truncate()), flip(s.end.truncate()))).map(|(a, b)| (a.min(b), a.max(b))));
-        let in_light = |id: NodeId, shape: &[DVec2], bottom: f64, top: f64| {
+        // The heights at which beams cross a footprint.
+        let beam_heights = |shape: &[DVec2]| -> Vec<f64> {
             let (lo, hi) = box_of(shape);
-            sources.contains(&id)
-                || near_beams.near((lo - DVec2::ONE, hi + DVec2::ONE)).into_iter().map(|i| &trace.segments[i]).any(|s| {
-                    clip_convex(flip(s.start.truncate()), flip(s.end.truncate()), shape).is_some_and(|(t0, t1)| {
-                        let z = s.start.z + (s.end.z - s.start.z) * (t0 + t1) / 2.0;
-                        (bottom..=top).contains(&z)
-                    })
+            let near = near_beams.near((lo - DVec2::ONE, hi + DVec2::ONE)).into_iter().map(|i| &trace.segments[i]);
+            near.filter_map(|s| {
+                let (t0, t1) = clip_convex(flip(s.start.truncate()), flip(s.end.truncate()), shape)?;
+                Some(s.start.z + (s.end.z - s.start.z) * (t0 + t1) / 2.0)
             })
+            .collect()
         };
         let mut kinds: Vec<String> = Vec::new();
         for node in &doc.nodes {
@@ -748,6 +771,8 @@ impl SvgScene {
                 _ => (pivot, axis.y.atan2(axis.x)),
             };
             kinds.push(kind.unwrap_or("").to_string());
+            let heights = beam_heights(&shape);
+            let lit = sources.contains(&node.id) || heights.iter().any(|z| (bottom..=top).contains(z));
             parts.push(ScenePart {
                 id: node.id,
                 made_from: (node.part.clone(), node.params.clone(), node.shape.clone(), pose),
@@ -757,7 +782,8 @@ impl SvgScene {
                 angle,
                 optical: !ports.is_empty(),
                 // Mounting hardware is not part of the light path, even where a beam crosses it.
-                in_light: !category.starts_with("posts") && !category.starts_with("mounts") && in_light(node.id, &shape, bottom, top),
+                in_light: !category.starts_with("posts") && !category.starts_with("mounts") && lit,
+                below_beams: !lit && heights.iter().any(|z| *z > top),
                 support: is_support(category),
                 holds: None,
                 symbol,
@@ -1144,7 +1170,10 @@ impl SvgScene {
                     Some(l) => sym.stretched(l),
                     None => sym.inner.to_string(),
                 };
-                let inner = if options.theme == SvgTheme::BlackWhite { black_and_white(&drawing) } else { drawing };
+                let inner = if options.theme == SvgTheme::BlackWhite { black_and_white(&drawing) } else { drawing.clone() };
+                if !is_glass(&sym.id) {
+                    let _ = writeln!(svg, "<g id=\"back-{id}\" stroke=\"none\">{}</g>", silhouette(&drawing));
+                }
                 let _ = writeln!(svg, "<g id=\"sym-{id}\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inner}</g>");
             }
             let _ = writeln!(svg, "</defs>");
@@ -1163,31 +1192,17 @@ impl SvgScene {
             }
             let _ = writeln!(svg, "<path id=\"holes\" d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{stroke:.2}\"/>", pal.hole);
         }
-        let _ = writeln!(svg, "<g id=\"parts\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{stroke:.2}\">", pal.part_fill, pal.part_stroke);
-        for (i, (p, _, shape)) in shown.iter().enumerate() {
-            if using(p).is_none() && drawn_parts[i] {
-                let _ = writeln!(svg, "<path d=\"{}\"/>", poly(shape));
+        let part_group = |id: &str, below: bool| {
+            let mut g = format!("<g id=\"{id}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{stroke:.2}\">\n", pal.part_fill, pal.part_stroke);
+            for (i, (p, _, shape)) in shown.iter().enumerate() {
+                if using(p).is_none() && drawn_parts[i] && p.below_beams == below {
+                    let _ = writeln!(g, "<path d=\"{}\"/>", poly(shape));
+                }
             }
-        }
-        let _ = writeln!(svg, "</g>");
-        if !used.is_empty() {
-            let _ = writeln!(svg, "<g id=\"symbols\" color=\"{}\">", pal.symbol);
-            for (p, a, _) in &shown {
-                let Some(sym) = using(p) else { continue };
-                let s = a.scale;
-                let sy = if a.flip { -s } else { s };
-                let _ = writeln!(
-                    svg,
-                    "<use href=\"#sym-{}\" transform=\"translate({:.2} {:.2}) rotate({:.2}) scale({s:.4} {sy:.4})\" stroke-width=\"{:.3}\"/>",
-                    def_id(p, sym),
-                    p.origin.x + a.dx,
-                    p.origin.y + a.dy,
-                    p.angle.to_degrees() + a.rotation,
-                    0.8 * u / s
-                );
-            }
-            let _ = writeln!(svg, "</g>");
-        }
+            g + "</g>\n"
+        };
+        // Beams pass behind the parts, but over what lies lower than they do.
+        svg += &part_group("low-parts", true);
         let _ = writeln!(svg, "<g id=\"beams\" fill=\"none\" stroke-width=\"{:.2}\" stroke-linecap=\"round\">", 1.6 * u);
         for (a, b, nm, faint) in &beam {
             let (colour, pattern) = look(*nm);
@@ -1201,6 +1216,25 @@ impl SvgScene {
                 let (mid, d) = ((*a + *b) / 2.0, (*b - *a).normalize());
                 let (tip, back, wing) = (mid + d * 3.0 * u, mid - d * 3.0 * u, d.perp() * 2.4 * u);
                 let _ = writeln!(svg, "<path d=\"{}\" fill=\"{}\"/>", poly(&[tip, back + wing, back - wing]), look(*nm).0);
+            }
+            let _ = writeln!(svg, "</g>");
+        }
+        svg += &part_group("parts", false);
+        if !used.is_empty() {
+            let _ = writeln!(svg, "<g id=\"symbols\" color=\"{}\">", pal.symbol);
+            for (p, a, _) in &shown {
+                let Some(sym) = using(p) else { continue };
+                let s = a.scale;
+                let sy = if a.flip { -s } else { s };
+                let id = def_id(p, sym);
+                let place = format!("transform=\"translate({:.2} {:.2}) rotate({:.2}) scale({s:.4} {sy:.4})\"", p.origin.x + a.dx, p.origin.y + a.dy, p.angle.to_degrees() + a.rotation);
+                // Symbol colours are see-through: a housing gets the page behind it, not the beam.
+                if !is_glass(&sym.id) {
+                    let at = p.origin + DVec2::new(a.dx, a.dy);
+                    let page = if self.outlines.iter().any(|o| point_in_convex(at, o)) { pal.platform_fill } else { pal.bg };
+                    let _ = writeln!(svg, "<use href=\"#back-{id}\" {place} fill=\"{page}\"/>");
+                }
+                let _ = writeln!(svg, "<use href=\"#sym-{id}\" {place} stroke-width=\"{:.3}\"/>", 0.8 * u / s);
             }
             let _ = writeln!(svg, "</g>");
         }
@@ -1686,6 +1720,42 @@ mod tests {
         assert_eq!(seen(&doc), (false, false), "under the mirror's stack: no outline, no click, no frame");
         doc.nodes.last_mut().unwrap().position += DVec3::new(0.0, 5000.0, 0.0);
         assert_eq!(seen(&doc), (true, true), "a loose clamp is the top");
+    }
+
+    /// Beams pass behind the components: a housing hides them, glass lets them show through, and
+    /// what lies lower than the beam stays under it.
+    #[test]
+    fn beams_are_drawn_behind_the_components() {
+        let (mut doc, _) = demo_scene();
+        let catalog = Catalog::load_builtin().0;
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let seg = trace.segments.iter().find(|s| s.start.distance(s.end) > 50.0 && (s.start.z - s.end.z).abs() < 1e-6).unwrap();
+        // A plate on the table, far below the middle of a beam.
+        let mut plate = doc.nodes[0].clone();
+        plate.id = NodeId(9_999);
+        plate.part = String::new();
+        plate.parent = lab_core::model::Parent::Room;
+        plate.attach = lab_core::model::Attach::Free;
+        plate.rotation = lab_core::glam::DQuat::IDENTITY;
+        plate.position = (seg.start + seg.end) / 2.0 - DVec3::Z * 40.0;
+        plate.shape = Shape::Box { size: DVec3::splat(6.0) };
+        doc.nodes.push(plate);
+        let scene = SvgScene::new(&doc, &catalog, &trace);
+        let at = |svg: &str, what: &str| svg.find(what).unwrap_or_else(|| panic!("no {what}"));
+        let real = scene.render(&SvgOptions::default()).svg;
+        assert!(at(&real, "id=\"beams\"") < at(&real, "id=\"parts\""));
+        let low = &real[at(&real, "id=\"low-parts\"")..at(&real, "id=\"beams\"")];
+        assert_eq!(low.matches("<path").count(), 1, "only the plate is under the beams");
+        for theme in [SvgTheme::Light, SvgTheme::Dark, SvgTheme::BlackWhite] {
+            let svg = scene.render(&SvgOptions { symbols: true, theme, ..Default::default() }).svg;
+            assert!(at(&svg, "id=\"beams\"") < at(&svg, "id=\"symbols\"") && at(&svg, "id=\"symbols\"") < at(&svg, "id=\"labels\""));
+            // The opaque back of a housing comes right before its symbol.
+            assert!(at(&svg, "href=\"#back-laser\"") < at(&svg, "href=\"#sym-laser\""));
+            let back = &svg[at(&svg, "id=\"back-laser\"")..];
+            let back = &back[..at(back, "</g>")];
+            assert!(back.contains("<rect") && !back.contains("fill-opacity") && !back.contains("fill=\"#"), "{back}");
+            assert!(!svg.contains("#back-cube") && !svg.contains("#back-lens"), "light is seen in glass");
+        }
     }
 
     #[test]
