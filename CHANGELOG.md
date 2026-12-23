@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Draw on the 2D Diagram.** *Insert* now has Rectangle, Ellipse and Line next to Text, Arrow and Dimension. Choose one and drag on the page to draw it, or click to place it. Drag the white squares of a selected shape to resize it. Under *Diagram properties* set its text, colour, fill, line, dashes, text size and whether it lies in front of or behind the optics. Lines straighten near 0°, 45° and 90°. Arrow keys nudge a shape, Ctrl+D duplicates it, Delete removes it. All of it is saved in the project, exported and undone like any edit.
+- **Fixed: a click near a slanted arrow or a dimension selected it** instead of the part under the pointer.
+
 ## v0.0.26
 
 - **Fixed: updates could not finish on slow internet.** The download stopped after 2 minutes and "Try again" started from zero. There is no time limit any more, a broken download continues where it stopped (also after closing LabSetup), and the installer is checked before it starts. STEP files and catalog requests lost the 2-minute limit too; a request ends only when nothing arrives for a minute.

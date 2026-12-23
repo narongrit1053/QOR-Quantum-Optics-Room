@@ -89,19 +89,70 @@ pub enum LabelPos {
     Hidden,
 }
 
-/// A free note on the 2D diagram. Page millimetres, like [`PartExport`].
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A free note or shape on the 2D diagram. Page millimetres, like [`PartExport`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiagramNote {
     pub kind: NoteKind,
-    /// Text position, or the start of an arrow or dimension.
+    /// A drawn shape. Not a [`NoteKind`]: LabSetup 0.0.26 and older refuse a project with a kind
+    /// they do not know, but skip this field (they show the shape's text only).
+    pub shape: NoteShape,
+    /// Text position, the start of a line, arrow or dimension, or a corner of a shape's box.
     pub x: f64,
     pub y: f64,
-    /// End of an arrow (its head) or dimension.
+    /// End of a line, arrow (its head) or dimension, or the opposite corner of the box.
     pub x2: f64,
     pub y2: f64,
     /// Shown text; a dimension with no text shows its length.
     pub text: String,
+    /// "#rrggbb"; empty is the page's ink.
+    pub color: String,
+    pub fill: NoteFill,
+    /// Line width and text size, 1 is normal.
+    pub width: f64,
+    pub size: f64,
+    pub dash: bool,
+    /// Drawn behind the beams and parts instead of on top.
+    pub behind: bool,
+}
+
+impl Default for DiagramNote {
+    fn default() -> Self {
+        Self { kind: NoteKind::Text, shape: NoteShape::None, x: 0.0, y: 0.0, x2: 0.0, y2: 0.0, text: String::new(), color: String::new(), fill: NoteFill::None, width: 1.0, size: 1.0, dash: false, behind: false }
+    }
+}
+
+impl DiagramNote {
+    /// A rectangle or ellipse, set by two corners.
+    pub fn is_box(&self) -> bool {
+        matches!(self.shape, NoteShape::Rect | NoteShape::Ellipse)
+    }
+
+    /// Only text: no ends or corners.
+    pub fn is_text(&self) -> bool {
+        self.shape == NoteShape::None && self.kind == NoteKind::Text
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteShape {
+    #[default]
+    None,
+    Rect,
+    Ellipse,
+    Line,
+}
+
+/// How a box is filled, always in the colour of its line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteFill {
+    #[default]
+    None,
+    /// A see-through tint.
+    Light,
+    Solid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1130,11 +1181,22 @@ mod svg_export_tests {
     }
 
     #[test]
+    fn older_versions_can_still_read_a_shape() {
+        let shape = DiagramNote { shape: NoteShape::Ellipse, ..Default::default() };
+        // The kind stays one of the three they know.
+        assert_eq!(serde_json::to_value(&shape).unwrap()["kind"], "text");
+        // And a note of theirs is a plain one here.
+        let old: DiagramNote = serde_json::from_str(r#"{"kind":"arrow","x":1.0,"y":2.0,"x2":3.0,"y2":4.0,"text":"in"}"#).unwrap();
+        assert!(old.width == 1.0 && old.size == 1.0 && old.shape == NoteShape::None && old.color.is_empty());
+    }
+
+    #[test]
     fn diagram_data_round_trips() {
         let mut doc = Document::new("diagram");
         let p = doc.svg_export.part_mut(NodeId(4));
         (p.flip, p.label, p.label_pos) = (true, "Pump".into(), LabelPos::Below);
-        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, text: String::new() });
+        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, ..Default::default() });
+        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Rect, x2: 9.0, y2: 8.0, color: "#1971c2".into(), fill: NoteFill::Light, width: 2.0, dash: true, behind: true, ..Default::default() });
         doc.svg_export.pages.push(DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 100.0, 80.0]), scale: 2.0 });
         doc.svg_export.page = 0;
         let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();

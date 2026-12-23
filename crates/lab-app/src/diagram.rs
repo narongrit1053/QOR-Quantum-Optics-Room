@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use lab_app::multi_select::Sel;
 use lab_app::svg::SvgScene;
-use lab_core::model::{LabelPos, NodeId, NoteKind, SvgTheme};
+use lab_core::model::{DiagramNote, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, SvgTheme};
 use lab_core::{Command, SelectionTarget};
 use lab_ui::{AppWindow, Diagram, DiagramIssue, DiagramRow, TableFocus};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -101,7 +101,7 @@ pub fn ribbon(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
         }
         "toggle.bw" => "bw".into(),
         _ if id.starts_with("toggle.") => id["toggle.".len()..].into(),
-        _ if id.starts_with("note.") => format!("note:{}", &id["note.".len()..]),
+        _ if id.starts_with("tool.") => format!("tool:{}", &id["tool.".len()..]),
         _ if id.starts_with("page.") => format!("page:{}", &id["page.".len()..]),
         _ => id.into(),
     };
@@ -168,6 +168,10 @@ fn pointer(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, k
     if kind == "up" {
         commit(ui, app, models);
         sync_selection(ui, app, models);
+        // A new text is typed over at once.
+        if app.borrow().diagram.borrow_mut().as_mut().is_some_and(SvgEditor::take_new_text) {
+            ui.global::<TableFocus>().set_request("diagram.note".into());
+        }
     }
 }
 
@@ -256,6 +260,7 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     d.set_holes(draft.holes);
     d.set_arrows(draft.arrows);
     d.set_crop(draft.crop);
+    d.set_tool(editor.tool().into());
     d.set_zoom(format!("{:.0}%", editor.zoom() * 100.0).into());
 
     let scene = editor.scene();
@@ -278,8 +283,8 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     rows.extend(draft.notes.iter().enumerate().map(|(i, n)| DiagramRow {
         kind: 1,
         id: i as i32,
-        name: note_title(n.kind, &n.text).into(),
-        tag: "Note".into(),
+        name: note_title(n, &n.text).into(),
+        tag: if n.shape == NoteShape::None { "Note" } else { "Shape" }.into(),
         selected: editor.selected_note() == Some(i),
         hidden: false,
         edited: false,
@@ -302,8 +307,20 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     };
     d.set_sel_kind(kind);
     if let Some(n) = note {
-        d.set_note_kind(note_title(n.kind, "").into());
+        d.set_note_kind(note_title(n, "").into());
         d.set_note_text(n.text.as_str().into());
+        d.set_note_is_box(n.is_box());
+        d.set_note_is_text(n.is_text());
+        d.set_note_color(n.color.as_str().into());
+        d.set_note_fill(match n.fill {
+            NoteFill::None => 0,
+            NoteFill::Light => 1,
+            NoteFill::Solid => 2,
+        });
+        d.set_note_width(n.width as f32);
+        d.set_note_size(n.size as f32);
+        d.set_note_dash(n.dash);
+        d.set_note_behind(n.behind);
     }
     if let Some(id) = editor.selected() {
         let p = draft.part(id).cloned().unwrap_or_else(|| lab_core::model::PartExport::new(id));
@@ -342,11 +359,14 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     }
 }
 
-fn note_title(kind: NoteKind, text: &str) -> String {
-    let name = match kind {
-        NoteKind::Text => "Text",
-        NoteKind::Arrow => "Arrow",
-        NoteKind::Dimension => "Dimension",
+fn note_title(note: &DiagramNote, text: &str) -> String {
+    let name = match (note.shape, note.kind) {
+        (NoteShape::Rect, _) => "Rectangle",
+        (NoteShape::Ellipse, _) => "Ellipse",
+        (NoteShape::Line, _) => "Line",
+        (NoteShape::None, NoteKind::Text) => "Text",
+        (NoteShape::None, NoteKind::Arrow) => "Arrow",
+        (NoteShape::None, NoteKind::Dimension) => "Dimension",
     };
     if text.is_empty() { name.to_string() } else { format!("{name}: {text}") }
 }

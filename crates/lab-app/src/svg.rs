@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use lab_catalog::Catalog;
 use lab_core::glam::{DAffine3, DVec2, DVec3};
-use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteKind, PartExport, Shape, SvgExport, SvgTheme};
+use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, PartExport, Shape, SvgExport, SvgTheme};
 use lab_core::part::{Geometry, Params, PartDef};
 use lab_optics::Trace;
 
@@ -437,6 +437,8 @@ pub struct Rendered {
     pub hits: Vec<PartHit>,
     /// Box (min, max) of each note, in `options.notes` order.
     pub notes: Vec<(DVec2, DVec2)>,
+    /// Box of each note's text, when it shows one.
+    pub note_labels: Vec<Option<(DVec2, DVec2)>>,
 }
 
 /// A point of a part's outline after its adjustment: mirrored across the part's own axis
@@ -640,6 +642,97 @@ fn beam_look(nm: f64, rank: usize, theme: SvgTheme) -> (String, &'static [f64]) 
         }
         SvgTheme::BlackWhite => ("#000000".into(), DASHES[rank % DASHES.len()]),
     }
+}
+
+/// The text a note shows: a dimension without its own shows its length.
+fn note_text(n: &DiagramNote) -> String {
+    if n.kind == NoteKind::Dimension && n.text.is_empty() {
+        return format!("{:.0} mm", DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2)));
+    }
+    n.text.clone()
+}
+
+/// The middle of a note's text: in a box, behind an arrow's start, beside a line.
+fn note_label_at(n: &DiagramNote, tag_font: f64) -> DVec2 {
+    let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+    let (d, mid) = ((b - a).normalize_or_zero(), (a + b) / 2.0);
+    match (n.shape, n.kind) {
+        (NoteShape::Rect | NoteShape::Ellipse, _) => mid,
+        (NoteShape::None, NoteKind::Text) => a,
+        (NoteShape::None, NoteKind::Arrow) => {
+            // Far enough that a long text does not cover the start of the arrow.
+            let half = tag_size(&n.text, tag_font * n.size) / 2.0;
+            a - d * (d.x.abs() * half.x + d.y.abs() * half.y + tag_font * 0.4)
+        }
+        // Above the line, whichever way it was drawn.
+        _ => mid + if d.x < 0.0 { d.perp() } else { -d.perp() } * tag_font * 0.8 * n.size,
+    }
+}
+
+/// The points a selected note is changed by: where, and whether each moves `x2` (not `x`) and
+/// `y2` (not `y`).
+pub fn note_handles(n: &DiagramNote) -> Vec<(DVec2, bool, bool)> {
+    let ends: &[(bool, bool)] = match n {
+        _ if n.is_text() => &[],
+        _ if n.is_box() => &[(false, false), (true, false), (true, true), (false, true)],
+        _ => &[(false, false), (true, true)],
+    };
+    ends.iter().map(|&(x2, y2)| (DVec2::new(if x2 { n.x2 } else { n.x }, if y2 { n.y2 } else { n.y }), x2, y2)).collect()
+}
+
+/// "#rrggbb", and nothing else: the colour comes from the project file and goes into the drawing.
+pub fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// One note or shape as SVG.
+fn draw_note(n: &DiagramNote, tag_font: f64, u: f64, pal: &Palette, theme: SvgTheme) -> String {
+    let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+    let color = if theme != SvgTheme::BlackWhite && is_hex_color(&n.color) { n.color.as_str() } else { pal.ink };
+    let d = (b - a).normalize_or_zero();
+    let thick = 0.8 * u * n.width;
+    let line = |p: DVec2, q: DVec2| format!("<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>", p.x, p.y, q.x, q.y);
+    // The ticks and the head stay whole lines when the rest is dashed.
+    let dash = if n.dash { format!(" stroke-dasharray=\"{:.1} {:.1}\"", 4.0 * u * n.width.sqrt(), 3.0 * u * n.width.sqrt()) } else { String::new() };
+    let fill = match n.fill {
+        NoteFill::None => "fill=\"none\"".to_string(),
+        NoteFill::Light => format!("fill=\"{color}\" fill-opacity=\"0.15\""),
+        NoteFill::Solid => format!("fill=\"{color}\""),
+    };
+    let (lo, size) = (a.min(b), (a - b).abs());
+    let drawing = match (n.shape, n.kind) {
+        (NoteShape::Rect, _) => format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" {fill}{dash}/>", lo.x, lo.y, size.x, size.y),
+        (NoteShape::Ellipse, _) => format!("<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" {fill}{dash}/>", lo.x + size.x / 2.0, lo.y + size.y / 2.0, size.x / 2.0, size.y / 2.0),
+        (NoteShape::Line, _) => format!("<g{dash}>{}</g>", line(a, b)),
+        (NoteShape::None, NoteKind::Text) => String::new(),
+        (NoteShape::None, NoteKind::Arrow) => {
+            let grow = n.width.max(1.0).sqrt();
+            let (back, wing) = (b - d * 4.0 * u * grow, d.perp() * 2.0 * u * grow);
+            let (p, q) = (back + wing, back - wing);
+            format!("<g{dash}>{}</g><path d=\"M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z\" fill=\"{color}\" stroke=\"none\"/>", line(a, back), b.x, b.y, p.x, p.y, q.x, q.y)
+        }
+        (NoteShape::None, NoteKind::Dimension) => {
+            let tick = d.perp() * 3.0 * u;
+            format!("<g{dash}>{}</g>{}{}", line(a, b), line(a - tick, a + tick), line(b - tick, b + tick))
+        }
+    };
+    let text = note_text(n);
+    let label = if text.is_empty() {
+        String::new()
+    } else {
+        let (at, font) = (note_label_at(n, tag_font), tag_font * n.size);
+        // On a solid box the text needs the other end of the grey scale.
+        let on_fill = n.is_box() && n.fill == NoteFill::Solid;
+        let ink = if on_fill { contrast(color) } else { color };
+        format!("<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{font:.1}\" fill=\"{ink}\" stroke=\"none\">{}</text>", at.x, at.y + font * 0.35, escape(&text))
+    };
+    format!("<g stroke=\"{color}\" stroke-width=\"{thick:.2}\">{drawing}{label}</g>")
+}
+
+/// Black or white, whichever reads better on `color` ("#rrggbb").
+fn contrast(color: &str) -> &'static str {
+    let part = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0) as f64;
+    if 0.299 * part(1) + 0.587 * part(3) + 0.114 * part(5) > 150.0 { "#111111" } else { "#ffffff" }
 }
 
 impl SvgScene {
@@ -1086,25 +1179,27 @@ impl SvgScene {
             let (lo, hi) = tag_box(text, *at);
             (min, max) = (min.min(lo), max.max(hi));
         }
-        // Notes: a text's box, or the box around an arrow's or a dimension's ends and its text.
-        let note_text = |n: &DiagramNote| match n.kind {
-            NoteKind::Dimension if n.text.is_empty() => format!("{:.0} mm", DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2))),
-            _ => n.text.clone(),
-        };
-        let note_boxes: Vec<(DVec2, DVec2)> = options
+        // Notes: the box of each one's text, and the box around it all.
+        let note_labels: Vec<Option<(DVec2, DVec2)>> = options
             .notes
             .iter()
             .map(|n| {
+                let text = note_text(n);
+                let half = tag_size(&text, tag_font * n.size) / 2.0;
+                let at = note_label_at(n, tag_font);
+                (!text.is_empty()).then_some((at - half, at + half))
+            })
+            .collect();
+        let note_boxes: Vec<(DVec2, DVec2)> = options
+            .notes
+            .iter()
+            .zip(&note_labels)
+            .map(|(n, label)| {
                 let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
-                match n.kind {
-                    NoteKind::Text => tag_box(&n.text, a),
-                    NoteKind::Arrow | NoteKind::Dimension => {
-                        let pad = DVec2::splat(tag_font);
-                        let (lo, hi) = (a.min(b) - pad, a.max(b) + pad);
-                        let label = if n.kind == NoteKind::Arrow { tag_box(&n.text, a - (b - a).normalize_or_zero() * tag_font) } else { tag_box(&note_text(n), (a + b) / 2.0) };
-                        (lo.min(label.0), hi.max(label.1))
-                    }
-                }
+                let b = if n.is_text() { a } else { b };
+                let pad = DVec2::splat(if n.is_box() || n.is_text() { u * n.width } else { tag_font * 0.5 });
+                let (lo, hi) = (a.min(b) - pad, a.max(b) + pad);
+                label.map_or((lo, hi), |l| (lo.min(l.0), hi.max(l.1)))
             })
             .collect();
         for (lo, hi) in &note_boxes {
@@ -1201,6 +1296,14 @@ impl SvgScene {
             }
             g + "</g>\n"
         };
+        let note_group = |id: &str, behind: bool| {
+            let mut g = String::new();
+            for n in options.notes.iter().filter(|n| n.behind == behind) {
+                let _ = writeln!(g, "{}", draw_note(n, tag_font, u, &pal, options.theme));
+            }
+            if g.is_empty() { g } else { format!("<g id=\"{id}\" text-anchor=\"middle\">\n{g}</g>\n") }
+        };
+        svg += &note_group("notes-behind", true);
         // Beams pass behind the parts, but over what lies lower than they do.
         svg += &part_group("low-parts", true);
         let _ = writeln!(svg, "<g id=\"beams\" fill=\"none\" stroke-width=\"{:.2}\" stroke-linecap=\"round\">", 1.6 * u);
@@ -1251,31 +1354,7 @@ impl SvgScene {
             }
             let _ = writeln!(svg, "</g>");
         }
-        if !options.notes.is_empty() {
-            let _ = writeln!(svg, "<g id=\"notes\" font-size=\"{tag_font:.1}\" fill=\"{ink}\" stroke=\"{ink}\" stroke-width=\"{:.2}\" text-anchor=\"middle\">", 0.8 * u, ink = pal.ink);
-            for n in &options.notes {
-                let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
-                let text = |at: DVec2, s: &str| format!("<text x=\"{:.1}\" y=\"{:.1}\" stroke=\"none\">{}</text>", at.x, at.y + tag_font * 0.35, escape(s));
-                let line = |p: DVec2, q: DVec2| format!("<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>", p.x, p.y, q.x, q.y);
-                let d = (b - a).normalize_or_zero();
-                let item = match n.kind {
-                    NoteKind::Text => text(a, &n.text),
-                    NoteKind::Arrow => {
-                        let (back, wing) = (b - d * 4.0 * u, d.perp() * 2.0 * u);
-                        let head = format!("<path d=\"{}\" stroke=\"none\"/>", poly(&[b, back + wing, back - wing]));
-                        let label = if n.text.is_empty() { String::new() } else { text(a - d * tag_font, &n.text) };
-                        line(a, back) + &head + &label
-                    }
-                    NoteKind::Dimension => {
-                        let tick = d.perp() * 3.0 * u;
-                        let mid = (a + b) / 2.0 + d.perp() * -tag_font * 0.8;
-                        line(a, b) + &line(a - tick, a + tick) + &line(b - tick, b + tick) + &text(mid, &note_text(n))
-                    }
-                };
-                let _ = writeln!(svg, "<g>{item}</g>");
-            }
-            let _ = writeln!(svg, "</g>");
-        }
+        svg += &note_group("notes", false);
         // Title and legend above the drawing; scale bar below it.
         let _ = writeln!(svg, "<g id=\"legend\" font-size=\"{font:.1}\" fill=\"{}\">", pal.ink);
         let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" font-weight=\"bold\">{}</text>", min.x, top + font * 2.0, font * 1.4, escape(&self.name));
@@ -1308,15 +1387,21 @@ impl SvgScene {
         if let Some((_, _, shape)) = options.selected.and_then(|id| clickable().find(|(p, ..)| p.id == id)) {
             let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(shape), stroke * 3.0, font * 0.5, font * 0.4);
         }
-        if let Some((lo, hi)) = options.selected_note.and_then(|i| note_boxes.get(i)) {
+        if let Some((i, (lo, hi))) = options.selected_note.and_then(|i| Some((i, note_boxes.get(i)?))) {
             let r = [*lo, DVec2::new(hi.x, lo.y), *hi, DVec2::new(lo.x, hi.y)];
-            let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(&r), stroke * 3.0, font * 0.5, font * 0.4);
+            // As thin on a zoomed page as on the whole one.
+            let px = w / 1600.0;
+            let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.3}\" stroke-dasharray=\"{:.2} {:.2}\"/>", poly(&r), 1.5 * px, 6.0 * px, 4.0 * px);
+            for (at, ..) in note_handles(&options.notes[i]) {
+                let (lo, side) = (at - DVec2::splat(4.0 * px), 8.0 * px);
+                let _ = writeln!(svg, "<rect class=\"handle\" x=\"{:.2}\" y=\"{:.2}\" width=\"{side:.2}\" height=\"{side:.2}\" fill=\"#ffffff\" stroke=\"#0a84ff\" stroke-width=\"{:.3}\"/>", lo.x, lo.y, 1.5 * px);
+            }
         }
         svg.push_str("</svg>\n");
 
         let labels: HashMap<NodeId, (DVec2, DVec2)> = tags.iter().map(|(id, text, at)| (*id, tag_box(text, *at))).collect();
         let hits = clickable().map(|(p, _, shape)| PartHit { id: p.id, outline: shape.clone(), label: labels.get(&p.id).copied() }).collect();
-        Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes }
+        Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes, note_labels }
     }
 }
 
@@ -2223,8 +2308,8 @@ mod tests {
         // Notes are drawn and hit-tested; a dimension without text shows its length.
         let notes = vec![
             DiagramNote { kind: NoteKind::Text, x: 0.0, y: 0.0, text: "Hello".into(), ..Default::default() },
-            DiagramNote { kind: NoteKind::Arrow, x: 0.0, y: 0.0, x2: 40.0, y2: 0.0, text: "in".into() },
-            DiagramNote { kind: NoteKind::Dimension, x: 0.0, y: 50.0, x2: 120.0, y2: 50.0, text: String::new() },
+            DiagramNote { kind: NoteKind::Arrow, x: 0.0, y: 0.0, x2: 40.0, y2: 0.0, text: "in".into(), ..Default::default() },
+            DiagramNote { kind: NoteKind::Dimension, x: 0.0, y: 50.0, x2: 120.0, y2: 50.0, ..Default::default() },
         ];
         let r = scene.render(&SvgOptions { notes, selected_note: Some(1), ..Default::default() });
         assert!(r.svg.contains("id=\"notes\"") && r.svg.contains(">Hello<") && r.svg.contains(">120 mm<") && r.svg.contains("id=\"selection\""));
@@ -2235,5 +2320,26 @@ mod tests {
         let paged = scene.render(&SvgOptions::from(&e));
         assert_eq!(paged.view_box, [0.0, 0.0, 200.0, 100.0]);
         assert!(paged.svg.contains("width=\"100mm\" height=\"50mm\""));
+    }
+
+    #[test]
+    fn shapes_are_drawn_with_their_style() {
+        let (_, scene) = demo_scene();
+        let rect = DiagramNote { shape: NoteShape::Rect, x: 90.0, y: 60.0, x2: 10.0, y2: 20.0, text: "Lock".into(), color: "#1971c2".into(), fill: NoteFill::Light, dash: true, behind: true, ..Default::default() };
+        let solid = DiagramNote { shape: NoteShape::Ellipse, x2: 40.0, y2: 20.0, text: "Hi".into(), color: "#ffe066".into(), fill: NoteFill::Solid, ..Default::default() };
+        let evil = DiagramNote { shape: NoteShape::Line, x2: 40.0, color: "\"/><script>".into(), ..Default::default() };
+        let draw = |theme| scene.render(&SvgOptions { theme, notes: vec![rect.clone(), solid.clone(), evil.clone()], selected_note: Some(0), ..Default::default() });
+        let r = draw(SvgTheme::Light);
+        // Any two corners give the same box; behind means before the beams, in front after them.
+        assert!(r.svg.contains("<rect x=\"10.0\" y=\"20.0\" width=\"80.0\" height=\"40.0\" fill=\"#1971c2\" fill-opacity=\"0.15\" stroke-dasharray="));
+        let at = |s: &str| r.svg.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(at("notes-behind") < at("id=\"beams\"") && at("id=\"beams\"") < at("id=\"notes\""));
+        assert!(r.svg.contains("fill=\"#111111\" stroke=\"none\">Hi<"), "dark text on a pale fill");
+        assert!(!r.svg.contains("script"));
+        assert_eq!(r.svg.matches("class=\"handle\"").count(), 4);
+        assert_eq!((r.note_labels[0].is_some(), r.note_labels[2]), (true, None));
+        // Black and white has no colour, and an unselected drawing no handles.
+        assert!(!draw(SvgTheme::BlackWhite).svg.contains("#1971c2"));
+        assert!(!scene.render(&SvgOptions { notes: vec![rect], ..Default::default() }).svg.contains("handle"));
     }
 }

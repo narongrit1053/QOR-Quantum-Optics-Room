@@ -721,7 +721,10 @@ export component AppWindow inherits Window {
                     if (event.text == "c" || event.text == "C") { root.action("edit.copy"); return accept; }
                     if (event.text == "x" || event.text == "X") { root.action("edit.cut"); return accept; }
                     if (event.text == "v" || event.text == "V") { root.action("edit.paste"); return accept; }
-                    if (event.text == "d" || event.text == "D") { root.action("edit.duplicate"); return accept; }
+                    if (event.text == "d" || event.text == "D") {
+                        if (root.workspace == 1 && Diagram.sel-kind == 2) { Diagram.action("note-copy"); } else { root.action("edit.duplicate"); }
+                        return accept;
+                    }
                 }
                 if (!EditState.text-focused && (event.text == "g" || event.text == "G")) {
                     root.action(event.modifiers.shift ? "edit.ungroup" : "edit.group");
@@ -747,7 +750,7 @@ export component AppWindow inherits Window {
             if (root.workspace == 1 && !EditState.text-focused && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
                 if (event.text == "r" || event.text == "R") { Diagram.action(event.modifiers.shift ? "rotate:-90" : "rotate:90"); return accept; }
                 if (event.text == "f" || event.text == "F") { Diagram.action("flip"); return accept; }
-                if (event.text == Key.F2) { TableFocus.request = "diagram.label"; return accept; }
+                if (event.text == Key.F2) { TableFocus.request = Diagram.sel-kind == 2 ? "diagram.note" : "diagram.label"; return accept; }
                 if (event.text == Key.Delete || event.text == Key.Backspace) { Diagram.action("delete"); return accept; }
                 if (event.text == Key.Escape) { Diagram.action("select-id:"); return accept; }
                 if (event.text == Key.LeftArrow) { Diagram.action(event.modifiers.shift ? "move:-10,0" : "move:-1,0"); return accept; }
@@ -1767,6 +1770,7 @@ export component AppWindow inherits Window {
             view-mode: root.view-mode;
             workspace: root.workspace;
             diagram-outline: Diagram.outline;
+            diagram-tool: Diagram.tool;
             diagram-bw: Diagram.bw;
             diagram-labels: Diagram.labels;
             diagram-holes: Diagram.holes;

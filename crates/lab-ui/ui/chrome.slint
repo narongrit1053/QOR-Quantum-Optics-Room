@@ -483,6 +483,7 @@ export component Ribbon inherits Rectangle {
     in-out property <int> diagram-tab: 0;
     // Diagram page toggles, for the active state of their buttons.
     in property <bool> diagram-outline;
+    in property <string> diagram-tool;
     in property <bool> diagram-bw;
     in property <bool> diagram-labels;
     in property <bool> diagram-holes;
@@ -681,9 +682,15 @@ export component Ribbon inherits Rectangle {
             alignment: start;
             RibbonGroup {
                 title: "Annotate";
-                RibbonButton { icon: "list"; label: "Text"; tip: "Add a text note"; clicked => { root.action("diagram.note.text"); } }
-                RibbonButton { icon: "chevron-right"; label: "Arrow"; tip: "Add an arrow"; clicked => { root.action("diagram.note.arrow"); } }
-                RibbonButton { icon: "measure"; label: "Dimension"; tip: "Add a dimension"; clicked => { root.action("diagram.note.dimension"); } }
+                RibbonButton { icon: "text"; label: "Text"; tip: "Text: click where it goes"; active: root.diagram-tool == "text"; clicked => { root.action("diagram.tool.text"); } }
+                RibbonButton { icon: "arrow"; label: "Arrow"; tip: "Arrow: drag to draw"; active: root.diagram-tool == "arrow"; clicked => { root.action("diagram.tool.arrow"); } }
+                RibbonButton { icon: "measure"; label: "Dimension"; tip: "Dimension: drag to draw"; active: root.diagram-tool == "dimension"; clicked => { root.action("diagram.tool.dimension"); } }
+            }
+            RibbonGroup {
+                title: "Shapes";
+                RibbonButton { icon: "rect"; label: "Rectangle"; tip: "Rectangle: drag to draw"; active: root.diagram-tool == "rect"; clicked => { root.action("diagram.tool.rect"); } }
+                RibbonButton { icon: "circle"; label: "Ellipse"; tip: "Ellipse: drag to draw"; active: root.diagram-tool == "ellipse"; clicked => { root.action("diagram.tool.ellipse"); } }
+                RibbonButton { icon: "line"; label: "Line"; tip: "Line: drag to draw"; active: root.diagram-tool == "line"; clicked => { root.action("diagram.tool.line"); } }
             }
             RibbonGroup {
                 title: "Parts";

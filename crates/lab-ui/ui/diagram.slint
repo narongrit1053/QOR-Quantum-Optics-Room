@@ -53,6 +53,18 @@ export global Diagram {
     in-out property <bool> sel-hidden;
     in-out property <string> note-kind;
     in-out property <string> note-text;
+    in-out property <bool> note-is-box;
+    in-out property <bool> note-is-text;
+    // "#rrggbb", or "" for the page's ink.
+    in-out property <string> note-color;
+    // 0 none, 1 light, 2 solid.
+    in-out property <int> note-fill;
+    in-out property <float> note-width;
+    in-out property <float> note-size;
+    in-out property <bool> note-dash;
+    in-out property <bool> note-behind;
+    // The drawing tool in use: "" (select), text, arrow, dimension, line, rect or ellipse.
+    in-out property <string> tool;
     in-out property <string> page-name;
     in-out property <string> page-scale;
     in-out property <[DiagramIssue]> issues;
@@ -245,6 +257,7 @@ export component DiagramView inherits Rectangle {
                     height: parent.height;
                 }
                 TouchArea {
+                    mouse-cursor: Diagram.tool != "" ? crosshair : default;
                     scroll-event(e) => {
                         if (e.delta-y > 0) {
                             Diagram.pointer("wheel-in", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
@@ -498,13 +511,106 @@ export component DiagramPropsDock inherits Rectangle {
                     }
                 }
             }
+            Caption { text: "STYLE"; }
+            Line {
+                label: "Colour";
+                for c in [
+                    { hex: "", paint: #111111 },
+                    { hex: "#e03131", paint: #e03131 },
+                    { hex: "#f08c00", paint: #f08c00 },
+                    { hex: "#2f9e44", paint: #2f9e44 },
+                    { hex: "#1971c2", paint: #1971c2 },
+                    { hex: "#7048e8", paint: #7048e8 },
+                    { hex: "#868e96", paint: #868e96 },
+                ]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: c.paint;
+                        border-width: Diagram.note-color == c.hex ? 3px : 1px;
+                        border-color: Diagram.note-color == c.hex ? Theme.accent : Theme.field-border;
+                        TouchArea { clicked => { Diagram.action("note-style:color:" + c.hex); } }
+                    }
+                }
+            }
+            Line {
+                label: "Own colour";
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    TextField {
+                        id: "diagram.note.color";
+                        stretch: true;
+                        value: Diagram.note-color;
+                        placeholder: "#1971c2";
+                        committed(id, text) => { Diagram.action("note-style:color:" + text); return true; }
+                    }
+                }
+            }
+            if Diagram.note-is-box: Line {
+                label: "Fill";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["None", "Light", "Solid"];
+                    current: Diagram.note-fill;
+                    selected(i) => { Diagram.action("note-style:fill:" + (i == 1 ? "light" : i == 2 ? "solid" : "none")); }
+                }
+            }
+            if !Diagram.note-is-text: Line {
+                label: "Line";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["Thin", "Medium", "Thick"];
+                    current: Diagram.note-width < 1.5 ? 0 : Diagram.note-width < 3 ? 1 : 2;
+                    selected(i) => { Diagram.action("note-style:width:" + (i == 0 ? 1 : i == 1 ? 2 : 4)); }
+                }
+            }
+            if !Diagram.note-is-text: Line {
+                label: "Dashed";
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    PillButton { label: Diagram.note-dash ? "On" : "Off"; primary: Diagram.note-dash; clicked => { Diagram.action("note-style:dash"); } }
+                }
+            }
+            Line {
+                label: "Text size";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["S", "M", "L", "XL"];
+                    current: Diagram.note-size < 0.9 ? 0 : Diagram.note-size < 1.3 ? 1 : Diagram.note-size < 2 ? 2 : 3;
+                    selected(i) => { Diagram.action("note-style:size:" + (i == 0 ? 0.75 : i == 1 ? 1 : i == 2 ? 1.6 : 2.4)); }
+                }
+            }
+            Line {
+                label: "Order";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["In front", "Behind"];
+                    current: Diagram.note-behind ? 1 : 0;
+                    selected(i) => { if ((i == 1) != Diagram.note-behind) { Diagram.action("note-style:behind"); } }
+                }
+            }
             HorizontalLayout {
                 padding-top: 4px;
-                PillButton { label: "Delete note"; destructive: true; clicked => { Diagram.action("note-delete"); } }
+                spacing: 6px;
+                PillButton { label: "Duplicate"; clicked => { Diagram.action("note-copy"); } }
+                PillButton { label: "Delete"; destructive: true; clicked => { Diagram.action("note-delete"); } }
                 Rectangle { }
             }
             Text {
-                text: "Drag the note on the page to move it.";
+                text: Diagram.note-is-text ? "Drag it on the page to move it. Arrow keys nudge it, Ctrl+D duplicates."
+                    : "Drag its line to move it, or a white square to change its size. Arrow keys nudge it, Ctrl+D duplicates.";
                 color: Theme.text-tertiary;
                 font-size: Theme.font-caption;
                 wrap: word-wrap;
@@ -552,8 +658,10 @@ export component DiagramPropsDock inherits Rectangle {
                 PillButton { label: "Fit"; clicked => { Diagram.action("page:fit"); } }
             }
             Text {
-                text: "Click a part or note on the page to edit it. R rotates, F flips, F2 edits the label.";
-                color: Theme.text-tertiary;
+                text: Diagram.tool == "text" ? "Click on the page where the text goes. Esc cancels."
+                    : Diagram.tool != "" ? "Drag on the page to draw. Esc cancels."
+                    : "Click a part, note or shape on the page to edit it. R rotates, F flips, F2 edits the label. Insert adds text and shapes.";
+                color: Diagram.tool != "" ? Theme.accent-text : Theme.text-tertiary;
                 font-size: Theme.font-caption;
                 wrap: word-wrap;
             }

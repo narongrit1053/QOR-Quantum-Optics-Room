@@ -6,9 +6,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to};
+use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to, is_hex_color, note_handles};
 use lab_core::glam::DVec2;
-use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteKind, PartExport, SvgExport, SvgTheme};
+use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, PartExport, SvgExport, SvgTheme};
 use lab_ui::{AppWindow, SvgPartRow};
 use slint::{Image, ModelRc, VecModel};
 
@@ -28,11 +28,51 @@ struct Drag {
     original: PartExport,
 }
 
-/// A note drag in progress: the note's original position.
+/// A note drag in progress: the note's original position, and the end or corner that moves
+/// (which of `x`/`x2` and `y`/`y2`); `None` moves it all.
 struct NoteDrag {
     index: usize,
     start: DVec2,
     original: DiagramNote,
+    handle: Option<(bool, bool)>,
+    /// It is being drawn: a click without a drag gives it a size.
+    new: bool,
+}
+
+/// What the next press on the page draws.
+fn tool_note(tool: &str) -> Option<DiagramNote> {
+    let (kind, shape) = match tool {
+        "text" => (NoteKind::Text, NoteShape::None),
+        "arrow" => (NoteKind::Arrow, NoteShape::None),
+        "dimension" => (NoteKind::Dimension, NoteShape::None),
+        "line" => (NoteKind::Text, NoteShape::Line),
+        "rect" => (NoteKind::Text, NoteShape::Rect),
+        "ellipse" => (NoteKind::Text, NoteShape::Ellipse),
+        _ => return None,
+    };
+    let text = if tool == "text" { "Text".into() } else { String::new() };
+    // As thick as a beam, so it stands out as much.
+    Some(DiagramNote { kind, shape, text, width: 2.0, ..Default::default() })
+}
+
+/// `to`, turned about `from` onto the nearest 45° step when it is within 4° of it.
+fn snap(from: DVec2, to: DVec2) -> DVec2 {
+    let d = to - from;
+    let step = std::f64::consts::FRAC_PI_4;
+    let near = (d.to_angle() / step).round() * step;
+    let along = DVec2::from_angle(near);
+    if (d.to_angle() - near).abs() < 4f64.to_radians() { from + along * d.dot(along) } else { to }
+}
+
+/// The line a note is drawn along, closed for a box.
+fn note_path(n: &DiagramNote) -> Vec<DVec2> {
+    let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+    match n.shape {
+        NoteShape::Rect => vec![a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y)],
+        NoteShape::Ellipse => (0..48).map(|i| (a + b) / 2.0 + DVec2::from_angle(i as f64 / 48.0 * std::f64::consts::TAU) * (b - a) / 2.0).collect(),
+        _ if n.is_text() => Vec::new(),
+        _ => vec![a, b],
+    }
 }
 
 /// One finding of the diagram check: text, the action that fixes it, level (1 warning, 2 error).
@@ -77,6 +117,10 @@ pub struct SvgEditor {
     /// The selected diagram note (index into `draft.notes`); a part and a note are never both selected.
     selected_note: Option<usize>,
     note_drag: Option<NoteDrag>,
+    /// The drawing tool in use ([`tool_note`]); "" selects and moves.
+    tool: String,
+    /// A text was just placed: its field wants the keyboard.
+    new_text: bool,
     /// Pages of a large diagram: the first and the newest one asked for, and what the newest shows.
     pages: Option<(u64, u64)>,
     aim: [f64; 4],
@@ -93,7 +137,7 @@ impl SvgEditor {
         draft.parts.retain(|p| scene.has_part(p.id));
         // A large drawing takes a while: only once, by whoever shows it.
         let last = if scene.part_count() < LARGE { scene.render(&SvgOptions::from(&draft)) } else { Rendered::default() };
-        Self { scene: Arc::new(scene), pages: None, aim: [0.0; 4], canvas: None, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, aspect: None, pan: None, selected_note: None, note_drag: None }
+        Self { scene: Arc::new(scene), pages: None, aim: [0.0; 4], canvas: None, draft, selected: None, drag: None, last, frozen: None, zoom: 1.0, centre: DVec2::ZERO, aspect: None, pan: None, selected_note: None, note_drag: None, tool: String::new(), new_text: false }
     }
 
     /// Takes a new scene and settings (after an edit, undo or a 3D change), keeping the
@@ -123,6 +167,30 @@ impl SvgEditor {
 
     pub fn selected_note(&self) -> Option<usize> {
         self.selected_note
+    }
+
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    /// True once after a text was placed on the page.
+    pub fn take_new_text(&mut self) -> bool {
+        std::mem::take(&mut self.new_text)
+    }
+
+    /// The topmost note at a page position. `above`: the ones that win over a part there (the line
+    /// or text of a note in front, and all of a solid box). Otherwise the rest: what lies behind,
+    /// and the inside of a filled box, so the parts in it can still be clicked.
+    fn note_at(&self, at: DVec2, slop: f64, above: bool) -> Option<usize> {
+        (0..self.draft.notes.len()).rev().find(|&i| {
+            let n = &self.draft.notes[i];
+            let label = self.last.note_labels.get(i).copied().flatten();
+            let path = note_path(n);
+            let line = label.is_some_and(|(lo, hi)| at.cmpge(lo).all() && at.cmple(hi).all()) || distance(&path, at) <= slop;
+            let within = n.is_box() && n.fill != NoteFill::None && inside(&path, at);
+            let wins = !n.behind && (line || (within && n.fill == NoteFill::Solid));
+            if above { wins } else { line || within }
+        })
     }
 
     pub fn select(&mut self, id: Option<NodeId>) {
@@ -329,16 +397,29 @@ impl SvgEditor {
         let at = self.to_page(x, y, w, h);
         match kind {
             "down" => {
-                let note = self.last.notes.iter().rposition(|(lo, hi)| at.cmpge(*lo).all() && at.cmple(*hi).all());
-                if let Some(index) = note.filter(|i| *i < self.draft.notes.len()) {
-                    self.selected = None;
-                    self.selected_note = Some(index);
-                    self.frozen = Some(self.last.view_box);
-                    self.note_drag = Some(NoteDrag { index, start: at, original: self.draft.notes[index].clone() });
+                let slop = CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
+                if let Some(note) = tool_note(&self.tool) {
+                    self.tool.clear();
+                    self.draft.notes.push(DiagramNote { x: at.x, y: at.y, x2: at.x, y2: at.y, ..note });
+                    self.grab_note(self.draft.notes.len() - 1, at, Some((true, true)), true);
                     return true;
                 }
-                let slop = CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
-                let hit = self.pick(at, slop);
+                // An end or corner of the selected note comes first, then what is on top.
+                let handle = self.selected_note.and_then(|i| {
+                    let handles = note_handles(self.draft.notes.get(i)?);
+                    let (p, x2, y2) = handles.into_iter().min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))?;
+                    (p.distance(at) <= 2.0 * slop).then_some((i, (x2, y2)))
+                });
+                if let Some((index, end)) = handle {
+                    self.grab_note(index, at, Some(end), false);
+                    return true;
+                }
+                let above = self.note_at(at, slop, true);
+                let hit = if above.is_none() { self.pick(at, slop) } else { None };
+                if let Some(index) = above.or_else(|| if hit.is_none() { self.note_at(at, slop, false) } else { None }) {
+                    self.grab_note(index, at, None, false);
+                    return true;
+                }
                 // A drag on empty paper moves a zoomed drawing, keeping the selection; a click
                 // there unselects once the button is up.
                 self.pan = (hit.is_none() && self.zoom > 1.0).then_some(Pan { start: at, centre: self.centre, view: self.last.view_box, moved: false });
@@ -353,9 +434,20 @@ impl SvgEditor {
             "move" => {
                 if let Some(d) = &self.note_drag {
                     let delta = at - d.start;
-                    let (i, o) = (d.index, d.original.clone());
+                    let (i, o, handle) = (d.index, d.original.clone(), d.handle);
                     let n = &mut self.draft.notes[i];
-                    (n.x, n.y, n.x2, n.y2) = (o.x + delta.x, o.y + delta.y, o.x2 + delta.x, o.y2 + delta.y);
+                    match handle.filter(|_| !n.is_text()) {
+                        None => (n.x, n.y, n.x2, n.y2) = (o.x + delta.x, o.y + delta.y, o.x2 + delta.x, o.y2 + delta.y),
+                        Some((x2, y2)) => {
+                            let from = DVec2::new(if x2 { o.x2 } else { o.x }, if y2 { o.y2 } else { o.y });
+                            let mut to = from + delta;
+                            if !n.is_box() {
+                                to = snap(DVec2::new(if x2 { o.x } else { o.x2 }, if y2 { o.y } else { o.y2 }), to);
+                            }
+                            *(if x2 { &mut n.x2 } else { &mut n.x }) = to.x;
+                            *(if y2 { &mut n.y2 } else { &mut n.y }) = to.y;
+                        }
+                    }
                     return true;
                 }
                 if let Some(pan) = &mut self.pan {
@@ -384,10 +476,30 @@ impl SvgEditor {
                     self.selected = None;
                     self.selected_note = None;
                 }
-                self.pan.take().is_some() | self.drag.take().is_some() | self.note_drag.take().is_some()
+                let note = self.note_drag.take();
+                if let Some(d) = note.as_ref().filter(|d| d.new) {
+                    let slop = 2.0 * CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
+                    let wide = self.last.view_box[2] * 0.08;
+                    let n = &mut self.draft.notes[d.index];
+                    self.new_text = n.is_text();
+                    // Just a click: a shape of a usual size around it.
+                    if !n.is_text() && DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2)) <= slop {
+                        let tall = if n.is_box() { wide * 0.6 } else { 0.0 };
+                        let c = d.start;
+                        (n.x, n.y, n.x2, n.y2) = (c.x - wide, c.y - tall, c.x + wide, c.y + tall);
+                    }
+                }
+                self.pan.take().is_some() | self.drag.take().is_some() | note.is_some()
             }
             _ => false,
         }
+    }
+
+    fn grab_note(&mut self, index: usize, start: DVec2, handle: Option<(bool, bool)>, new: bool) {
+        self.selected = None;
+        self.selected_note = Some(index);
+        self.frozen = Some(self.last.view_box);
+        self.note_drag = Some(NoteDrag { index, start, original: self.draft.notes[index].clone(), handle, new });
     }
 
     /// A button of the panel. Returns true when the drawing changed.
@@ -426,6 +538,7 @@ impl SvgEditor {
             }
             "select-id" => {
                 let id = arg.parse().ok().map(NodeId);
+                self.tool.clear();
                 self.select(id);
                 if id.is_none() {
                     self.selected = None;
@@ -436,19 +549,41 @@ impl SvgEditor {
                 self.selected_note = arg.parse().ok().filter(|i| *i < self.draft.notes.len());
                 self.selected = None;
             }
-            "note" => {
-                let [vx, vy, vw, vh] = self.last.view_box;
-                let c = DVec2::new(vx + vw / 2.0, vy + vh / 2.0);
-                let half = vw * 0.08;
-                let (kind, text) = match arg {
-                    "arrow" => (NoteKind::Arrow, ""),
-                    "dimension" => (NoteKind::Dimension, ""),
-                    _ => (NoteKind::Text, "Note"),
-                };
-                let (a, b) = if kind == NoteKind::Text { (c, c) } else { (c - DVec2::X * half, c + DVec2::X * half) };
-                self.draft.notes.push(DiagramNote { kind, x: a.x, y: a.y, x2: b.x, y2: b.y, text: text.into() });
+            // The same tool again puts it away.
+            "tool" => {
+                self.tool = if self.tool == arg || tool_note(arg).is_none() { String::new() } else { arg.into() };
+                (self.selected, self.selected_note) = (None, None);
+            }
+            "note-style" => {
+                let Some(n) = self.selected_note.and_then(|i| self.draft.notes.get_mut(i)) else { return false };
+                let (what, value) = arg.split_once(':').unwrap_or((arg, ""));
+                match what {
+                    "color" if value.is_empty() || is_hex_color(value) => n.color = value.to_lowercase(),
+                    "fill" => {
+                        n.fill = match value {
+                            "light" => NoteFill::Light,
+                            "solid" => NoteFill::Solid,
+                            _ => NoteFill::None,
+                        }
+                    }
+                    "width" => n.width = number(value).unwrap_or(1.0).clamp(0.25, 10.0),
+                    "size" => n.size = number(value).unwrap_or(1.0).clamp(0.25, 10.0),
+                    "dash" => n.dash = !n.dash,
+                    "behind" => n.behind = !n.behind,
+                    _ => return false,
+                }
+            }
+            "note-copy" => {
+                let Some(mut n) = self.selected_note.and_then(|i| self.draft.notes.get(i)).cloned() else { return false };
+                let by = self.last.view_box[2] * 0.02;
+                (n.x, n.y, n.x2, n.y2) = (n.x + by, n.y + by, n.x2 + by, n.y2 + by);
+                self.draft.notes.push(n);
                 self.selected_note = Some(self.draft.notes.len() - 1);
-                self.selected = None;
+            }
+            "move" => {
+                let Some(n) = self.selected_note.and_then(|i| self.draft.notes.get_mut(i)) else { return false };
+                let Some((dx, dy)) = arg.split_once(',').and_then(|(x, y)| Some((number(x)?, number(y)?))) else { return false };
+                (n.x, n.y, n.x2, n.y2) = (n.x + dx, n.y + dy, n.x2 + dx, n.y2 + dy);
             }
             "note-text" => {
                 let Some(n) = self.selected_note.and_then(|i| self.draft.notes.get_mut(i)) else { return false };
@@ -867,8 +1002,11 @@ mod tests {
     fn notes_are_added_selected_edited_and_deleted() {
         let mut e = demo_editor();
         e.render_image(false);
-        for kind in ["text", "arrow", "dimension"] {
-            assert!(e.action(&format!("note:{kind}")));
+        for (i, tool) in ["text", "arrow", "dimension"].into_iter().enumerate() {
+            assert!(e.action(&format!("tool:{tool}")));
+            click(&mut e, 30.0, 40.0 + 60.0 * i as f64);
+            assert_eq!(e.take_new_text(), tool == "text");
+            assert_eq!(e.tool(), "");
         }
         assert_eq!(e.draft.notes.len(), 3);
         assert_eq!(e.draft.notes[1].kind, NoteKind::Arrow);
@@ -881,6 +1019,96 @@ mod tests {
         assert_eq!(e.selected_note(), None);
         // The saved drawing has the notes.
         assert!(e.final_svg().contains("id=\"notes\""));
+    }
+
+    fn click(e: &mut SvgEditor, x: f64, y: f64) {
+        drag(e, (x, y), (x, y));
+    }
+
+    fn drag(e: &mut SvgEditor, a: (f64, f64), b: (f64, f64)) {
+        e.pointer("down", a.0, a.1, 400.0, 300.0);
+        e.render_image(true);
+        if a != b {
+            e.pointer("move", b.0, b.1, 400.0, 300.0);
+        }
+        e.pointer("up", b.0, b.1, 400.0, 300.0);
+        e.render_image(false);
+    }
+
+    /// Where a page position is on the 400 x 300 canvas.
+    fn pixel(e: &SvgEditor, x: f64, y: f64) -> (f64, f64) {
+        let (o, d) = (e.to_page(0.0, 0.0, 400.0, 300.0), e.to_page(1.0, 1.0, 400.0, 300.0));
+        ((x - o.x) / (d.x - o.x), (y - o.y) / (d.y - o.y))
+    }
+
+    #[test]
+    fn a_shape_is_drawn_resized_styled_and_copied() {
+        let mut e = demo_editor();
+        e.set_aspect(4.0 / 3.0);
+        e.render_image(false);
+        let (a, b) = (e.to_page(100.0, 100.0, 400.0, 300.0), e.to_page(200.0, 180.0, 400.0, 300.0));
+        e.action("tool:rect");
+        drag(&mut e, (100.0, 100.0), (200.0, 180.0));
+        let n = e.draft.notes[0].clone();
+        assert_eq!(n.shape, NoteShape::Rect);
+        assert!(DVec2::new(n.x, n.y).distance(a) < 1e-6 && DVec2::new(n.x2, n.y2).distance(b) < 1e-6);
+        // A corner moves only its own two edges.
+        let corner = pixel(&e, n.x2, n.y);
+        drag(&mut e, corner, (corner.0 + 20.0, corner.1 - 10.0));
+        let m = e.draft.notes[0].clone();
+        assert!(m.x == n.x && m.y2 == n.y2 && m.x2 > n.x2 && m.y < n.y);
+        // Styles; a colour that is none is refused.
+        for a in ["color:#1971C2", "fill:light", "width:2", "size:1.5", "dash", "behind"] {
+            assert!(e.action(&format!("note-style:{a}")), "{a}");
+        }
+        assert!(!e.action("note-style:color:red"));
+        let m = e.draft.notes[0].clone();
+        assert!(m.color == "#1971c2" && m.fill == NoteFill::Light && m.width == 2.0 && m.size == 1.5 && m.dash && m.behind);
+        // Copy, nudge.
+        assert!(e.action("note-copy") && e.action("move:10,0"));
+        assert_eq!((e.draft.notes.len(), e.selected_note()), (2, Some(1)));
+        assert!(e.draft.notes[1].x > m.x + 10.0 && e.draft.notes[1].color == m.color);
+        // The tool is put away by Esc and by choosing it again.
+        for off in ["select-id:", "tool:line"] {
+            e.action("tool:line");
+            assert_eq!(e.tool(), "line");
+            e.action(off);
+            assert_eq!(e.tool(), "");
+        }
+    }
+
+    #[test]
+    fn a_nearly_level_line_becomes_level() {
+        let mut e = demo_editor();
+        e.set_aspect(4.0 / 3.0);
+        e.render_image(false);
+        e.action("tool:line");
+        drag(&mut e, (100.0, 100.0), (200.0, 104.0));
+        let n = &e.draft.notes[0];
+        assert!((n.y - n.y2).abs() < 1e-9 && n.x2 > n.x);
+        assert_eq!(snap(DVec2::ZERO, DVec2::new(10.0, 4.0)), DVec2::new(10.0, 4.0));
+        assert!(snap(DVec2::ZERO, DVec2::new(-10.0, 0.2)).y.abs() < 1e-9);
+    }
+
+    #[test]
+    fn parts_inside_a_shape_can_still_be_clicked() {
+        let mut e = demo_editor();
+        e.set_aspect(4.0 / 3.0);
+        e.render_image(false);
+        let (id, name, _) = e.scene.optical_parts().next().unwrap();
+        let (name, at) = (name.to_string(), e.scene.part_origin(id).unwrap());
+        e.draft.notes.push(DiagramNote { shape: NoteShape::Rect, x: at.x - 150.0, y: at.y - 150.0, x2: at.x + 150.0, y2: at.y + 150.0, ..Default::default() });
+        let mut at_part = |fill, behind| {
+            (e.draft.notes[0].fill, e.draft.notes[0].behind) = (fill, behind);
+            e.render_image(false);
+            let p = pixel(&e, at.x, at.y);
+            click(&mut e, p.0, p.1);
+            (e.selected().is_some(), e.selected_note())
+        };
+        for (fill, behind) in [(NoteFill::None, false), (NoteFill::Light, false), (NoteFill::Light, true), (NoteFill::Solid, true)] {
+            assert_eq!(at_part(fill, behind), (true, None), "{name}: {fill:?}, behind {behind}");
+        }
+        assert_eq!(at_part(NoteFill::Solid, false), (false, Some(0)));
     }
 
     #[test]
