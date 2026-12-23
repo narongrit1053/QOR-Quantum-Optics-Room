@@ -48,7 +48,12 @@ struct Pan {
     start: DVec2,
     centre: DVec2,
     view: [f64; 4],
+    /// The pointer left the place where it went down: not a click any more.
+    moved: bool,
 }
+
+/// How far, in pixels, a click may shake, or miss a thin symbol.
+const CLICK_SLOP: f64 = 4.0;
 
 const MAX_ZOOM: f64 = 16.0;
 /// One notch of the mouse wheel.
@@ -296,9 +301,11 @@ impl SvgEditor {
         DVec2::new((x - (w - vw * scale) / 2.0) / scale + vx, (y - (h - vh * scale) / 2.0) / scale + vy)
     }
 
-    fn pick(&self, at: DVec2) -> Option<(NodeId, Grab)> {
+    /// What is at a page position, else the nearest part no more than `slop` mm away.
+    fn pick(&self, at: DVec2, slop: f64) -> Option<(NodeId, Grab)> {
         let label = |h: &PartHit| h.label.is_some_and(|(lo, hi)| at.cmpge(lo).all() && at.cmple(hi).all());
-        // A click on a mount or post picks the optic it holds: the stack moves as one.
+        // A click on a mount picks the optic it holds: the stack moves as one.
+        let part = |h: &PartHit| (self.scene.optic_for(h.id), Grab::Part);
         self.last
             .hits
             .iter()
@@ -306,7 +313,11 @@ impl SvgEditor {
             .filter(|h| self.scene.has_part(h.id))
             .find(|h| label(h))
             .map(|h| (h.id, Grab::Label))
-            .or_else(|| self.last.hits.iter().rev().filter(|h| self.scene.has_part(h.id)).find(|h| inside(&h.outline, at)).map(|h| (self.scene.optic_for(h.id), Grab::Part)))
+            .or_else(|| self.last.hits.iter().rev().filter(|h| self.scene.has_part(h.id)).find(|h| inside(&h.outline, at)).map(part))
+            .or_else(|| {
+                let far = self.last.hits.iter().filter(|h| self.scene.has_part(h.id)).map(|h| (h, distance(&h.outline, at)));
+                far.filter(|(_, d)| *d <= slop).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(h, _)| part(h))
+            })
     }
 
     /// Pointer events from the preview. Returns true when the drawing changed.
@@ -326,9 +337,11 @@ impl SvgEditor {
                     self.note_drag = Some(NoteDrag { index, start: at, original: self.draft.notes[index].clone() });
                     return true;
                 }
-                let hit = self.pick(at);
-                // A drag on empty paper moves a zoomed drawing, keeping the selection.
-                self.pan = (hit.is_none() && self.zoom > 1.0).then_some(Pan { start: at, centre: self.centre, view: self.last.view_box });
+                let slop = CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
+                let hit = self.pick(at, slop);
+                // A drag on empty paper moves a zoomed drawing, keeping the selection; a click
+                // there unselects once the button is up.
+                self.pan = (hit.is_none() && self.zoom > 1.0).then_some(Pan { start: at, centre: self.centre, view: self.last.view_box, moved: false });
                 if self.pan.is_none() {
                     self.selected = hit.map(|(id, _)| id);
                     self.selected_note = None;
@@ -345,8 +358,13 @@ impl SvgEditor {
                     (n.x, n.y, n.x2, n.y2) = (o.x + delta.x, o.y + delta.y, o.x2 + delta.x, o.y2 + delta.y);
                     return true;
                 }
-                if let Some(pan) = &self.pan {
+                if let Some(pan) = &mut self.pan {
                     let here = Self::to_page_in(pan.view, x, y, w, h);
+                    let pixel = Self::to_page_in(pan.view, x + 1.0, y, w, h).distance(here);
+                    pan.moved |= here.distance(pan.start) > CLICK_SLOP * pixel;
+                    if !pan.moved {
+                        return false;
+                    }
                     self.centre = pan.centre - (here - pan.start);
                     return true;
                 }
@@ -362,6 +380,10 @@ impl SvgEditor {
             }
             "up" => {
                 self.frozen = None;
+                if self.pan.as_ref().is_some_and(|p| !p.moved) {
+                    self.selected = None;
+                    self.selected_note = None;
+                }
                 self.pan.take().is_some() | self.drag.take().is_some() | self.note_drag.take().is_some()
             }
             _ => false,
@@ -579,6 +601,16 @@ impl SvgEditor {
     }
 }
 
+/// Distance from `p` to the nearest edge of the polygon.
+fn distance(poly: &[DVec2], p: DVec2) -> f64 {
+    (0..poly.len())
+        .map(|i| {
+            let (a, d) = (poly[i], poly[(i + 1) % poly.len()] - poly[i]);
+            p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0))
+        })
+        .fold(f64::MAX, f64::min)
+}
+
 /// Ray casting: is `p` inside the polygon?
 fn inside(poly: &[DVec2], p: DVec2) -> bool {
     let mut inside = false;
@@ -768,6 +800,45 @@ mod tests {
         e.pointer("up", 100.0, 150.0, 400.0, 300.0);
         // The paper followed the pointer to the left, so the view moved right.
         assert!(e.centre.x > before.x && (e.centre.y - before.y).abs() < 1e-9);
+    }
+
+    /// A click on empty paper unselects, zoomed or not; a drag there only pans.
+    #[test]
+    fn an_empty_click_unselects_a_zoomed_drawing_and_a_pan_does_not() {
+        let mut e = demo_editor();
+        let id = e.scene.optical_parts().next().unwrap().0;
+        for zoom in [1.0, 4.0] {
+            e.zoom = zoom;
+            e.last.hits.clear();
+            e.select(Some(id));
+            let centre = e.centre;
+            e.pointer("down", 200.0, 150.0, 400.0, 300.0);
+            e.pointer("move", 201.0, 150.0, 400.0, 300.0);
+            assert!(e.pointer("up", 201.0, 150.0, 400.0, 300.0) || zoom == 1.0);
+            assert_eq!((e.selected(), e.centre), (None, centre), "zoom {zoom}: a click that shakes by a pixel");
+        }
+        e.select(Some(id));
+        e.pointer("down", 200.0, 150.0, 400.0, 300.0);
+        e.pointer("move", 100.0, 150.0, 400.0, 300.0);
+        e.pointer("move", 200.0, 150.0, 400.0, 300.0);
+        e.pointer("up", 200.0, 150.0, 400.0, 300.0);
+        assert_eq!(e.selected(), Some(id), "a pan keeps the selection, also when it comes back");
+    }
+
+    /// Thin symbols are picked a few pixels beside them, but not from afar.
+    #[test]
+    fn a_click_just_beside_a_thin_symbol_picks_it() {
+        let mut e = demo_editor();
+        let id = e.scene.optical_parts().next().unwrap().0;
+        e.last.view_box = [0.0, 0.0, 400.0, 300.0];
+        e.last.notes.clear();
+        let bar = vec![DVec2::new(100.0, 100.0), DVec2::new(101.0, 100.0), DVec2::new(101.0, 120.0), DVec2::new(100.0, 120.0)];
+        e.last.hits = vec![PartHit { id, outline: bar, label: None }];
+        for (x, hit) in [(100.5, true), (104.0, true), (110.0, false)] {
+            e.pointer("down", x, 110.0, 400.0, 300.0);
+            e.pointer("up", x, 110.0, 400.0, 300.0);
+            assert_eq!(e.selected().is_some(), hit, "click at {x}");
+        }
     }
 
     #[test]

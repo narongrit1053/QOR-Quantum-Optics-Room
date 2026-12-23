@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Real outline shows only the top of each stack.** Posts, bases and clamps that stick out from under a mount or optic are left out of the 2D Diagram and the exported drawing. A clamp with nothing on it is still drawn.
+- **Fixed: hidden clamps and mounts could still be clicked and framed** in the 2D Diagram. Only what is drawn reacts now, and a thin symbol is also picked a few pixels beside it.
+- **Fixed: a click on empty paper did not unselect** while the 2D Diagram was zoomed in. Dragging the paper still keeps the selection. The status bar no longer keeps the name of a part after it is unselected.
+- **Fixed: beam splitter cubes from the supplier catalog were drawn turned by 45°** in the symbol diagram. The faces are now square to the beam and the diagonal is the splitting face. The 3D layout and the beams were right and have not changed.
+
 ## v0.0.24
 
 - **Beams stay put until you recalculate.** Moving, turning, adding or changing parts no longer changes the beams. Out-of-date beams are dimmed in the 3D view and the 2D Diagram, with a *Beams out of date* label and a *Recalculate* button; opening a project still calculates them all. **Recalc. path** calculates only the laser behind the selected part (or the path picked in Beam profile), and **Calculate this laser** in a laser's properties does one laser, also a new one. Every calculation includes what parts block, and works in the 2D Diagram too. AI agents get `recalculate-beams`, and their beam readings say when they are out of date.

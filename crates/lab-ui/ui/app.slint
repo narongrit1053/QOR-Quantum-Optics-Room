@@ -1781,7 +1781,7 @@ export component AppWindow inherits Window {
             rendering: root.rendering;
             dirty: root.dirty;
             view-mode: root.view-mode;
-            selection: root.selection-title;
+            selection: root.selection-kind == 0 ? "" : root.selection-title;
             unit: root.unit-label;
             detail: root.project-detail;
             agent: root.agent-status;

@@ -239,6 +239,25 @@ fn inside_convex(inner: &[DVec2], outer: &[DVec2]) -> bool {
     inner.len() >= 3 && inner.iter().all(|p| point_in_convex(*p, outer))
 }
 
+/// Whether two convex polygons share some area (touching edges do not count).
+fn convex_overlap(a: &[DVec2], b: &[DVec2]) -> bool {
+    let apart = |a: &[DVec2], b: &[DVec2]| {
+        (0..a.len()).any(|i| {
+            let side = (a[(i + 1) % a.len()] - a[i]).perp();
+            let span = |poly: &[DVec2]| poly.iter().map(|p| p.dot(side)).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            let (a, b) = (span(a), span(b));
+            side != DVec2::ZERO && (a.1 <= b.0 || b.1 <= a.0)
+        })
+    };
+    !apart(a, b) && !apart(b, a)
+}
+
+/// A post, holder, base or table clamp, by its category in the library or a supplier's catalog.
+fn is_support(category: &str) -> bool {
+    let c = category.to_lowercase();
+    c.starts_with("posts") || c.starts_with("bases") || c.contains("post assemblies")
+}
+
 /// Centre of area of a polygon (mean of the corners when it has no area).
 fn centroid(poly: &[DVec2]) -> DVec2 {
     let n = poly.len();
@@ -359,6 +378,8 @@ struct ScenePart {
     /// Light starts at the part or passes through it, whether or not the library knows its
     /// optical ports (an imported iris or fibre coupler has none).
     in_light: bool,
+    /// A post, holder, base or clamp ([`is_support`]).
+    support: bool,
     /// For a base, post or mount: the optic in its stack, whose move and hide it follows.
     holds: Option<NodeId>,
     symbol: Option<&'static Symbol>,
@@ -688,7 +709,6 @@ impl SvgScene {
             });
             // The symbol the user picked wins over the automatic one (an unknown id is ignored).
             let symbol = node.symbol_2d.as_deref().and_then(symbol_by_id).or(auto);
-            let generator_is_cube = def.is_some_and(|d| matches!(&d.geometry, Geometry::Parametric { generator, .. } if generator == "cube"));
             // Footprint box along and across the part's +Y, the pivot of an outline's adjustments.
             let axis = flip(pose.transform_vector3(DVec3::Y).truncate()).try_normalize().unwrap_or(DVec2::X);
             let side = axis.perp();
@@ -699,8 +719,9 @@ impl SvgScene {
                 v = (v.0.min(pv), v.1.max(pv));
             }
             let pivot = axis * ((u.0 + u.1) / 2.0) + side * ((v.0 + v.1) / 2.0);
-            // A symbol sits at the part's optical port and looks along the port's normal (the
-            // part's +Y for cubes, whose port normal is the splitting face). Reflective symbols
+            // A symbol sits at the part's optical port and looks along the port's normal.
+            // A splitter cube's normal is that of its splitting face, the diagonal of the symbol,
+            // 45 degrees from the symbol's +x: the faces stay square to the beam. Reflective symbols
             // and a fibre output look the other way: into the mirror, back to the fibre.
             let mut length = None;
             let (origin, angle) = match (symbol, ports.first()) {
@@ -715,8 +736,11 @@ impl SvgScene {
                 }
                 (Some(sym), Some(port)) => {
                     let mean = ports.iter().map(|p| pose.transform_point3(p.frame.origin)).sum::<DVec3>() / ports.len() as f64;
-                    let normal = flip(pose.transform_vector3(port.frame.z).truncate()).try_normalize().filter(|_| !generator_is_cube);
-                    let dir = normal.unwrap_or(axis);
+                    let normal = flip(pose.transform_vector3(port.frame.z).truncate()).try_normalize();
+                    let dir = match normal {
+                        Some(n) if sym.id.starts_with("cube-") => DVec2::from_angle(-std::f64::consts::FRAC_PI_4).rotate(n),
+                        n => n.unwrap_or(axis),
+                    };
                     let back = sym.reversed || (sym.id == "coupler" && port.name == "output");
                     let dir = if back { -dir } else { dir };
                     (flip(mean.truncate()), dir.y.atan2(dir.x))
@@ -734,6 +758,7 @@ impl SvgScene {
                 optical: !ports.is_empty(),
                 // Mounting hardware is not part of the light path, even where a beam crosses it.
                 in_light: !category.starts_with("posts") && !category.starts_with("mounts") && in_light(node.id, &shape, bottom, top),
+                support: is_support(category),
                 holds: None,
                 symbol,
                 none: node.symbol_2d.as_deref() == Some(NONE_ID),
@@ -948,8 +973,17 @@ impl SvgScene {
             })
             .collect();
         // A symbol diagram shows the light path: a clamp, base or other hardware beside or below
-        // the beam is left out, unless it has a symbol. The real outline shows it.
-        let left_out = |p: &ScenePart| options.symbols && p.symbol.is_none() && !p.optical && !p.in_light;
+        // the beam is left out, unless it has a symbol. The real outline shows the top of each
+        // stack: a post, base or clamp that sticks out from under a higher part is left out.
+        let left_out = |i: usize| {
+            let (p, _, poly) = &shown[i];
+            if options.symbols {
+                p.symbol.is_none() && !p.optical && !p.in_light
+            } else {
+                p.support && !p.optical && !p.in_light && boxes.near(box_of(poly)).into_iter().any(|j| j > i && convex_overlap(poly, &shown[j].2))
+            }
+        };
+        let drawn_parts: Vec<bool> = (0..shown.len()).map(|i| (options.symbols && shown[i].0.symbol.is_some()) || !(covered[i] || left_out(i))).collect();
 
         // Bounds of what the page is fitted to: the optics (parts on the optical path and the
         // beams) when cropping, else also the platforms and every part. An open beam end (up to
@@ -1131,7 +1165,7 @@ impl SvgScene {
         }
         let _ = writeln!(svg, "<g id=\"parts\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{stroke:.2}\">", pal.part_fill, pal.part_stroke);
         for (i, (p, _, shape)) in shown.iter().enumerate() {
-            if using(p).is_none() && !covered[i] && !left_out(p) {
+            if using(p).is_none() && drawn_parts[i] {
                 let _ = writeln!(svg, "<path d=\"{}\"/>", poly(shape));
             }
         }
@@ -1234,8 +1268,10 @@ impl SvgScene {
         if let ([ax, ay, aw, ah], true) = (fit, options.area.is_some() && options.aspect.is_some()) {
             let _ = writeln!(svg, "<rect id=\"page-area\" x=\"{ax:.1}\" y=\"{ay:.1}\" width=\"{aw:.1}\" height=\"{ah:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{stroke:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", pal.part_stroke, font * 0.5, font * 0.4);
         }
+        // What is not drawn cannot be clicked or framed. An optic can, by its label, also under its mount.
+        let clickable = || shown.iter().zip(&drawn_parts).filter(|((p, ..), drawn)| **drawn || p.optical).map(|(part, _)| part);
         // Preview only: frame the selected part.
-        if let Some((_, _, shape)) = options.selected.and_then(|id| shown.iter().find(|(p, ..)| p.id == id)) {
+        if let Some((_, _, shape)) = options.selected.and_then(|id| clickable().find(|(p, ..)| p.id == id)) {
             let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(shape), stroke * 3.0, font * 0.5, font * 0.4);
         }
         if let Some((lo, hi)) = options.selected_note.and_then(|i| note_boxes.get(i)) {
@@ -1244,16 +1280,8 @@ impl SvgScene {
         }
         svg.push_str("</svg>\n");
 
-        // What is left out cannot be clicked, except a mount around a symbol: it picks its optic.
         let labels: HashMap<NodeId, (DVec2, DVec2)> = tags.iter().map(|(id, text, at)| (*id, tag_box(text, *at))).collect();
-        let hits = shown
-            .iter()
-            .zip(&covered)
-            .filter(|((p, ..), covered)| **covered || !left_out(p))
-            .map(|((p, _, shape), _)| {
-                PartHit { id: p.id, outline: shape.clone(), label: labels.get(&p.id).copied() }
-            })
-            .collect();
+        let hits = clickable().map(|(p, _, shape)| PartHit { id: p.id, outline: shape.clone(), label: labels.get(&p.id).copied() }).collect();
         Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes }
     }
 }
@@ -1604,6 +1632,69 @@ mod tests {
         assert!(drawn(&doc, true).1);
     }
 
+    /// The faces of a splitter cube stay square to the beam; its diagonal is the splitting face.
+    #[test]
+    fn a_splitter_cube_is_drawn_square_to_its_beam_from_any_port_normal() {
+        let catalog = Catalog::load_builtin().0;
+        let doc = lab_core::sample::demo_document();
+        let pbs = doc.node(id_of(&doc, "PBS")).unwrap().part.clone();
+        let angle = |catalog: &Catalog| {
+            let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+            use_transform(&SvgScene::new(&doc, catalog, &trace).render(&SvgOptions { symbols: true, ..Default::default() }).svg, "cube-pbs").1
+        };
+        let library = angle(&catalog);
+        assert!((library / 90.0 - (library / 90.0).round()).abs() < 1e-3, "square to the beam: {library}");
+        // The same cube as a CAD model, not made by the cube generator.
+        let mut def = catalog.get(&pbs).unwrap().clone();
+        def.geometry = Geometry::Mesh { asset: "none".into() };
+        def.optical_ports[0].kind = "pbs".into();
+        let normal = def.optical_ports[0].frame.z;
+        assert!((normal.x - normal.y).abs() < 1e-3, "the library's splitting face is diagonal");
+        let catalog = Catalog::from_defs(vec![def]);
+        let mut boxed = doc.clone();
+        boxed.nodes.iter_mut().find(|n| n.part == pbs).unwrap().shape = Shape::Box { size: DVec3::splat(25.4) };
+        let trace = lab_optics::trace_document(&boxed, &|p| catalog.get(p).cloned());
+        boxed.nodes.iter_mut().find(|n| n.part == pbs).unwrap().symbol_2d = Some("cube-pbs".into());
+        let svg = SvgScene::new(&boxed, &catalog, &trace).render(&SvgOptions { symbols: true, ..Default::default() }).svg;
+        assert!((use_transform(&svg, "cube-pbs").1 - library).abs() < 0.1, "a CAD cube is drawn like the library cube");
+    }
+
+    /// Real outline: a clamp that sticks out from under its stack is not drawn and not clickable,
+    /// a loose one is drawn.
+    #[test]
+    fn real_outline_leaves_out_clamps_under_a_stack() {
+        let catalog = Catalog::load_builtin().0;
+        let mut doc = lab_core::sample::demo_document();
+        let base = catalog.in_category("posts/bases")[0].id.clone();
+        let mirror = doc.node(id_of(&doc, "M1")).unwrap().clone();
+        let at = lab_optics::world_pose(&doc, mirror.id).unwrap().translation;
+        let mut clamp = mirror.clone();
+        clamp.id = NodeId(9_999);
+        clamp.name = "Fork".into();
+        clamp.part = base;
+        clamp.shape = Shape::Box { size: DVec3::new(30.0, 120.0, 5.0) };
+        clamp.parent = lab_core::model::Parent::Room;
+        clamp.attach = lab_core::model::Attach::Free;
+        clamp.rotation = lab_core::glam::DQuat::IDENTITY;
+        clamp.position = DVec3::new(at.x, at.y + 50.0, at.z - 60.0);
+        doc.nodes.push(clamp);
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let seen = |doc: &Document| {
+            let r = SvgScene::new(doc, &catalog, &trace).render(&SvgOptions { selected: Some(NodeId(9_999)), ..Default::default() });
+            (r.hits.iter().any(|h| h.id == NodeId(9_999)), r.svg.contains("id=\"selection\""))
+        };
+        assert_eq!(seen(&doc), (false, false), "under the mirror's stack: no outline, no click, no frame");
+        doc.nodes.last_mut().unwrap().position += DVec3::new(0.0, 5000.0, 0.0);
+        assert_eq!(seen(&doc), (true, true), "a loose clamp is the top");
+    }
+
+    #[test]
+    fn polygons_overlap_only_when_they_share_area() {
+        let square = |x: f64| vec![DVec2::new(x, 0.0), DVec2::new(x + 10.0, 0.0), DVec2::new(x + 10.0, 10.0), DVec2::new(x, 10.0)];
+        assert!(convex_overlap(&square(0.0), &square(5.0)));
+        assert!(!convex_overlap(&square(0.0), &square(10.0)) && !convex_overlap(&square(0.0), &square(12.0)));
+    }
+
     #[test]
     fn the_preview_page_takes_the_shape_of_the_canvas() {
         assert_eq!(grow_to([0.0, 0.0, 100.0, 100.0], Some(2.0)), [-50.0, 0.0, 200.0, 100.0]);
@@ -1665,9 +1756,8 @@ mod tests {
         assert_ne!(moved_label.svg, base.svg, "dragging the label changes it");
         let hidden = adj(&|a| a.hidden = true);
         assert!(!hidden.svg.contains(">M1<") && base.svg.contains(">M1<"), "a hidden part loses its label too");
-        let stack = base.hits.iter().filter(|h| scene.optic_for(h.id) == m1).count();
-        assert!(stack > 1, "M1 and what it stands on can be clicked");
-        assert_eq!(hidden.hits.len() + stack, base.hits.len(), "its mount and post hide with it");
+        let stack = |r: &Rendered| r.hits.iter().filter(|h| scene.optic_for(h.id) == m1).count();
+        assert_eq!((stack(&base), stack(&hidden)), (1, 0), "only the symbol can be clicked, not the mount and post it stands for");
         assert!(doc.content_eq(&before), "the document never changes");
         // The same adjustments work on the real outline.
         let mut a = PartExport::new(m1);
@@ -1681,15 +1771,19 @@ mod tests {
         let m1 = id_of(&doc, "M1");
         let holders: Vec<_> = scene.parts.iter().filter(|p| p.holds == Some(m1)).collect();
         assert!(holders.iter().any(|h| h.name == "M1 · mount"), "the mount holds M1");
+        let mut moved = 0;
         for holder in holders {
             assert_eq!(scene.optic_for(holder.id), m1);
             let at = |o: &SvgOptions| scene.render(o).hits.into_iter().find(|h| h.id == holder.id).map(|h| h.outline[0]);
             let mut a = PartExport::new(m1);
             a.dx = 40.0;
             let (before, after) = (at(&SvgOptions::default()), at(&SvgOptions { parts: vec![a], ..Default::default() }));
-            let (b, m) = (before.unwrap(), after.unwrap());
+            // What is under the stack is not drawn.
+            let Some((b, m)) = before.zip(after) else { continue };
             assert!((m.x - b.x - 40.0).abs() < 1e-6, "{} moves with M1", holder.name);
+            moved += 1;
         }
+        assert!(moved > 0, "a holder of M1 is seen from above");
     }
 
     #[test]
