@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.26
 
 - **Fixed: updates could not finish on slow internet.** The download stopped after 2 minutes and "Try again" started from zero. There is no time limit any more, a broken download continues where it stopped (also after closing LabSetup), and the installer is checked before it starts. STEP files and catalog requests lost the 2-minute limit too; a request ends only when nothing arrives for a minute.
 - **Update progress.** The update window shows a progress bar with the size, speed and time left. *Hide* lets you keep working while the toolbar button shows the percentage and then offers to install; *Cancel download* stops it and keeps the part that arrived.
