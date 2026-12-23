@@ -819,6 +819,7 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         }
         "update.show" => crate::update::show_update(ui),
         "update.install" => crate::update::install(ui),
+        "update.cancel" => crate::update::cancel(ui),
         "bug.report" => crate::catalog_book::open_url(&format!(
             "https://github.com/narongrit1053/QOR-Quantum-Optics-Room/issues/new?body=LabSetup%20{}%0A%0AWhat%20happened%3A%0A",
             env!("CARGO_PKG_VERSION")

@@ -11,11 +11,15 @@ export component ChangelogSheet inherits Rectangle {
     in property <[ChangelogLine]> lines;
     // Empty: no button (What's new). Otherwise the update prompt's install button.
     in property <string> button;
+    // The update is downloading: a progress bar, and closing the sheet only hides it.
     in property <bool> busy;
+    in property <float> progress;
+    in property <string> progress-text;
     // Help > About: the Slint credit above the notices.
     in property <bool> about;
     callback close();
     callback confirm();
+    callback stop();
 
     visible: root.open;
     changed open => {
@@ -69,14 +73,31 @@ export component ChangelogSheet inherits Rectangle {
                     }
                 }
             }
+            if root.busy: VerticalLayout {
+                spacing: 6px;
+                Text { text: root.progress-text; color: Theme.text-secondary; font-size: Theme.font-body; }
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.control-bg;
+                    clip: true;
+                    accessible-role: progress-indicator;
+                    accessible-value: round(root.progress * 100);
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.progress, 0, 1);
+                        background: Theme.accent;
+                    }
+                }
+            }
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                PillButton { label: root.button == "" ? "Close" : "Not now"; clicked => { root.close(); } }
-                if root.button != "": PillButton {
-                    label: root.busy ? "Downloading…" : root.button;
+                if root.busy: PillButton { label: "Cancel download"; clicked => { root.stop(); } }
+                PillButton { label: root.busy ? "Hide" : root.button == "" ? "Close" : "Not now"; clicked => { root.close(); } }
+                if root.button != "" && !root.busy: PillButton {
+                    label: root.button;
                     primary: true;
-                    enabled: !root.busy;
                     clicked => { root.confirm(); }
                 }
             }

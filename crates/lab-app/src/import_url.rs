@@ -94,9 +94,11 @@ pub fn step_url_from_graphql(json: &str, part: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Thorlabs has no STEP file for {part}."))
 }
 
+/// No limit on the total time, so a slow connection can finish; a request that gets no data at all
+/// for a minute ends.
 fn curl_command() -> Command {
     let mut cmd = Command::new(CURL);
-    cmd.args(["-sSfL", "--max-time", "120", "-A", concat!("LabSetup/", env!("CARGO_PKG_VERSION"))]);
+    cmd.args(["-sSfL", "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", concat!("LabSetup/", env!("CARGO_PKG_VERSION"))]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -111,6 +113,18 @@ pub(crate) fn curl(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>, String
 
 /// [`curl`] that kills curl and returns "Cancelled." once `cancel` is set.
 pub(crate) fn curl_or_cancel(args: &[&str], stdin: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    curl_into(Vec::new(), args, stdin, cancel, &mut || {})
+}
+
+/// [`curl_or_cancel`] that writes the answer to `out`, also what arrives before a failure, and
+/// calls `tick` about every 100 ms. The data passes through LabSetup, so curl ends with it.
+pub(crate) fn curl_into<W: Write + Send + 'static>(
+    mut out: W,
+    args: &[&str],
+    stdin: Option<&str>,
+    cancel: &AtomicBool,
+    tick: &mut dyn FnMut(),
+) -> Result<W, String> {
     let mut cmd = curl_command();
     cmd.args(args);
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -121,15 +135,13 @@ pub(crate) fn curl_or_cancel(args: &[&str], stdin: Option<&str>, cancel: &Atomic
         let _ = pipe.write_all(text.as_bytes());
     }
     // Read on threads, so a full pipe never blocks curl while we poll for Cancel.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            pipe.map(|mut p| p.read_to_end(&mut bytes));
-            bytes
-        })
-    };
-    let out = read(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let out = std::thread::spawn(move || stdout.map_or(Ok(0), |mut p| std::io::copy(&mut p, &mut out)).map(|_| out));
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.map(|mut p| p.read_to_end(&mut bytes));
+        bytes
+    });
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
@@ -137,11 +149,14 @@ pub(crate) fn curl_or_cancel(args: &[&str], stdin: Option<&str>, cancel: &Atomic
         if cancel.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = out.join(); // so `out` is closed when we return
             return Err("Cancelled.".into());
         }
+        tick();
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let (out, err) = (out.join(), err.join().unwrap_or_default());
+    let out = out.map_err(|_| "Download failed.")?.map_err(|e| format!("Could not save the download: {e}"))?;
     if !status.success() {
         return Err(format!("Download failed: {}", String::from_utf8_lossy(&err).trim()));
     }

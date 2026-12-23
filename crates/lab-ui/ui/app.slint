@@ -357,6 +357,9 @@ export component AppWindow inherits Window {
     in property <[ChangelogLine]> changelog-lines;
     in property <string> changelog-button;
     in property <bool> changelog-busy;
+    // The update download: 0 to 1, and "23.4 of 62.3 MB · …".
+    in property <float> changelog-progress;
+    in property <string> changelog-progress-text;
     in property <bool> changelog-about;
     // Bottom dock (Beam profile, Problems, Parts list, Compare) under the viewport.
     in-out property <bool> bottom-open: true;
@@ -424,6 +427,7 @@ export component AppWindow inherits Window {
     callback compare-highlight-all();
     callback compare-choose();
     in property <string> update-version;
+    in property <string> update-label;
     // Settings sheet (POLA-155): saved choices as indices (see settings.slint) and GPU rows.
     in-out property <bool> settings-open;
     in property <int> settings-quality;
@@ -1540,7 +1544,7 @@ export component AppWindow inherits Window {
             if root.update-version != "": VerticalLayout {
                 alignment: center;
                 PillButton {
-                    label: "Update to v" + root.update-version;
+                    label: root.update-label;
                     primary: true;
                     clicked => { root.action("update.show"); }
                 }
@@ -2037,9 +2041,12 @@ export component AppWindow inherits Window {
             lines: root.changelog-lines;
             button: root.changelog-button;
             busy: root.changelog-busy;
+            progress: root.changelog-progress;
+            progress-text: root.changelog-progress-text;
             about: root.changelog-about;
             close => { root.changelog-open = false; }
             confirm => { root.action("update.install"); }
+            stop => { root.action("update.cancel"); }
         }
 
         PasteSheet {
