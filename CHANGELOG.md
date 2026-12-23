@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.25
 
 - **Real outline shows only the top of each stack.** Posts, bases and clamps that stick out from under a mount or optic are left out of the 2D Diagram and the exported drawing. A clamp with nothing on it is still drawn.
 - **Fixed: hidden clamps and mounts could still be clicked and framed** in the 2D Diagram. Only what is drawn reacts now, and a thin symbol is also picked a few pixels beside it.
