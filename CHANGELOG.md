@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.27
 
 - **Draw on the 2D Diagram.** *Insert* now has Rectangle, Ellipse and Line next to Text, Arrow and Dimension. Choose one and drag on the page to draw it, or click to place it. Drag the white squares of a selected shape to resize it. Under *Diagram properties* set its text, colour, fill, line, dashes, text size and whether it lies in front of or behind the optics. Lines straighten near 0°, 45° and 90°. Arrow keys nudge a shape, Ctrl+D duplicates it, Delete removes it. All of it is saved in the project, exported and undone like any edit.
 - **Draw a 2D diagram without 3D parts.** *New 2D Diagram* on the start page and in the File menu opens an empty page. In the *Symbols* palette pick a symbol and click on the page to place it; it needs no part in the 3D layout. Turn it (R, or any angle), flip it (F), scale, label and duplicate it. The palette shows pictures, has a search box, and still changes the symbol of a selected part under *Change*. The page, on screen and exported, fits what you drew, without the table.
