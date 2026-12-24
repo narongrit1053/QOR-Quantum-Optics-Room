@@ -36,7 +36,7 @@
     <a href="#shortcuts">Shortcuts</a>
     <a href="#install">Install</a>
     <a href="#faq">FAQ</a>
-    <a class="nav-cta" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.26" rel="noopener noreferrer">Download</a>
+    <a class="nav-cta" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.27" rel="noopener noreferrer">Download</a>
   </nav>
 </header>
 
@@ -44,11 +44,11 @@
 
 <section class="hero grid-bg" aria-labelledby="hero-title">
   <div class="hero-copy">
-    <p class="tag">LabSetup 0.0.26 · Windows x64 · works offline</p>
+    <p class="tag">LabSetup 0.0.27 · Windows x64 · works offline</p>
     <h1 id="hero-title">Design <span class="nb">laser-lab</span> setups on a virtual optical table</h1>
     <p class="pitch">LabSetup is a desktop app for planning quantum-optics experiments. Put mounts, posts, optics and lasers on the hole grid, trace the beams, check the setup for problems, then export a drawing and a parts list.</p>
     <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.26" rel="noopener noreferrer">
+      <a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.27" rel="noopener noreferrer">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 15.5h12"/></svg>
         Download for Windows
       </a>
@@ -265,7 +265,7 @@
       <h2 id="features-title">What is in the app</h2>
     </header>
     <div class="cards">
-      <article class="card"><p class="tag">Diagram</p><h3>2D Diagram workspace</h3><p>Switch with Ctrl+1 and Ctrl+2. 29 schematic symbols with lens variants and a cavity symbol that stretches to fit. Flip parts, edit label text and the label side, add notes, use several pages. Holders move with their optic.</p></article>
+      <article class="card"><p class="tag">Diagram</p><h3>2D Diagram workspace</h3><p>Switch with Ctrl+1 and Ctrl+2. 80 schematic symbols, with lens variants and a cavity symbol that stretches to fit. Flip parts, edit label text and the label side, draw shapes, text and beams, group objects, use several pages. Holders move with their optic.</p></article>
       <article class="card"><p class="tag">Check</p><h3>Setup Preflight</h3><p>Blocked beams, beams that fill more than 70% of an optic’s clear aperture, overlapping parts, beams leaving the table, back-reflections into a laser and beam-height changes over 1 mm.</p></article>
       <article class="card"><p class="tag">Aim</p><h3>Aim Mirror</h3><p>Turns a mirror, or the mount or post it is locked to, until the beam hits a chosen point, to 0.01 mm. If it cannot get there, it reports an error and leaves the mirror alone.</p></article>
       <article class="card"><p class="tag">Beam</p><h3>Beam profile and fiber coupling</h3><p>A beam profile chart and a fiber coupling readout. Beam height shows on hover, and the Beam Profiler probe gives spot size, polarization and power at a point.</p></article>
@@ -328,8 +328,8 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
       <h2 id="install-title">Windows 10 or 11, as an installer or a zip</h2>
     </header>
     <div class="prose">
-      <p>Download <b>LabSetup-0.0.26.msi</b> (62.2 MB) for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.26-windows-x64.zip</b> (74.8 MB), unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
-      <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.26" rel="noopener noreferrer">Get v0.0.26 on GitHub</a></p>
+      <p>Download <b>LabSetup-0.0.27.msi</b> (63.0 MB) for a normal install with a Start-menu shortcut and the <code>.labsetup</code> file association, or <b>LabSetup-v0.0.27-windows-x64.zip</b> (76.0 MB), unzip it anywhere and run <code>labsetup.exe</code>. The installer also puts <code>labsetup-cli</code> on your PATH.</p>
+      <p><a class="btn btn-primary" href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.27" rel="noopener noreferrer">Get v0.0.27 on GitHub</a></p>
     </div>
     <table class="spec" aria-label="Requirements">
       <tbody>
@@ -346,12 +346,14 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
   <div class="wrap two cols">
     <div>
       <header class="sec-head">
-        <h2 id="news-title">What is new in 0.0.26</h2>
+        <h2 id="news-title">What is new in 0.0.27</h2>
       </header>
       <ul class="plain">
-        <li><b>Updates work on slow internet:</b> the download has no time limit and continues where it stopped after a break.</li>
-        <li><b>Update progress:</b> see the size, speed and time left, or hide the window and keep working.</li>
-        <li><b>Checked before installing:</b> LabSetup only starts an installer that matches the published one.</li>
+        <li><b>Draw in the 2D Diagram:</b> shapes, text, beams and 48 new symbols, also without a 3D layout.</li>
+        <li><b>Real beam width:</b> see beams focus and spread, at a ratio you choose.</li>
+        <li><b>Select and group:</b> drag a frame or Ctrl+click, group with Ctrl+G, and right-click for a menu.</li>
+        <li><b>Ctrl and Shift while drawing:</b> equal sides and 45° steps, or resizing around the centre.</li>
+        <li><b>Your own layout:</b> move the panel tabs and resize the panels.</li>
       </ul>
     </div>
     <div>
@@ -406,9 +408,9 @@ labsetup-cli diff       old.labsetup new.labsetup</code></pre>
   <div class="wrap">
     <table class="titleblock" aria-label="About this release">
       <tbody>
-        <tr><th scope="row">Project</th><td>LabSetup</td><th scope="row">Version</th><td>0.0.26</td></tr>
+        <tr><th scope="row">Project</th><td>LabSetup</td><th scope="row">Version</th><td>0.0.27</td></tr>
         <tr><th scope="row">Platform</th><td>Windows 10/11, x64</td><th scope="row">Licence</th><td>MIT</td></tr>
-        <tr><th scope="row">Source</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" rel="noopener noreferrer">GitHub</a></td><th scope="row">Download</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.26" rel="noopener noreferrer">v0.0.26</a></td></tr>
+        <tr><th scope="row">Source</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room" rel="noopener noreferrer">GitHub</a></td><th scope="row">Download</th><td><a href="https://github.com/narongrit1053/QOR-Quantum-Optics-Room/releases/tag/v0.0.27" rel="noopener noreferrer">v0.0.27</a></td></tr>
         <tr><th scope="row">Made at</th><td colspan="3"><a href="https://qsim.science.cmu.ac.th/index.html" rel="noopener noreferrer">qSIM Laboratory</a>, Chiang Mai University</td></tr>
       </tbody>
     </table>
