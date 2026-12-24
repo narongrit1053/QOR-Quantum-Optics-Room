@@ -1,5 +1,5 @@
 // Bottom dock (final studio mockup): Beam profile with live numbers, Problems, Parts list and
-// Compare as tabs under the viewport. It replaces the floating sheets of the same names.
+// Compare as panes under the viewport. It replaces the floating sheets of the same names.
 
 import { Theme } from "theme.slint";
 import { PillButton, IconButton } from "components.slint";
@@ -110,28 +110,6 @@ component Switch inherits Rectangle {
     TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
 }
 
-component BottomTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> current;
-    callback clicked();
-    width: tab-text.preferred-width + 24px;
-    tab-text := Text {
-        text: root.label;
-        color: root.current ? Theme.text : touch.has-hover ? Theme.text : Theme.text-secondary;
-        font-size: Theme.font-body;
-        font-weight: root.current ? 600 : 400;
-    }
-    Rectangle {
-        y: parent.height - 2px;
-        height: 2px;
-        background: root.current ? Theme.accent : transparent;
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
 // A header cell of the dock tables.
 component Th inherits Text {
     color: Theme.text-tertiary;
@@ -140,8 +118,29 @@ component Th inherits Text {
     vertical-alignment: center;
 }
 
+// The long text of a table row: one line, or in a side dock up to two, the first always in view.
+component RowText inherits Rectangle {
+    in property <string> text <=> label.text;
+    in property <brush> ink <=> label.color;
+    in property <bool> wrap;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    label := Text {
+        width: parent.width;
+        height: root.wrap ? min(36px, self.preferred-height) : parent.height;
+        vertical-alignment: root.wrap ? top : center;
+        font-size: Theme.font-body;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        overflow: elide;
+    }
+}
+
+// One pane: 0 Beam profile, 1 Problems, 2 Parts list, 3 Compare, -1 nothing.
 export component BottomDock inherits Rectangle {
-    in-out property <int> tab;
+    in property <int> tab: -1;
+    // In a side dock: fewer columns, longer texts on two lines.
+    property <bool> narrow: self.width < 460px;
+    property <length> problem-h: root.narrow ? 40px : 26px;
     // Beam profile (profile_panel.rs): path data in a 1000 x 1000 box over the plot.
     in property <string> profile-title;
     in property <bool> beams-stale;
@@ -189,13 +188,11 @@ export component BottomDock inherits Rectangle {
     in property <string> compare-summary;
     in property <[CompareRow]> compare-rows;
     in property <int> compare-touched-count;
-    callback close();
+    property <string> compare-text: root.compare-title != "" ? root.compare-title + (root.compare-summary != "" ? "  ·  " + root.compare-summary : "") : "Compare this project with another version of it.";
     callback problem-select(int);
     callback problems-rerun();
     // The Problems row the arrow keys move from.
     property <int> problem-current: -1;
-    // Height the user dragged the top edge to (-1: the tab's default).
-    in-out property <length> user-height: -1px;
     changed tab => {
         // The Problems list is gone: hand its keys back to the viewport.
         if (EditState.list-focused) {
@@ -216,30 +213,12 @@ export component BottomDock inherits Rectangle {
     clip: true;
     // Clicks inside the dock never reach the viewport under it.
     TouchArea { }
-    Rectangle { y: 0; height: 1px; background: Theme.hairline; }
-
     VerticalLayout {
-        HorizontalLayout {
-            height: 32px;
-            padding-left: 6px;
-            padding-right: 6px;
-            BottomTab { label: "Beam profile"; current: root.tab == 0; clicked => { root.tab = 0; } }
-            BottomTab { label: "Problems (" + root.problems.length + ")"; current: root.tab == 1; clicked => { root.tab = 1; } }
-            BottomTab { label: "Parts list"; current: root.tab == 2; clicked => { root.tab = 2; } }
-            BottomTab { label: "Compare"; current: root.tab == 3; clicked => { root.tab = 3; } }
-            Rectangle { horizontal-stretch: 1; }
-            VerticalLayout {
-                alignment: center;
-                IconButton { icon: "×"; size: 24px; icon-size: 13px; clicked => { root.close(); } }
-            }
-        }
-        Rectangle { height: 1px; background: Theme.hairline; }
-
         // ── Beam profile ──
         if root.tab == 0: HorizontalLayout {
             vertical-stretch: 1;
             // Path menu: a tree that branches at every splitter.
-            if root.tree-open: Rectangle {
+            if root.tree-open && root.width > 720px: Rectangle {
                 width: 330px;
                 VerticalLayout {
                     padding: 8px;
@@ -326,7 +305,7 @@ export component BottomDock inherits Rectangle {
                     }
                 }
             }
-            if root.tree-open: Rectangle { width: 1px; background: Theme.hairline; }
+            if root.tree-open && root.width > 720px: Rectangle { width: 1px; background: Theme.hairline; }
 
             // Plot.
             VerticalLayout {
@@ -366,12 +345,28 @@ export component BottomDock inherits Rectangle {
                             Text { text: root.tree-open ? "‹" : "▾"; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; }
                         }
                     }
-                    if root.beams-stale: Text {
+                    if root.beams-stale && !root.narrow: Text {
                         text: "Beams out of date";
                         color: Theme.warning;
                         font-size: Theme.font-caption;
                         vertical-alignment: center;
                     }
+                    if !root.narrow: PillButton {
+                        label: "Recalculate path";
+                        enabled: root.recalc-path-enabled;
+                        clicked => { root.recalc-path(); }
+                    }
+                    if !root.narrow: Switch {
+                        on: root.overlay;
+                        label: "Overlay all";
+                        toggled => { root.profile-action("profile.overlay"); }
+                    }
+                    if !root.narrow: Rectangle { horizontal-stretch: 0.001; }
+                }
+                if root.narrow: HorizontalLayout {
+                    height: 30px;
+                    spacing: 10px;
+                    alignment: start;
                     PillButton {
                         label: "Recalculate path";
                         enabled: root.recalc-path-enabled;
@@ -382,7 +377,6 @@ export component BottomDock inherits Rectangle {
                         label: "Overlay all";
                         toggled => { root.profile-action("profile.overlay"); }
                     }
-                    Rectangle { horizontal-stretch: 0.001; }
                 }
 
                 // Optic lane: each optic's symbol and name over its place on the path.
@@ -406,7 +400,7 @@ export component BottomDock inherits Rectangle {
                                 height: 26px;
                                 Rectangle { width: 3px; height: 18px; background: Theme.text-secondary; }
                             }
-                            Text {
+                            if !root.narrow: Text {
                                 text: o.label;
                                 color: Theme.text-secondary;
                                 font-size: 10px;
@@ -465,7 +459,7 @@ export component BottomDock inherits Rectangle {
                                 : l.kind == 7 ? l.y / 1000 * plot.height - self.height / 2
                                 : l.kind == 6 ? plot.height - self.height - 4px
                                 : l.kind == 3 || l.kind == 5 ? l.y / 1000 * plot.height
-                                : l.y / 1000 * plot.height - self.height - 3px;
+                                : max(0px, l.y / 1000 * plot.height - self.height - 3px);
                             width: l.kind == 7 ? 7px : l.kind == 5 ? 14px : label-text.preferred-width + (l.kind == 3 ? 0px : 12px);
                             height: l.kind == 7 ? 7px : l.kind == 5 ? 14px : label-text.preferred-height + 4px;
                             border-radius: l.kind == 7 ? 3.5px : l.kind == 5 ? 2px : l.kind == 4 || l.kind == 6 ? self.height / 2 : 4px;
@@ -548,7 +542,7 @@ export component BottomDock inherits Rectangle {
                         for l in root.labels: Rectangle {
                             visible: l.kind == 4;
                             x: l.x / 1000 * plot.width - self.width / 2;
-                            y: l.y / 1000 * plot.height - self.height - 3px;
+                            y: max(0px, l.y / 1000 * plot.height - self.height - 3px);
                             width: l.kind == 4 ? chip-size.preferred-width + 12px : 0px;
                             height: l.kind == 4 ? chip-size.preferred-height + 4px : 0px;
                             chip-size := Text { text: l.text + "  ▸"; font-size: 10px; opacity: 0; }
@@ -565,11 +559,12 @@ export component BottomDock inherits Rectangle {
                     height: 14px;
                     for t in root.x-ticks: Text {
                         x: 44px + t.pos / 1000 * (parent.width - 44px) - self.width / 2;
+                        visible: self.x + self.width + 8px < axis-text.x;
                         text: t.label;
                         color: Theme.text-tertiary;
                         font-size: 10px;
                     }
-                    Text {
+                    axis-text := Text {
                         x: parent.width - self.width;
                         text: root.traces.length > 0 ? "optical path from source, mm" : "";
                         color: Theme.text-tertiary;
@@ -600,8 +595,8 @@ export component BottomDock inherits Rectangle {
                     }
                 }
             }
-            Rectangle { width: 1px; background: Theme.hairline; }
-            VerticalLayout {
+            if root.width > 900px: Rectangle { width: 1px; background: Theme.hairline; }
+            if root.width > 900px: VerticalLayout {
                 width: 270px;
                 padding: 8px;
                 spacing: 6px;
@@ -611,7 +606,7 @@ export component BottomDock inherits Rectangle {
                     for c in [0, 1]: Rectangle {
                         property <DockCard> card: root.cards[r * 2 + c];
                         horizontal-stretch: 1;
-                        height: 52px;
+                        height: 44px;
                         border-radius: 8px;
                         background: Theme.subtle-bg-1;
                         VerticalLayout {
@@ -631,7 +626,7 @@ export component BottomDock inherits Rectangle {
                     }
                 }
                 Rectangle {
-                    height: 66px;
+                    height: 58px;
                     border-radius: 8px;
                     background: Theme.subtle-bg-1;
                     VerticalLayout {
@@ -657,7 +652,7 @@ export component BottomDock inherits Rectangle {
                     }
                 }
                 Rectangle {
-                    height: 50px;
+                    height: 42px;
                     border-radius: 8px;
                     border-width: 1px;
                     border-color: Theme.hairline;
@@ -694,11 +689,11 @@ export component BottomDock inherits Rectangle {
                 if (root.problems.length == 0) { return; }
                 root.problem-current = Math.max(0, Math.min(i, root.problems.length - 1));
                 root.problem-select(root.problem-current);
-                // Keep the row in view (rows are 26px).
-                if (root.problem-current * 26px < -problem-flick.content-y) {
-                    problem-flick.content-y = -root.problem-current * 26px;
-                } else if ((root.problem-current + 1) * 26px > problem-flick.height - problem-flick.content-y) {
-                    problem-flick.content-y = problem-flick.height - (root.problem-current + 1) * 26px;
+                // Keep the row in view.
+                if (root.problem-current * root.problem-h < -problem-flick.content-y) {
+                    problem-flick.content-y = -root.problem-current * root.problem-h;
+                } else if ((root.problem-current + 1) * root.problem-h > problem-flick.height - problem-flick.content-y) {
+                    problem-flick.content-y = problem-flick.height - (root.problem-current + 1) * root.problem-h;
                 }
             }
             key-pressed(event) => {
@@ -718,8 +713,8 @@ export component BottomDock inherits Rectangle {
                 padding-right: 10px;
                 spacing: 10px;
                 Rectangle { width: 10px; }
-                Th { text: "Problem"; width: 130px; }
-                Th { text: "Detail"; horizontal-stretch: 1; }
+                if !root.narrow: Th { text: "Problem"; width: 130px; }
+                Th { text: root.narrow ? "Problem" : "Detail"; horizontal-stretch: 1; }
             }
             problem-flick := Flickable {
                 vertical-stretch: 1;
@@ -735,7 +730,7 @@ export component BottomDock inherits Rectangle {
                         vertical-alignment: center;
                     }
                     for row[i] in root.problems: Rectangle {
-                        height: 26px;
+                        height: root.problem-h;
                         background: i == root.problem-current && problem-keys.has-focus ? Theme.accent-soft : problem-touch.has-hover ? Theme.control-hover : transparent;
                         problem-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -758,8 +753,8 @@ export component BottomDock inherits Rectangle {
                                     background: row.kind == "Blocked beam" || row.kind == "Collision" || row.kind == "Back-reflection" ? Theme.danger : Theme.warning;
                                 }
                             }
-                            Text { text: row.kind; width: 130px; color: Theme.text; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; overflow: elide; }
-                            Text { text: row.text; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            if !root.narrow: Text { text: row.kind; width: 130px; color: Theme.text; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                            RowText { text: row.text; ink: Theme.text-secondary; wrap: root.narrow; }
                         }
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
                     }
@@ -785,9 +780,9 @@ export component BottomDock inherits Rectangle {
                 spacing: 6px;
                 Th { text: "Part"; horizontal-stretch: 1; }
                 Th { text: "Need"; width: 38px; horizontal-alignment: right; }
-                Th { text: "Stock"; width: 58px; horizontal-alignment: right; }
+                if !root.narrow: Th { text: "Stock"; width: 58px; horizontal-alignment: right; }
                 Th { text: "Order"; width: 40px; horizontal-alignment: right; }
-                Th { text: "Unit $"; width: 72px; horizontal-alignment: right; }
+                if !root.narrow: Th { text: "Unit $"; width: 72px; horizontal-alignment: right; }
                 Rectangle { width: 24px; }
             }
             Flickable {
@@ -804,23 +799,20 @@ export component BottomDock inherits Rectangle {
                         vertical-alignment: center;
                     }
                     for row[i] in root.parts: Rectangle {
-                        height: 30px;
+                        height: root.narrow ? 40px : 30px;
                         background: part-touch.has-hover ? Theme.control-hover : transparent;
                         part-touch := TouchArea { clicked => { root.part-select(i); } }
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 6px;
-                            Text {
+                            RowText {
                                 text: (row.part-number != "" ? row.vendor + " " + row.part-number + " · " + row.name : row.vendor + " · " + row.name) + (row.spec != "" ? "  ·  " + row.spec : "");
-                                color: Theme.text;
-                                font-size: Theme.font-body;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
+                                ink: Theme.text;
+                                wrap: root.narrow;
                             }
                             Text { text: row.needed; width: 38px; color: Theme.text; font-size: Theme.font-body; horizontal-alignment: right; vertical-alignment: center; }
-                            VerticalLayout {
+                            if !root.narrow: VerticalLayout {
                                 alignment: center;
                                 NumberField {
                                     id: "parts.stock." + i;
@@ -838,7 +830,7 @@ export component BottomDock inherits Rectangle {
                                 horizontal-alignment: right;
                                 vertical-alignment: center;
                             }
-                            VerticalLayout {
+                            if !root.narrow: VerticalLayout {
                                 alignment: center;
                                 NumberField {
                                     id: "parts.price." + i;
@@ -862,7 +854,7 @@ export component BottomDock inherits Rectangle {
                 padding: 6px;
                 padding-left: 10px;
                 spacing: 8px;
-                Text { text: root.parts-summary; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if !root.narrow: Text { text: root.parts-summary; color: Theme.text-tertiary; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 PillButton { label: "Export To-Order CSV…"; clicked => { root.export-order(); } }
             }
         }
@@ -870,12 +862,26 @@ export component BottomDock inherits Rectangle {
         // ── Compare ──
         if root.tab == 3: VerticalLayout {
             vertical-stretch: 1;
+            if root.narrow: Rectangle {
+                height: 40px;
+                Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: root.compare-text;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                    overflow: elide;
+                }
+            }
             HorizontalLayout {
                 padding: 6px;
                 padding-left: 10px;
                 spacing: 8px;
-                Text {
-                    text: root.compare-title != "" ? root.compare-title + (root.compare-summary != "" ? "  ·  " + root.compare-summary : "") : "Compare this project with another version of it.";
+                if !root.narrow: Text {
+                    text: root.compare-text;
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
                     vertical-alignment: center;
@@ -883,7 +889,7 @@ export component BottomDock inherits Rectangle {
                     horizontal-stretch: 1;
                 }
                 PillButton {
-                    label: "Highlight All (" + root.compare-touched-count + ")";
+                    label: (root.narrow ? "Highlight (" : "Highlight All (") + root.compare-touched-count + ")";
                     enabled: root.compare-touched-count > 0;
                     clicked => { root.compare-highlight-all(); }
                 }
@@ -924,27 +930,6 @@ export component BottomDock inherits Rectangle {
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
                     }
                 }
-            }
-        }
-    }
-
-    // Drag the top edge to resize (on top of the tab bar). Window coordinates: the dock's own y
-    // moves as it grows.
-    TouchArea {
-        y: 0;
-        height: 6px;
-        mouse-cursor: MouseCursor.ns-resize;
-        property <length> start-h;
-        property <length> start-y;
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                self.start-h = root.height;
-                self.start-y = self.absolute-position.y + self.mouse-y;
-            }
-        }
-        moved => {
-            if (self.pressed) {
-                root.user-height = max(120px, self.start-h + (self.start-y - (self.absolute-position.y + self.mouse-y)));
             }
         }
     }

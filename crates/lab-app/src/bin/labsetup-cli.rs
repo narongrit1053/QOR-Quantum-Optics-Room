@@ -610,6 +610,8 @@ mod tests {
             std::fs::read_to_string(out).unwrap()
         };
         let mut doc = lab_core::sample::demo_document();
+        assert!(export(&doc).contains(">Beam width ×10<"), "beams have their width without a choice");
+        doc.svg_export.beam_style = BeamStyle::Line;
         assert!(!export(&doc).contains("Beam width"));
         (doc.svg_export.beam_style, doc.svg_export.beam_ratio) = (BeamStyle::Width, 25.0);
         assert!(export(&doc).contains(">Beam width ×25<"));

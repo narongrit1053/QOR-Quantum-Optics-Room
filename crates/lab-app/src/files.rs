@@ -340,8 +340,7 @@ fn perform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, a
             start_over(ui, app, models, Session::new_clean(doc, None));
             crate::diagram::set_workspace(ui, app, true);
             // What to draw with is there at once.
-            ui.set_bottom_open(true);
-            ui.global::<lab_ui::Diagram>().set_bottom_tab(0);
+            crate::docks::show(ui, "symbols");
         }
         PendingAction::OpenDemo => start_over(ui, app, models, Session::new_clean(demo_document(), None)),
         PendingAction::Open => open(ui, app, models),
@@ -904,7 +903,7 @@ fn remember_recent(ui: &AppWindow, app: &Rc<RefCell<AppState>>, location: &Proje
     show_recent(ui, &app.borrow().settings);
 }
 
-fn save_app_settings(app: &Rc<RefCell<AppState>>) {
+pub(crate) fn save_app_settings(app: &Rc<RefCell<AppState>>) {
     let settings = app.borrow().settings.clone();
     if let Err(error) = save_settings(&settings) {
         eprintln!("settings could not be saved: {error}");

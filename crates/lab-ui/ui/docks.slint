@@ -1,0 +1,182 @@
+// The panels around the page: a left, a bottom and a right dock, each with tabs. A tab can be
+// dragged to another place or dock, and the edges between the docks resize them. The 3D Layout
+// and the 2D Diagram each have their own arrangement. app.slint places the panes; lab-app
+// docks.rs moves tabs and saves the arrangement.
+
+import { Theme } from "theme.slint";
+import { IconButton } from "components.slint";
+
+// Where the tabs of a workspace are, the tab each dock shows, and the size of the docks.
+export struct DockSet {
+    left: [string],
+    bottom: [string],
+    right: [string],
+    left-tab: string,
+    bottom-tab: string,
+    right-tab: string,
+    left-size: length,
+    bottom-size: length,
+    right-size: length,
+}
+
+export global Docks {
+    // The arrangement of a new installation; docks.rs puts the saved one over it.
+    in-out property <DockSet> layout: {
+        left: ["scene", "library"],
+        bottom: ["profile", "problems", "parts", "compare"],
+        right: ["properties"],
+        left-tab: "scene",
+        bottom-tab: "profile",
+        right-tab: "properties",
+        left-size: 260px,
+        bottom-size: 260px,
+        right-size: 300px,
+    };
+    in-out property <DockSet> diagram: {
+        left: ["symbols", "layers", "pages"],
+        bottom: [],
+        right: ["diagram", "check"],
+        left-tab: "symbols",
+        bottom-tab: "",
+        right-tab: "diagram",
+        left-size: 280px,
+        bottom-size: 260px,
+        right-size: 300px,
+    };
+    in-out property <int> problems;
+    in-out property <int> issues;
+    // The tab being dragged ("" none), the pointer (window coordinates) and the tab under it.
+    in-out property <string> drag;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    in-out property <string> target;
+    // Puts `id` in a dock (0 left, 1 bottom, 2 right), in the place of `target` ("" at the end).
+    callback move(string /* id */, int /* dock */, string /* target */);
+    // A dock has its new size.
+    callback resized();
+    // Everything back to the usual place and size.
+    callback reset();
+    public pure function title(id: string) -> string {
+        return id == "scene" ? "Scene"
+            : id == "library" ? "Library"
+            : id == "profile" ? "Beam profile"
+            : id == "problems" ? "Problems (" + root.problems + ")"
+            : id == "parts" ? "Parts list"
+            : id == "compare" ? "Compare"
+            : id == "symbols" ? "Symbols"
+            : id == "layers" ? "Layers"
+            : id == "pages" ? "Pages"
+            : id == "check" ? "Check (" + root.issues + ")"
+            : "Properties";
+    }
+}
+
+export component DockStrip inherits Rectangle {
+    in property <[string]> tabs;
+    in property <string> current;
+    in property <bool> closable;
+    callback selected(string);
+    callback dropped(string, length, length);
+    callback menu(string, length, length);
+    callback close();
+    height: 34px;
+    clip: true;
+    background: Theme.dock-bg;
+    // Clicks beside the tabs never reach the viewport under it.
+    TouchArea { }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        for id in root.tabs: chip := Rectangle {
+            property <bool> current: id == root.current;
+            property <bool> under: Docks.drag != "" && Docks.drag != id
+                && Docks.drag-x >= self.absolute-position.x && Docks.drag-x < self.absolute-position.x + self.width
+                && Docks.drag-y >= self.absolute-position.y && Docks.drag-y < self.absolute-position.y + self.height;
+            changed under => {
+                if (self.under) {
+                    Docks.target = id;
+                } else if (Docks.target == id) {
+                    Docks.target = "";
+                }
+            }
+            min-width: 30px;
+            preferred-width: tab-text.preferred-width + 20px;
+            max-width: tab-text.preferred-width + 20px;
+            background: self.under ? Theme.accent-soft : transparent;
+            opacity: Docks.drag == id ? 0.45 : 1;
+            accessible-role: tab;
+            accessible-label: Docks.title(id);
+            accessible-action-default => { root.selected(id); }
+            tab-text := Text {
+                x: 6px;
+                width: parent.width - 12px;
+                text: Docks.title(id);
+                color: chip.current || touch.has-hover ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-body;
+                font-weight: chip.current ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if chip.current: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+            if chip.under: Rectangle { x: 0; width: 2px; background: Theme.accent; }
+            touch := TouchArea {
+                mouse-cursor: Docks.drag != "" ? grabbing : pointer;
+                moved => {
+                    if (self.pressed && (Docks.drag == id || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px)) {
+                        Docks.drag-x = self.absolute-position.x + self.mouse-x;
+                        Docks.drag-y = self.absolute-position.y + self.mouse-y;
+                        Docks.drag = id;
+                    }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.cancel) {
+                        Docks.drag = "";
+                    } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                        root.menu(id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        if (Docks.drag == id) {
+                            root.dropped(id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        } else if (self.has-hover) {
+                            root.selected(id);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.closable: VerticalLayout {
+            alignment: center;
+            IconButton { icon: "×"; size: 24px; icon-size: 13px; clicked => { root.close(); } }
+        }
+    }
+}
+
+// The edge between a dock and the page: drag to resize, double-click for the usual size.
+export component DockEdge inherits TouchArea {
+    in property <bool> upright: true;
+    // The pointer, in window coordinates.
+    callback dragged(length);
+    callback reset();
+    mouse-cursor: root.upright ? ew-resize : ns-resize;
+    if root.has-hover || root.pressed: Rectangle {
+        x: root.upright ? 2px : 0px;
+        y: root.upright ? 0px : 2px;
+        width: root.upright ? 2px : root.width;
+        height: root.upright ? root.height : 2px;
+        background: Theme.accent;
+    }
+    moved => {
+        if (self.pressed) {
+            root.dragged(root.upright ? self.absolute-position.x + self.mouse-x : self.absolute-position.y + self.mouse-y);
+        }
+    }
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.up) { Docks.resized(); }
+    }
+    double-clicked => {
+        root.reset();
+        Docks.resized();
+    }
+}

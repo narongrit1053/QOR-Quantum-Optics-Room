@@ -1153,7 +1153,7 @@ mod tests {
         };
         let shown = run(ViewRequest::ShowPath { path: key.clone(), overlay: None }).unwrap();
         assert!(shown["title"].as_str().unwrap().ends_with(" mm"));
-        assert!(ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE);
+        assert!(crate::docks::shown(&ui, crate::bottom_dock::PROFILE));
         assert_eq!(run(ViewRequest::ShowPath { path: "9:x".into(), overlay: None }).unwrap_err().code, ErrorCode::NotFound);
     }
 

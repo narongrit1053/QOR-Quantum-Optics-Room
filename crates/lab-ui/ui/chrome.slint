@@ -319,6 +319,7 @@ export component MenuBar inherits Rectangle {
             { id: "view.beam_profile", title: "Beam Profile", group: "", shortcut: "" },
             { id: "view.parts_list", title: "Parts List", group: "", shortcut: "" },
             { id: "view.bottom_dock", title: "Bottom Panel", group: "", shortcut: "" },
+            { id: "view.panels_reset", title: "Reset Panel Layout", group: "", shortcut: "" },
             { id: "file.compare", title: "Compare with…", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "palette.open", title: "Command Palette", group: "", shortcut: "Ctrl+K" },
@@ -655,6 +656,8 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "compare"; label: "Flip"; tip: "Flip (F)"; clicked => { root.action("diagram.flip"); } }
                 RibbonButton { icon: "list"; label: "Label"; tip: "Edit label (F2)"; clicked => { root.action("diagram.label"); } }
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show the part in the diagram"; clicked => { root.action("diagram.hide"); } }
+                RibbonButton { icon: "bundle"; label: "Group"; tip: "Group (Ctrl+G)"; enabled: Diagram.sel-kind == 3 && !Diagram.sel-one-group; clicked => { root.action("edit.group"); } }
+                RibbonButton { icon: "ungroup"; label: "Ungroup"; tip: "Ungroup (Ctrl+Shift+G)"; enabled: Diagram.sel-grouped; clicked => { root.action("edit.ungroup"); } }
             }
             RibbonGroup {
                 title: "Beams";

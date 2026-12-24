@@ -56,16 +56,28 @@ pub struct PartExport {
     /// Label text in place of the automatic tag; empty keeps the tag.
     pub label: String,
     pub label_pos: LabelPos,
+    /// The diagram group it is in, shared by parts and notes; 0 is none.
+    #[serde(skip_serializing_if = "no_group")]
+    pub group: u32,
+}
+
+fn no_group(group: &u32) -> bool {
+    *group == 0
 }
 
 impl PartExport {
     pub fn new(id: NodeId) -> Self {
-        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto }
+        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto, group: 0 }
     }
 
     /// True when the entry changes nothing (so it can be dropped).
     pub fn is_neutral(&self) -> bool {
         *self == Self::new(self.id)
+    }
+
+    /// True when the part is drawn in another way than the 3D layout gives; being in a group is not.
+    pub fn is_edited(&self) -> bool {
+        !Self { group: 0, ..self.clone() }.is_neutral()
     }
 }
 
@@ -126,11 +138,14 @@ pub struct DiagramNote {
     pub d2: f64,
     pub focus: Option<f64>,
     pub focus_d: f64,
+    /// The diagram group it is in, shared by parts and notes; 0 is none.
+    #[serde(skip_serializing_if = "no_group")]
+    pub group: u32,
 }
 
 impl Default for DiagramNote {
     fn default() -> Self {
-        Self { kind: NoteKind::Text, shape: NoteShape::None, x: 0.0, y: 0.0, x2: 0.0, y2: 0.0, text: String::new(), color: String::new(), fill: NoteFill::None, width: 1.0, size: 1.0, dash: false, behind: false, symbol: String::new(), rotation: 0.0, flip: false, wavelength: 780.0, d1: 8.0, d2: 8.0, focus: None, focus_d: 1.0 }
+        Self { kind: NoteKind::Text, shape: NoteShape::None, x: 0.0, y: 0.0, x2: 0.0, y2: 0.0, text: String::new(), color: String::new(), fill: NoteFill::None, width: 1.0, size: 1.0, dash: false, behind: false, symbol: String::new(), rotation: 0.0, flip: false, wavelength: 780.0, d1: 8.0, d2: 8.0, focus: None, focus_d: 1.0, group: 0 }
     }
 }
 
@@ -256,7 +271,7 @@ pub struct SvgExport {
 
 impl Default for SvgExport {
     fn default() -> Self {
-        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, beam_style: BeamStyle::Line, beam_ratio: 10.0, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, beam_style: BeamStyle::Width, beam_ratio: 10.0, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
     }
 }
 
@@ -1216,7 +1231,7 @@ mod svg_export_tests {
         let p = &e.parts[0];
         assert!(!p.flip && p.label.is_empty() && p.label_pos == LabelPos::Auto);
         assert!(e.notes.is_empty() && e.pages.is_empty() && e.page == 0);
-        assert!(e.beam_style == BeamStyle::Line && e.beam_ratio == 10.0);
+        assert!(e.beam_style == BeamStyle::Width && e.beam_ratio == 10.0);
     }
 
     #[test]
@@ -1237,8 +1252,8 @@ mod svg_export_tests {
         doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, ..Default::default() });
         doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Rect, x2: 9.0, y2: 8.0, color: "#1971c2".into(), fill: NoteFill::Light, width: 2.0, dash: true, behind: true, ..Default::default() });
         doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Symbol, symbol: "from-a-newer-version".into(), rotation: 30.0, flip: true, size: 2.0, ..Default::default() });
-        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Beam, x2: 90.0, wavelength: 461.0, d1: 6.0, d2: 2.0, focus: Some(0.25), focus_d: 0.5, ..Default::default() });
-        (doc.svg_export.beam_style, doc.svg_export.beam_ratio) = (BeamStyle::Width, 25.0);
+        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Beam, x2: 90.0, wavelength: 461.0, d1: 6.0, d2: 2.0, focus: Some(0.25), focus_d: 0.5, group: 3, ..Default::default() });
+        (doc.svg_export.beam_style, doc.svg_export.beam_ratio) = (BeamStyle::Line, 25.0);
         doc.svg_export.pages.push(DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 100.0, 80.0]), scale: 2.0 });
         doc.svg_export.page = 0;
         let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();

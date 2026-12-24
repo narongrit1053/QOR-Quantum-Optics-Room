@@ -1,6 +1,6 @@
-// Left dock (final studio mockup): Scene | Library tabs, a filter box, then a flat list. The Scene
-// tab has the table row and one row per optical part (mounts folded in by lab-app); the Library
-// tab lists the part library by collapsible category, and a part drags into the viewport.
+// Scene and Library (final studio mockup): a filter box, then a flat list. The Scene
+// pane has the table row and one row per optical part (mounts folded in by lab-app); the Library
+// pane lists the part library by collapsible category, and a part drags into the viewport.
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -112,32 +112,12 @@ component SceneDockRow inherits Rectangle {
     }
 }
 
-component DockTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> current;
-    callback clicked();
-    width: tab-text.preferred-width + 24px;
-    tab-text := Text {
-        text: root.label;
-        color: root.current ? Theme.text : Theme.text-secondary;
-        font-size: Theme.font-body;
-        font-weight: root.current ? 600 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if root.current: Rectangle {
-        y: parent.height - 2px;
-        height: 2px;
-        background: Theme.accent;
-    }
-    TouchArea { clicked => { root.clicked(); } }
-}
-
+// One pane: 0 Scene, 1 Library, -1 nothing.
 export component SceneDock inherits Rectangle {
     in property <[DockRow]> rows;
     in property <[LibraryRow]> library;
     in property <string> library-count;
-    in-out property <int> tab;
+    in property <int> tab: -1;
     in property <[PresetRow]> presets;
     // Shown under the list when set: the document note and the live-control (agent) badge.
     in property <string> note;
@@ -153,46 +133,15 @@ export component SceneDock inherits Rectangle {
     callback library-drag(string, int, length, length);
     callback library-menu(string, length, length);
 
-    changed tab => { field.text = root.tab == 0 ? field.scene-text : field.library-text; }
-
     background: Theme.dock-bg;
-    Rectangle {
-        x: parent.width - 1px;
-        width: 1px;
-        background: Theme.hairline;
-    }
+    TouchArea { }
 
     VerticalLayout {
-        padding-right: 1px;
-        HorizontalLayout {
-            height: 34px;
-            padding-left: 8px;
-            DockTab { label: "Scene"; current: root.tab == 0; clicked => { root.tab = 0; } }
-            DockTab { label: "Library"; current: root.tab == 1; clicked => { root.tab = 1; } }
-            Rectangle { }
-            Rectangle {
-                width: 32px;
-                IconButton {
-                    y: 5px;
-                    icon: "+";
-                    size: 24px;
-                    icon-size: 14px;
-                    clicked => { add-menu.show(); }
-                }
-                add-menu := PresetMenu {
-                    x: 0;
-                    y: parent.height;
-                    presets: root.presets;
-                    title: "Add a platform";
-                    chosen(id) => { root.add-platform(id); }
-                }
-            }
-        }
-        Rectangle { height: 1px; background: Theme.hairline; }
-
         VerticalLayout {
             padding: 8px;
             spacing: 6px;
+            HorizontalLayout {
+            spacing: 4px;
             Rectangle {
                 height: 28px;
                 border-radius: Theme.radius-field;
@@ -206,15 +155,10 @@ export component SceneDock inherits Rectangle {
                     font-size: Theme.font-body;
                     vertical-alignment: center;
                     single-line: true;
-                    // The two tabs keep their own text.
-                    property <string> scene-text;
-                    property <string> library-text;
                     edited => {
                         if (root.tab == 0) {
-                            self.scene-text = self.text;
                             root.filter(self.text);
                         } else {
-                            self.library-text = self.text;
                             root.library-search(self.text);
                         }
                     }
@@ -225,7 +169,7 @@ export component SceneDock inherits Rectangle {
                     key-pressed(event) => {
                         if (event.text == Key.Escape) {
                             self.text = "";
-                            if (root.tab == 0) { self.scene-text = ""; root.filter(""); } else { self.library-text = ""; root.library-search(""); }
+                            if (root.tab == 0) { root.filter(""); } else { root.library-search(""); }
                             return accept;
                         }
                         reject
@@ -238,6 +182,25 @@ export component SceneDock inherits Rectangle {
                     font-size: Theme.font-body;
                     vertical-alignment: center;
                 }
+            }
+            Rectangle {
+                width: root.tab == 0 ? 28px : 0px;
+                visible: root.tab == 0;
+                IconButton {
+                    y: 2px;
+                    icon: "+";
+                    size: 24px;
+                    icon-size: 14px;
+                    clicked => { add-menu.show(); }
+                }
+                add-menu := PresetMenu {
+                    x: 0;
+                    y: parent.height;
+                    presets: root.presets;
+                    title: "Add a platform";
+                    chosen(id) => { root.add-platform(id); }
+                }
+            }
             }
 
             if root.tab == 0: ListView {

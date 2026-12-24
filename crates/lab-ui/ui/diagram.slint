@@ -1,12 +1,13 @@
 // 2D Diagram workspace (final studio mockup, "2D Diagram"): the white page drawn by the SVG
-// export renderer, with its own docks. Left: Layers | Pages. Right: Diagram properties.
-// Bottom: Symbols palette | Diagram check. All state comes from the `Diagram` global (set by
+// export renderer, and its panes: Symbols, Layers, Pages, Properties and Check. All state comes from the `Diagram` global (set by
 // lab-app diagram.rs); every control sends one action string back.
 
 import { Theme } from "theme.slint";
 import { SegmentedControl, PillButton, IconButton } from "components.slint";
 import { TextField, NumberField } from "fields.slint";
 import { Icon } from "icons.slint";
+import { PaletteItem } from "types.slint";
+import { ContextMenu } from "context_menu.slint";
 
 // A row of the Objects list: kind 0 a part (id is its node id), 1 a note (id is its index).
 export struct DiagramRow {
@@ -49,8 +50,18 @@ export global Diagram {
     in-out property <bool> arrows;
     in-out property <bool> crop;
     in-out property <string> zoom;
-    // Selection: 0 none, 1 a part, 2 a note.
+    // Selection: 0 none, 1 a part, 2 a note, 3 several.
     in-out property <int> sel-kind;
+    in-out property <int> sel-parts;
+    in-out property <int> sel-notes;
+    // Something selected is in a group; all of it is one group.
+    in-out property <bool> sel-grouped;
+    in-out property <bool> sel-one-group;
+    // A selection frame is being dragged on the page.
+    in-out property <bool> framing;
+    // The right-click menu; the page opens it when `menu-open` is set.
+    in-out property <[PaletteItem]> menu;
+    in-out property <bool> menu-open;
     in-out property <string> sel-name;
     in-out property <string> sel-line;
     in-out property <string> sel-label;
@@ -102,31 +113,9 @@ export global Diagram {
     in-out property <string> palette-search;
     // A click in the palette places a new symbol (true) or changes the selected part's (false).
     in-out property <bool> palette-add: true;
-    in-out property <int> left-tab;
-    in-out property <int> bottom-tab;
     callback action(string);
-    callback pointer(string, float, float, float, float);
-}
-
-component DTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> current;
-    callback clicked();
-    width: tab-text.preferred-width + 24px;
-    tab-text := Text {
-        text: root.label;
-        color: root.current ? Theme.text : Theme.text-secondary;
-        font-size: Theme.font-body;
-        font-weight: root.current ? 600 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if root.current: Rectangle {
-        y: parent.height - 2px;
-        height: 2px;
-        background: Theme.accent;
-    }
-    TouchArea { clicked => { root.clicked(); } }
+    // kind, x, y, width and height of the canvas (px), Ctrl, Shift.
+    callback pointer(string, float, float, float, float, bool, bool);
 }
 
 component Caption inherits Text {
@@ -292,12 +281,23 @@ export component DiagramView inherits Rectangle {
                     selected(i) => { if ((i == 1) != Diagram.bw) { Diagram.action("bw"); } }
                 }
             }
+            if root.width > 960px: VerticalLayout {
+                alignment: center;
+                SegmentedControl {
+                    compact: true;
+                    floating: false;
+                    segment-width: 84px;
+                    items: ["Thin beams", "Real width"];
+                    current: Diagram.beam-wide ? 1 : 0;
+                    selected(i) => { Diagram.action(i == 1 ? "beam-style:width" : "beam-style:line"); }
+                }
+            }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: center;
                 PillButton {
                     label: "Back to 3D position";
-                    enabled: Diagram.sel-kind == 1;
+                    enabled: Diagram.sel-parts > 0;
                     clicked => { Diagram.action("back3d"); }
                 }
             }
@@ -343,7 +343,7 @@ export component DiagramView inherits Rectangle {
                 // The drawing fills this canvas, whatever its shape.
                 property <float> aspect: self.width / max(self.height, 1px);
                 property <bool> shown: root.active;
-                function send-size() { Diagram.pointer("size", 0, 0, self.width / 1px, self.height / 1px); }
+                function send-size() { Diagram.pointer("size", 0, 0, self.width / 1px, self.height / 1px, false, false); }
                 changed aspect => { self.send-size(); }
                 changed shown => { self.send-size(); }
                 Image {
@@ -352,58 +352,76 @@ export component DiagramView inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                 }
-                TouchArea {
-                    mouse-cursor: Diagram.tool != "" ? crosshair : default;
+                touch := TouchArea {
+                    // Where the left button went down, and whether the right or middle one is down.
+                    property <length> from-x;
+                    property <length> from-y;
+                    property <bool> panning;
+                    function send(kind: string, ctrl: bool, shift: bool) {
+                        Diagram.pointer(kind, self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px, ctrl, shift);
+                    }
+                    mouse-cursor: self.panning ? grabbing : Diagram.tool != "" ? crosshair : default;
                     scroll-event(e) => {
-                        if (e.delta-y > 0) {
-                            Diagram.pointer("wheel-in", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
-                            return accept;
-                        } else if (e.delta-y < 0) {
-                            Diagram.pointer("wheel-out", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
-                            return accept;
-                        }
+                        if (e.delta-y > 0) { self.send("wheel-in", false, false); return accept; }
+                        if (e.delta-y < 0) { self.send("wheel-out", false, false); return accept; }
                         reject
                     }
                     pointer-event(e) => {
-                        if (e.button == PointerEventButton.left) {
+                        if (e.kind == PointerEventKind.move) {
+                            if (self.pressed || self.panning) { self.send("move", e.modifiers.control, e.modifiers.shift); }
+                        } else if (e.button == PointerEventButton.left) {
                             if (e.kind == PointerEventKind.down) {
-                                Diagram.pointer("down", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                self.from-x = self.mouse-x;
+                                self.from-y = self.mouse-y;
+                                self.send("down", e.modifiers.control, e.modifiers.shift);
                             } else if (e.kind == PointerEventKind.up) {
-                                Diagram.pointer("up", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                self.send("up", e.modifiers.control, e.modifiers.shift);
+                            }
+                        } else if (e.button == PointerEventButton.right || e.button == PointerEventButton.middle) {
+                            if (e.kind == PointerEventKind.down && !self.pressed) {
+                                self.panning = true;
+                                self.send("pan", false, false);
+                            } else if (e.kind == PointerEventKind.up && self.panning) {
+                                self.panning = false;
+                                // Without a drag the right button opens the menu.
+                                self.send(e.button == PointerEventButton.right ? "menu" : "pan-end", false, false);
+                                if (Diagram.menu-open) {
+                                    Diagram.menu-open = false;
+                                    menu.show();
+                                }
                             }
                         }
                     }
-                    moved => {
-                        if (self.pressed) {
-                            Diagram.pointer("move", self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
-                        }
-                    }
+                }
+                if Diagram.framing && touch.pressed: Rectangle {
+                    x: min(touch.from-x, touch.mouse-x);
+                    y: min(touch.from-y, touch.mouse-y);
+                    width: abs(touch.mouse-x - touch.from-x);
+                    height: abs(touch.mouse-y - touch.from-y);
+                    background: Theme.accent.with-alpha(0.12);
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                }
+                // Inside the page's canvas, also when it opens near its edge.
+                menu := ContextMenu {
+                    menu-width: 250px;
+                    x: clamp(touch.mouse-x, 0px, max(0px, page.width - self.menu-width));
+                    y: clamp(touch.mouse-y, 0px, max(0px, page.height - Diagram.menu.length * 28px - 8px));
+                    rows: Diagram.menu;
+                    chosen(id) => { Diagram.action(id); }
                 }
             }
         }
     }
 }
 
-// Left dock: Layers (drawing layers and the objects on the page) | Pages.
+// One pane: 0 Layers (drawing layers and the objects on the page), 1 Pages, -1 nothing.
 export component DiagramLeftDock inherits Rectangle {
+    in property <int> tab: -1;
     background: Theme.dock-bg;
     TouchArea { }
-    Rectangle {
-        x: parent.width - 1px;
-        width: 1px;
-        background: Theme.hairline;
-    }
     VerticalLayout {
-        padding-right: 1px;
-        HorizontalLayout {
-            height: 34px;
-            padding-left: 8px;
-            DTab { label: "Layers"; current: Diagram.left-tab == 0; clicked => { Diagram.left-tab = 0; } }
-            DTab { label: "Pages"; current: Diagram.left-tab == 1; clicked => { Diagram.left-tab = 1; } }
-            Rectangle { }
-        }
-        Rectangle { height: 1px; background: Theme.hairline; }
-        if Diagram.left-tab == 0: Flickable {
+        if root.tab == 0: Flickable {
             vertical-stretch: 1;
             mouse-drag-pan-enabled: false;
             content-height: layer-list.preferred-height;
@@ -422,7 +440,9 @@ export component DiagramLeftDock inherits Rectangle {
                     border-radius: 4px;
                     background: row.selected ? Theme.accent-soft : row-touch.has-hover ? Theme.control-hover : transparent;
                     row-touch := TouchArea {
-                        clicked => { Diagram.action(row.kind == 0 ? "select-id:" + row.id : "select-note:" + row.id); }
+                        property <bool> more;
+                        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.more = e.modifiers.control || e.modifiers.shift; } }
+                        clicked => { Diagram.action((self.more ? "toggle-" : "select-") + (row.kind == 0 ? "id:" : "note:") + row.id); }
                     }
                     HorizontalLayout {
                         padding-left: 8px;
@@ -458,7 +478,7 @@ export component DiagramLeftDock inherits Rectangle {
                 }
             }
         }
-        if Diagram.left-tab == 1: VerticalLayout {
+        if root.tab == 1: VerticalLayout {
             vertical-stretch: 1;
             padding: 8px;
             spacing: 2px;
@@ -492,13 +512,11 @@ export component DiagramPropsDock inherits Rectangle {
     // A shape or text, with a colour, line and fill of its own.
     property <bool> styled: !Diagram.note-is-symbol && !Diagram.note-is-beam;
     TouchArea { }
-    Rectangle { x: 0; width: 1px; background: Theme.hairline; }
     VerticalLayout {
         alignment: start;
         padding: 14px;
         padding-top: 8px;
         spacing: 4px;
-        Caption { text: "DIAGRAM PROPERTIES"; }
         if Diagram.sel-kind == 1: VerticalLayout {
             spacing: 4px;
             Text {
@@ -786,9 +804,50 @@ export component DiagramPropsDock inherits Rectangle {
             }
             Text {
                 text: Diagram.note-is-symbol ? "Drag it on the page to move it. R rotates, F flips, F2 edits the label, Ctrl+D duplicates."
-                    : Diagram.note-is-beam ? "Drag a white square to move an end: it snaps to other beams, symbols and 45° steps. A new beam started on this one's end goes on from it."
+                    : Diagram.note-is-beam ? "Drag a white square to move an end: it snaps to other beams, symbols and 45° steps. Ctrl: only 45° steps. Shift: both ends, around the centre. A new beam started on this one's end goes on from it."
                     : Diagram.note-is-text ? "Drag it on the page to move it. Arrow keys nudge it, Ctrl+D duplicates."
-                    : "Drag its line to move it, or a white square to change its size. Arrow keys nudge it, Ctrl+D duplicates.";
+                    : "Drag its line to move it, or a white square to change its size. Ctrl: equal sides, or 45° steps for a line. Shift: around the centre. Arrow keys nudge it, Ctrl+D duplicates.";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+        }
+        if Diagram.sel-kind == 3: VerticalLayout {
+            spacing: 8px;
+            Text {
+                text: (Diagram.sel-one-group ? "Group of " : "") + (Diagram.sel-parts + Diagram.sel-notes) + (Diagram.sel-one-group ? " objects" : " objects selected");
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: Diagram.sel-parts == 0 ? "Drawn on this page" : Diagram.sel-notes == 0 ? "Parts of the 3D layout" : Diagram.sel-parts + " from the 3D layout, " + Diagram.sel-notes + " drawn on this page";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                PillButton { label: "Group"; enabled: !Diagram.sel-one-group; clicked => { Diagram.action("group"); } }
+                PillButton { label: "Ungroup"; enabled: Diagram.sel-grouped; clicked => { Diagram.action("ungroup"); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                PillButton { label: "Rotate 90°"; clicked => { Diagram.action("rotate:90"); } }
+                PillButton { label: "⇋ Flip"; clicked => { Diagram.action("flip"); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                PillButton { label: "Duplicate"; enabled: Diagram.sel-notes > 0; clicked => { Diagram.action("note-copy"); } }
+                PillButton { label: Diagram.sel-notes == 0 ? "Hide" : "Delete"; destructive: Diagram.sel-notes > 0; clicked => { Diagram.action("delete"); } }
+            }
+            Text {
+                text: "Drag one to move them all; arrow keys nudge them. Ctrl+click adds one or takes it out. Click an object of a selected group to change only that one."
+                    + (Diagram.sel-parts > 0 && Diagram.sel-notes > 0 ? " Delete removes what was drawn and hides the parts. Duplicate copies what was drawn." : "");
                 color: Theme.text-tertiary;
                 font-size: Theme.font-caption;
                 wrap: word-wrap;
@@ -842,7 +901,7 @@ export component DiagramPropsDock inherits Rectangle {
                     horizontal-stretch: 1;
                     compact: true;
                     floating: false;
-                    items: ["Line", "Width"];
+                    items: ["Thin", "Real width"];
                     current: Diagram.beam-wide ? 1 : 0;
                     selected(i) => { Diagram.action(i == 1 ? "beam-style:width" : "beam-style:line"); }
                 }
@@ -856,8 +915,8 @@ export component DiagramPropsDock inherits Rectangle {
             }
             Text {
                 text: Diagram.tool == "text" || Diagram.tool.starts-with("symbol:") ? "Click on the page where it goes. Esc cancels."
-                    : Diagram.tool != "" ? "Drag on the page to draw. Esc cancels."
-                    : "Click a part, note or shape on the page to edit it. R rotates, F flips, F2 edits the label. Insert adds symbols, beams, text and shapes.";
+                    : Diagram.tool != "" ? "Drag on the page to draw. Ctrl: equal sides, or 45° steps for a line. Shift: from the centre. Esc cancels."
+                    : "Click a part, note or shape on the page to edit it. Drag a frame around several to select them; right-click for more. Drag with the right button to move a zoomed page. R rotates, F flips, F2 edits the label. Insert adds symbols, beams, text and shapes.";
                 color: Diagram.tool != "" ? Theme.accent-text : Theme.text-tertiary;
                 font-size: Theme.font-caption;
                 wrap: word-wrap;
@@ -867,28 +926,34 @@ export component DiagramPropsDock inherits Rectangle {
     }
 }
 
-// Bottom dock: Symbols palette | Diagram check.
+component PaletteSearch inherits TextField {
+    id: "diagram.palette.search";
+    placeholder: "Search symbols…";
+    value: Diagram.palette-search;
+    edited(id, text) => { Diagram.action("palette:" + text); }
+    committed(id, text) => { return true; }
+}
+
+// What a click in the palette does.
+component PaletteHint inherits Text {
+    text: Diagram.palette-add ? (Diagram.tool.starts-with("symbol:") ? "Now click on the page. Esc cancels." : "Pick a symbol, then click on the page.")
+        : Diagram.sel-kind == 1 ? "Click a symbol to use it for this part." : "Select a part of the 3D layout on the page first.";
+    color: Diagram.palette-add && Diagram.tool.starts-with("symbol:") ? Theme.accent-text : Theme.text-secondary;
+    font-size: Theme.font-caption;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// One pane: 0 Symbols palette, 1 Diagram check, -1 nothing.
 export component DiagramBottomDock inherits Rectangle {
-    callback close();
+    in property <int> tab: -1;
+    // Beside the page there is room for one thing in a row.
+    property <bool> narrow: self.width < 640px;
     background: Theme.dock-bg;
     clip: true;
     TouchArea { }
-    Rectangle { y: 0; height: 1px; background: Theme.hairline; }
     VerticalLayout {
-        HorizontalLayout {
-            height: 32px;
-            padding-left: 6px;
-            padding-right: 6px;
-            DTab { label: "Symbols"; current: Diagram.bottom-tab == 0; clicked => { Diagram.bottom-tab = 0; } }
-            DTab { label: "Diagram check (" + Diagram.issues.length + ")"; current: Diagram.bottom-tab == 1; clicked => { Diagram.bottom-tab = 1; } }
-            Rectangle { horizontal-stretch: 1; }
-            VerticalLayout {
-                alignment: center;
-                IconButton { icon: "×"; size: 24px; icon-size: 13px; clicked => { root.close(); } }
-            }
-        }
-        Rectangle { height: 1px; background: Theme.hairline; }
-        if Diagram.bottom-tab == 0: VerticalLayout {
+        if root.tab == 0: VerticalLayout {
             vertical-stretch: 1;
             padding: 8px;
             spacing: 6px;
@@ -897,11 +962,12 @@ export component DiagramBottomDock inherits Rectangle {
                 spacing: 8px;
                 VerticalLayout {
                     alignment: center;
+                    horizontal-stretch: root.narrow ? 1 : 0;
                     SegmentedControl {
                         compact: true;
                         floating: false;
-                        segment-width: 150px;
-                        items: ["Add to page", Diagram.sel-kind == 1 ? "Change " + Diagram.sel-name : "Change part"];
+                        segment-width: root.narrow ? (root.width - 20px) / 2 : 150px;
+                        items: ["Add to page", Diagram.sel-kind == 1 && !root.narrow ? "Change " + Diagram.sel-name : "Change part"];
                         current: Diagram.palette-add ? 0 : 1;
                         selected(i) => {
                             Diagram.palette-add = i == 0;
@@ -909,39 +975,34 @@ export component DiagramBottomDock inherits Rectangle {
                         }
                     }
                 }
-                VerticalLayout {
+                if !root.narrow: VerticalLayout {
                     alignment: center;
-                    TextField {
-                        id: "diagram.palette.search";
-                        field-width: 170px;
-                        placeholder: "Search symbols…";
-                        value: Diagram.palette-search;
-                        edited(id, text) => { Diagram.action("palette:" + text); }
-                        committed(id, text) => { return true; }
-                    }
+                    PaletteSearch { field-width: 170px; }
                 }
-                if !Diagram.palette-add: VerticalLayout {
+                if !Diagram.palette-add && !root.narrow: VerticalLayout {
                     alignment: center;
                     PillButton { label: "Auto"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:Auto"); } }
                 }
-                if !Diagram.palette-add: VerticalLayout {
+                if !Diagram.palette-add && !root.narrow: VerticalLayout {
                     alignment: center;
                     PillButton { label: "None"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:None"); } }
                 }
-                Text {
-                    horizontal-stretch: 1;
-                    text: Diagram.palette-add ? (Diagram.tool.starts-with("symbol:") ? "Now click on the page. Esc cancels." : "Pick a symbol, then click on the page to place it.")
-                        : Diagram.sel-kind == 1 ? "Click a symbol to use it for this part." : "Select a part of the 3D layout on the page first.";
-                    color: Diagram.palette-add && Diagram.tool.starts-with("symbol:") ? Theme.accent-text : Theme.text-secondary;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+                if !root.narrow: PaletteHint { horizontal-stretch: 1; }
             }
+            if root.narrow: PaletteSearch { field-width: root.width - 16px; }
+            if root.narrow && !Diagram.palette-add: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                PillButton { label: "Auto"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:Auto"); } }
+                PillButton { label: "None"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:None"); } }
+            }
+            if root.narrow: PaletteHint { }
             sym := Flickable {
                 vertical-stretch: 1;
                 mouse-drag-pan-enabled: false;
-                property <int> cols: max(1, floor(self.width / 98px));
+                // Tiles of 86 px and more, filling the row in a narrow pane.
+                property <int> cols: max(1, floor(self.width / 86px));
+                property <length> step: min(98px, self.width / self.cols);
                 content-height: groups.preferred-height;
                 groups := VerticalLayout {
                     width: sym.width;
@@ -952,7 +1013,7 @@ export component DiagramBottomDock inherits Rectangle {
                         font-size: Theme.font-body;
                     }
                     for group in Diagram.palette: Rectangle {
-                        height: 22px + ceil(group.symbols.length / sym.cols) * 80px;
+                        height: 22px + ceil(group.symbols.length / sym.cols) * 90px;
                         Text {
                             x: 0;
                             y: 0;
@@ -965,10 +1026,10 @@ export component DiagramBottomDock inherits Rectangle {
                             vertical-alignment: center;
                         }
                         for s[i] in group.symbols: Rectangle {
-                            x: mod(i, sym.cols) * 98px;
-                            y: 22px + floor(i / sym.cols) * 80px;
-                            width: 92px;
-                            height: 74px;
+                            x: mod(i, sym.cols) * sym.step;
+                            y: 22px + floor(i / sym.cols) * 90px;
+                            width: sym.step - 6px;
+                            height: 84px;
                             border-radius: Theme.radius-control;
                             background: s-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-2;
                             border-width: Diagram.tool == "symbol:" + s.id ? 2px : 0px;
@@ -980,7 +1041,7 @@ export component DiagramBottomDock inherits Rectangle {
                                 x: 4px;
                                 y: 4px;
                                 width: parent.width - 8px;
-                                height: 46px;
+                                height: 44px;
                                 border-radius: 4px;
                                 background: Theme.paper;
                                 Image {
@@ -993,15 +1054,16 @@ export component DiagramBottomDock inherits Rectangle {
                                 }
                             }
                             Text {
-                                x: 4px;
-                                y: 52px;
-                                width: parent.width - 8px;
-                                height: 18px;
+                                x: 2px;
+                                y: 50px;
+                                width: parent.width - 4px;
+                                height: 31px;
                                 text: s.name;
                                 color: Theme.text;
                                 font-size: Theme.font-caption;
                                 horizontal-alignment: center;
-                                vertical-alignment: center;
+                                vertical-alignment: top;
+                                wrap: word-wrap;
                                 overflow: elide;
                             }
                             s-touch := TouchArea {
@@ -1013,7 +1075,7 @@ export component DiagramBottomDock inherits Rectangle {
                 }
             }
         }
-        if Diagram.bottom-tab == 1: Flickable {
+        if root.tab == 1: Flickable {
             vertical-stretch: 1;
             mouse-drag-pan-enabled: false;
             content-height: issue-list.preferred-height;

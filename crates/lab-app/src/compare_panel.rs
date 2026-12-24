@@ -170,7 +170,7 @@ fn show_diff(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>,
     ui.set_compare_summary(summary_text(d).into());
     ui.set_compare_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_compare_touched_count(touched_len);
-    crate::bottom_dock::show(ui, crate::bottom_dock::COMPARE);
+    crate::docks::show(ui, crate::bottom_dock::COMPARE);
     if touched_len > 0 {
         highlight_all(ui, app, models);
     }

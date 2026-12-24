@@ -8,20 +8,19 @@ use slint::{ModelRc, VecModel};
 
 use crate::app_state::AppState;
 
-pub const PROFILE: i32 = 0;
-pub const PROBLEMS: i32 = 1;
-pub const PARTS: i32 = 2;
-pub const COMPARE: i32 = 3;
+pub const PROFILE: &str = "profile";
+pub const PROBLEMS: &str = "problems";
+pub const PARTS: &str = "parts";
+pub const COMPARE: &str = "compare";
 
-/// Opens the dock on `tab`.
-pub fn show(ui: &AppWindow, tab: i32) {
-    ui.set_bottom_tab(tab);
-    ui.set_bottom_open(true);
+/// Whether the panes are kept up to date: the bottom dock is open, or one of them is in a side dock.
+pub fn live(ui: &AppWindow) -> bool {
+    ui.get_bottom_open() || [PROFILE, PROBLEMS, PARTS].iter().any(|id| crate::docks::beside(ui, id))
 }
 
-/// Refreshes the beam profile, its numbers and the problem list (only while the dock is open).
+/// Refreshes the beam profile, its numbers and the problem list (only while they can be seen).
 pub fn fill(ui: &AppWindow, app: &AppState) {
-    if !ui.get_bottom_open() {
+    if !live(ui) {
         return;
     }
     let path = crate::profile_panel::fill(ui, app);

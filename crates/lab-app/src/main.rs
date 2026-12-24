@@ -17,6 +17,7 @@ mod controller;
 mod diagram;
 mod diagram_image;
 mod dialogs;
+mod docks;
 mod embed;
 mod export_png;
 mod file_drop;
@@ -147,6 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bridge::connect_input(&ui, &app);
     controller::connect(&ui, &app, &models);
     export_png::connect(&ui, &app, &models);
+    docks::connect(&ui, &app);
     diagram::connect(&ui, &app, &models);
     library::connect(&ui, &app, &models);
     scene::connect(&ui, &app, &models);
@@ -158,7 +160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compare_panel::connect(&ui, &app, &models);
     relations::connect(&ui, &app);
     agent::connect(&ui, &app, &models);
-    controller::refresh_all(&ui, &app.borrow(), &models);
+    controller::refresh(&ui, &app, &models);
     files::show_recent(&ui, &app.borrow().settings);
     if show_start {
         files::show_start_page(&ui, &app.borrow().settings, open_error.as_deref(), false);

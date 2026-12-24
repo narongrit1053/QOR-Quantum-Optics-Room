@@ -51,7 +51,7 @@ pub fn connect(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels
 pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
     app.borrow_mut().stock = stock::load();
     refresh(ui, app);
-    crate::bottom_dock::show(ui, crate::bottom_dock::PARTS);
+    crate::docks::show(ui, crate::bottom_dock::PARTS);
 }
 
 pub fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {

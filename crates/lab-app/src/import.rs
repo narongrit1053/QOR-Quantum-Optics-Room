@@ -810,11 +810,10 @@ pub fn quick_insert(ui: &AppWindow, app: &Rc<RefCell<AppState>>, _models: &Rc<Ui
     });
 }
 
-/// The centre of the visible viewport (right of the sidebar), in viewport px.
+/// The centre of the viewport, in viewport px.
 fn centre(ui: &AppWindow) -> Vec2 {
     let scale = ui.window().scale_factor();
-    let left = (ui.get_sidebar_right() - ui.get_viewport_x()).max(0.0);
-    Vec2::new((left + ui.get_viewport_width()) * 0.5 * scale, ui.get_viewport_height() * 0.5 * scale)
+    Vec2::new(ui.get_viewport_width() * 0.5 * scale, ui.get_viewport_height() * 0.5 * scale)
 }
 
 /// Ghosts catalog part `id` at `pos` (viewport px; `None` = the viewport centre) and drops it.

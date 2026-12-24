@@ -150,7 +150,7 @@ fn cursor(ui: &AppWindow) -> Option<Vec2> {
     let scale = ui.window().scale_factor();
     let (x, y) = (p.x as f32 / scale, p.y as f32 / scale);
     let (vx, vy) = (ui.get_viewport_x(), ui.get_viewport_y());
-    let inside = x > ui.get_sidebar_right()
+    let inside = x > vx
         && x < vx + ui.get_viewport_width()
         && y >= vy
         && y < vy + ui.get_viewport_height();

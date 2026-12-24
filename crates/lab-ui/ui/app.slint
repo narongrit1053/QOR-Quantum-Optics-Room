@@ -31,6 +31,7 @@ import { PartBox } from "part_box.slint";
 import { ConstrainPanel } from "constrain_panel.slint";
 import { RelationChip } from "relations_bar.slint";
 import { SceneDock } from "scene_dock.slint";
+import { Docks, DockSet, DockStrip, DockEdge } from "docks.slint";
 import { DiagramView, DiagramLeftDock, DiagramPropsDock, DiagramBottomDock, Diagram, DiagramRow, DiagramIssue, SymbolTile, SymbolGroup } from "diagram.slint";
 
 export { Theme }
@@ -41,6 +42,7 @@ export { EditState, TableFocus, DragState } from "fields.slint";
 export { RelationChip } from "relations_bar.slint";
 export { StartEntry } from "start_page.slint";
 export { Diagram, DiagramRow, DiagramIssue, SymbolTile, SymbolGroup } from "diagram.slint";
+export { Docks, DockSet } from "docks.slint";
 
 export component AppWindow inherits Window {
     icon: @image-url("assets/app-icon.png");
@@ -75,8 +77,61 @@ export component AppWindow inherits Window {
     // Docked layout (as in the Studio mockup): the scene dock on the left and the properties
     // dock on the right are flush with the window, the view bar sits above the viewport.
     out property <length> viewbar-h: 36px;
-    out property <length> left-w: root.focus-mode ? 0px : 260px;
-    out property <length> right-w: root.focus-mode ? 0px : Theme.inspector-width;
+    // The panels of this workspace. A dock without tabs takes no room; the page keeps at least 360 px.
+    property <DockSet> docks: root.workspace == 1 ? Docks.diagram : Docks.layout;
+    property <length> side-max: max(180px, (root.width - 360px) / 2);
+    out property <length> left-w: root.focus-mode || root.docks.left.length == 0 ? 0px : clamp(root.docks.left-size, 180px, root.side-max);
+    out property <length> right-w: root.focus-mode || root.docks.right.length == 0 ? 0px : clamp(root.docks.right-size, 180px, root.side-max);
+    // The dock in which a pane shows: 0 left, 1 bottom, 2 right, -1 none (another tab is in front).
+    pure function dock-of(set: DockSet, id: string) -> int {
+        return set.left-tab == id ? 0 : set.right-tab == id ? 2 : set.bottom-tab == id && root.bottom-open ? 1 : -1;
+    }
+    pure function pane-x(dock: int) -> length { return dock == 0 ? 0px : dock == 1 ? root.left-w : root.width - root.right-w; }
+    pure function pane-y(dock: int) -> length { return root.top-h + 34px + (dock == 1 ? root.area-h - root.dock-h : 0px); }
+    pure function pane-w(dock: int) -> length { return dock == 0 ? root.left-w : dock == 1 ? root.width - root.left-w - root.right-w : dock == 2 ? root.right-w : 0px; }
+    pure function pane-h(dock: int) -> length { return dock < 0 ? 0px : max(0px, (dock == 1 ? root.dock-h : root.area-h) - 34px); }
+    function select-tab(dock: int, id: string) {
+        if (root.workspace == 1) {
+            if (dock == 0) { Docks.diagram.left-tab = id; } else if (dock == 1) { Docks.diagram.bottom-tab = id; } else { Docks.diagram.right-tab = id; }
+        } else {
+            if (dock == 0) { Docks.layout.left-tab = id; } else if (dock == 1) { Docks.layout.bottom-tab = id; } else { Docks.layout.right-tab = id; }
+        }
+    }
+    function size-dock(dock: int, size: length) {
+        if (root.workspace == 1) {
+            if (dock == 0) { Docks.diagram.left-size = size; } else if (dock == 1) { Docks.diagram.bottom-size = size; } else { Docks.diagram.right-size = size; }
+        } else {
+            if (dock == 0) { Docks.layout.left-size = size; } else if (dock == 1) { Docks.layout.bottom-size = size; } else { Docks.layout.right-size = size; }
+        }
+    }
+    // The dock a dragged tab lands in; an empty one still takes tabs at the window's edge.
+    pure function drop-dock(x: length, y: length) -> int {
+        return y < root.top-h || y > root.top-h + root.area-h ? -1
+            : x < max(root.left-w, 90px) ? 0
+            : x > root.width - max(root.right-w, 90px) ? 2
+            : y > root.top-h + root.area-h - max(root.dock-h, 160px) ? 1 : -1;
+    }
+    function drop-tab(id: string, x: length, y: length) {
+        Docks.drag = "";
+        if (root.drop-dock(x, y) >= 0) {
+            root.tab-moved(id, root.drop-dock(x, y), Docks.target);
+        }
+        Docks.target = "";
+    }
+    function tab-moved(id: string, dock: int, target: string) {
+        // A closed bottom panel opens for its new tab.
+        if (dock == 1) { root.bottom-open = true; }
+        Docks.move(id, dock, target);
+    }
+    property <string> dock-menu-tab;
+    property <length> dock-menu-x;
+    property <length> dock-menu-y;
+    function show-dock-menu(id: string, x: length, y: length) {
+        root.dock-menu-tab = id;
+        root.dock-menu-x = min(x, root.width - 200px);
+        root.dock-menu-y = min(y, root.height - 150px);
+        dock-menu.show();
+    }
 
     // ── Document and sidebar ─────────────────────────────────────────────────
     in property <string> window-title;
@@ -99,7 +154,6 @@ export component AppWindow inherits Window {
     in property <[SceneRow]> scene;
     // Left dock: Scene tab rows (lab-app scene_dock) and the open tab (0 Scene, 1 Library).
     in property <[DockRow]> dock-rows;
-    in-out property <int> dock-tab;
     callback dock-filter(string);
     callback dock-row-menu(int /* kind */, int /* id */, length /* x */, length /* y */);
     in property <bool> can-undo;
@@ -363,14 +417,9 @@ export component AppWindow inherits Window {
     in property <bool> changelog-about;
     // Bottom dock (Beam profile, Problems, Parts list, Compare) under the viewport.
     in-out property <bool> bottom-open: true;
-    in-out property <int> bottom-tab;
     in property <[DockCard]> bottom-cards;
-    // The Beam profile tab is taller: the caustic needs the room (at most half the band).
-    out property <length> dock-h: !root.bottom-open || root.focus-mode ? 0px
-        : root.dock-user-h > 0 ? max(120px, min(root.dock-user-h, root.area-h - root.viewbar-h - 120px))
-        : root.bottom-tab == 0 && root.workspace == 0 ? min(400px, root.area-h / 2) : 230px;
-    // Height the user dragged the bottom dock's top edge to (-1: each tab's default).
-    property <length> dock-user-h: -1px;
+    out property <length> dock-h: !root.bottom-open || root.focus-mode || root.docks.bottom.length == 0 ? 0px
+        : clamp(root.docks.bottom-size, 120px, max(120px, root.area-h - root.viewbar-h - 120px));
     changed dock-h => {
         // A hidden dock keeps no keys.
         if (root.dock-h == 0 && EditState.list-focused) {
@@ -409,9 +458,9 @@ export component AppWindow inherits Window {
     in property <int> profile-tightest-level;
     callback profile-hover(float);
     callback profile-row-hover(string);
-    // The path outline in the setup view follows the dock: shown only on its Beam profile tab.
-    changed bottom-open => { root.action("profile.sync"); }
-    changed bottom-tab => { root.action("profile.sync"); }
+    // The path outline in the setup view follows the Beam profile: shown only while that is in front.
+    out property <bool> profile-shown: root.dock-of(Docks.layout, "profile") >= 0;
+    changed profile-shown => { root.action("profile.sync"); }
     in property <[PartListRow]> parts-rows;
     in property <string> parts-summary;
     callback parts-select(int);
@@ -559,8 +608,6 @@ export component AppWindow inherits Window {
     in property <string> catalog-hint;
     callback catalog-cmd(string /* verb */, string /* arg */);
 
-    // Right edge of the sidebar: drags left of it are not over the viewport.
-    out property <length> sidebar-right: root.left-w;
     // Development hook for the gallery: an unmodified key press while no text field has
     // focus and no sheet is open. Return true to consume it. The app leaves it unset.
     callback gallery-key(string /* text */) -> bool;
@@ -722,9 +769,13 @@ export component AppWindow inherits Window {
                     if (event.text == "x" || event.text == "X") { root.action("edit.cut"); return accept; }
                     if (event.text == "v" || event.text == "V") { root.action("edit.paste"); return accept; }
                     if (event.text == "d" || event.text == "D") {
-                        if (root.workspace == 1 && Diagram.sel-kind == 2) { Diagram.action("note-copy"); } else { root.action("edit.duplicate"); }
+                        root.action("edit.duplicate");
                         return accept;
                     }
+                }
+                if (!EditState.text-focused && root.workspace == 1 && !event.modifiers.shift && (event.text == "a" || event.text == "A")) {
+                    Diagram.action("select-all");
+                    return accept;
                 }
                 if (!EditState.text-focused && (event.text == "g" || event.text == "G")) {
                     root.action(event.modifiers.shift ? "edit.ungroup" : "edit.group");
@@ -961,7 +1012,7 @@ export component AppWindow inherits Window {
                 marks: root.beam-pin-marks;
             }
             // The path the Beam profile dock shows, outlined in yellow in the view.
-            if root.bottom-open && root.bottom-tab == 0 && root.workspace == 0 && root.profile-title != "": Rectangle {
+            if root.profile-shown && root.workspace == 0 && root.profile-title != "": Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: 10px;
                 width: min(parent.width - 260px, path-chip-text.preferred-width + 34px);
@@ -1045,7 +1096,7 @@ export component AppWindow inherits Window {
             if root.show-beams && root.beams-note != "": BeamsNote {
                 x: (parent.width - self.width) / 2;
                 // Under the isolate banner or the path outlined by the Beam profile.
-                y: root.isolated-name != "" ? 52px : root.bottom-open && root.bottom-tab == 0 && root.profile-title != "" ? 42px : 12px;
+                y: root.isolated-name != "" ? 52px : root.profile-shown && root.profile-title != "" ? 42px : 12px;
                 text: root.beams-note;
                 calculating: root.beams-calculating;
                 recalculate => { root.action("view.beams_recalc"); }
@@ -1110,14 +1161,15 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ── Left dock: Scene | Library (final studio mockup) ─────────────────
-        SceneDock {
-            x: 0;
-            y: root.top-h;
-            width: root.left-w;
-            height: root.area-h;
-            visible: !root.focus-mode;
-            tab <=> root.dock-tab;
+        // ── Panes of the 3D Layout; each has its place in one of the docks ───
+        for id[i] in ["scene", "library"]: SceneDock {
+            property <int> dock: root.dock-of(Docks.layout, id);
+            x: root.pane-x(self.dock);
+            y: root.pane-y(self.dock);
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            visible: self.dock >= 0 && root.workspace == 0 && !root.focus-mode;
+            tab: self.dock >= 0 ? i : -1;
             rows: root.dock-rows;
             library: root.library;
             library-count: root.library-count;
@@ -1142,15 +1194,14 @@ export component AppWindow inherits Window {
             agent-clicked => { root.agent-badge-clicked(); }
         }
 
-        // ── Bottom dock (under the viewport, between the side docks) ─────────
-        BottomDock {
-            x: root.left-w;
-            y: root.top-h + root.area-h - root.dock-h;
-            width: root.width - root.left-w - root.right-w;
-            height: root.dock-h;
-            visible: root.dock-h > 0;
-            tab <=> root.bottom-tab;
-            user-height <=> root.dock-user-h;
+        for id[i] in ["profile", "problems", "parts", "compare"]: BottomDock {
+            property <int> dock: root.dock-of(Docks.layout, id);
+            x: root.pane-x(self.dock);
+            y: root.pane-y(self.dock);
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            visible: self.dock >= 0 && root.workspace == 0 && !root.focus-mode;
+            tab: self.dock >= 0 ? i : -1;
             profile-title: root.profile-title;
             beams-stale: root.beams-stale;
             recalc-path-enabled: root.recalc-path-enabled;
@@ -1193,7 +1244,6 @@ export component AppWindow inherits Window {
             compare-summary: root.compare-summary;
             compare-rows: root.compare-rows;
             compare-touched-count: root.compare-touched-count;
-            close => { root.bottom-open = false; }
             problem-select(i) => { root.action("preflight.select." + i); }
             problems-rerun => { root.action("view.preflight"); }
             part-select(i) => { root.parts-select(i); }
@@ -1212,31 +1262,22 @@ export component AppWindow inherits Window {
             property <length> content-height: root.selection-kind == 1 ? node-inspector.preferred-height
                 : root.selection-kind == 2 ? platform-inspector.preferred-height
                 : root.selection-kind == 3 ? room-inspector.preferred-height : 0px;
-            // Docked and always present: an empty state while nothing is selected.
-            width: Theme.inspector-width;
-            height: root.area-h;
-            y: root.top-h;
-            x: root.width - root.right-w;
-            visible: !root.focus-mode;
+            // Docked: an empty state while nothing is selected.
+            property <int> dock: root.dock-of(Docks.layout, "properties");
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            y: root.pane-y(self.dock);
+            x: root.pane-x(self.dock);
+            visible: self.dock >= 0 && root.workspace == 0 && !root.focus-mode;
+            clip: true;
             border-radius: 0;
             border-width: 0;
             drop-shadow-blur: 0;
             background: Theme.dock-bg;
-            Rectangle {
-                width: 1px;
-                background: Theme.hairline;
-            }
             if root.selection-kind == 0 && !root.wizard-open: VerticalLayout {
                 padding: 16px;
                 spacing: 6px;
                 alignment: start;
-                Text {
-                    text: "PROPERTIES";
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-caption;
-                    font-weight: 600;
-                    letter-spacing: 0.6px;
-                }
                 Text {
                     text: "Nothing selected";
                     color: Theme.text;
@@ -1283,8 +1324,8 @@ export component AppWindow inherits Window {
                     relation-hovered(i) => { root.relation-hovered(i); }
                     relation-clicked(i) => { root.relation-clicked(i); }
                     relation-double-clicked(i) => { root.relation-double-clicked(i); }
-                    // The context menu draws under this panel, so it opens just left of it.
-                    relation-menu(i, x, y) => { root.relation-menu(i, inspector-panel.x - viewport.x - 188px, y - viewport.absolute-position.y); }
+                    // The context menu draws under this panel, so it opens just beside it.
+                    relation-menu(i, x, y) => { root.relation-menu(i, inspector-panel.dock == 0 ? 8px : inspector-panel.dock == 2 ? inspector-panel.x - viewport.x - 188px : x - viewport.x, y - viewport.absolute-position.y); }
                     action(id) => { root.action(id); }
                     field-committed(id, text) => { return root.field-committed(id, text); }
                     field-edited(id, text) => { root.field-edited(id, text); }
@@ -1711,27 +1752,136 @@ export component AppWindow inherits Window {
             calculating: root.beams-calculating;
             recalculate => { root.action("view.beams_recalc"); }
         }
-        DiagramLeftDock {
+        for id[i] in ["layers", "pages"]: DiagramLeftDock {
+            property <int> dock: root.dock-of(Docks.diagram, id);
+            x: root.pane-x(self.dock);
+            y: root.pane-y(self.dock);
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            visible: self.dock >= 0 && root.workspace == 1 && !root.focus-mode;
+            tab: self.dock >= 0 ? i : -1;
+        }
+        for id[i] in ["symbols", "check"]: DiagramBottomDock {
+            property <int> dock: root.dock-of(Docks.diagram, id);
+            x: root.pane-x(self.dock);
+            y: root.pane-y(self.dock);
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            visible: self.dock >= 0 && root.workspace == 1 && !root.focus-mode;
+            tab: self.dock >= 0 ? i : -1;
+        }
+        DiagramPropsDock {
+            property <int> dock: root.dock-of(Docks.diagram, "diagram");
+            x: root.pane-x(self.dock);
+            y: root.pane-y(self.dock);
+            width: root.pane-w(self.dock);
+            height: root.pane-h(self.dock);
+            visible: self.dock >= 0 && root.workspace == 1 && !root.focus-mode;
+        }
+
+        // ── The docks' tabs and edges ────────────────────────────────────────
+        DockStrip {
             x: 0;
             y: root.top-h;
             width: root.left-w;
-            height: root.area-h;
-            visible: root.workspace == 1 && !root.focus-mode;
+            visible: root.left-w > 0;
+            tabs: root.docks.left;
+            current: root.docks.left-tab;
+            selected(id) => { root.select-tab(0, id); }
+            dropped(id, x, y) => { root.drop-tab(id, x, y); }
+            menu(id, x, y) => { root.show-dock-menu(id, x, y); }
         }
-        DiagramBottomDock {
+        DockStrip {
             x: root.left-w;
             y: root.top-h + root.area-h - root.dock-h;
             width: root.width - root.left-w - root.right-w;
-            height: root.dock-h;
-            visible: root.workspace == 1 && root.dock-h > 0;
+            visible: root.dock-h > 0;
+            tabs: root.docks.bottom;
+            current: root.docks.bottom-tab;
+            closable: true;
+            selected(id) => { root.select-tab(1, id); }
+            dropped(id, x, y) => { root.drop-tab(id, x, y); }
+            menu(id, x, y) => { root.show-dock-menu(id, x, y); }
             close => { root.bottom-open = false; }
         }
-        DiagramPropsDock {
+        DockStrip {
             x: root.width - root.right-w;
             y: root.top-h;
             width: root.right-w;
+            visible: root.right-w > 0 && !root.wizard-open;
+            tabs: root.docks.right;
+            current: root.docks.right-tab;
+            selected(id) => { root.select-tab(2, id); }
+            dropped(id, x, y) => { root.drop-tab(id, x, y); }
+            menu(id, x, y) => { root.show-dock-menu(id, x, y); }
+        }
+        if root.left-w > 0: Rectangle { x: root.left-w - 1px; y: root.top-h; width: 1px; height: root.area-h; background: Theme.hairline; }
+        if root.right-w > 0: Rectangle { x: root.width - root.right-w; y: root.top-h; width: 1px; height: root.area-h; background: Theme.hairline; }
+        if root.dock-h > 0: Rectangle { x: root.left-w; y: root.top-h + root.area-h - root.dock-h; width: root.width - root.left-w - root.right-w; height: 1px; background: Theme.hairline; }
+        if root.dock-h > 0: DockEdge {
+            upright: false;
+            x: root.left-w;
+            y: root.top-h + root.area-h - root.dock-h - 3px;
+            width: root.width - root.left-w - root.right-w;
+            height: 6px;
+            dragged(at) => { root.size-dock(1, clamp(root.top-h + root.area-h - at, 120px, max(120px, root.area-h - root.viewbar-h - 120px))); }
+            reset => { root.size-dock(1, 260px); }
+        }
+        if root.left-w > 0: DockEdge {
+            x: root.left-w - 3px;
+            y: root.top-h;
+            width: 6px;
             height: root.area-h;
-            visible: root.workspace == 1 && !root.focus-mode;
+            dragged(at) => { root.size-dock(0, clamp(at, 180px, root.side-max)); }
+            reset => { root.size-dock(0, root.workspace == 1 ? 280px : 260px); }
+        }
+        if root.right-w > 0 && !root.wizard-open: DockEdge {
+            x: root.width - root.right-w - 3px;
+            y: root.top-h;
+            width: 6px;
+            height: root.area-h;
+            dragged(at) => { root.size-dock(2, clamp(root.width - at, 180px, root.side-max)); }
+            reset => { root.size-dock(2, 300px); }
+        }
+        // While a tab is dragged: where it would go, and its name at the pointer.
+        if Docks.drag != "": Rectangle {
+            property <int> dock: root.drop-dock(Docks.drag-x, Docks.drag-y);
+            for d in [0, 1, 2]: Rectangle {
+                x: d == 0 ? 0px : d == 1 ? root.left-w : root.width - self.width;
+                y: d == 1 ? root.top-h + root.area-h - self.height : root.top-h;
+                width: d == 0 ? max(root.left-w, 90px) : d == 1 ? root.width - root.left-w - root.right-w : max(root.right-w, 90px);
+                height: d == 1 ? max(root.dock-h, 160px) : root.area-h;
+                background: d == parent.dock ? Theme.accent.with-alpha(0.16) : transparent;
+                border-width: d == parent.dock ? 2px : 1px;
+                border-color: d == parent.dock ? Theme.accent : Theme.accent.with-alpha(0.35);
+            }
+            Rectangle {
+                x: Docks.drag-x + 10px;
+                y: Docks.drag-y + 8px;
+                width: drag-name.preferred-width + 20px;
+                height: 26px;
+                border-radius: 6px;
+                background: Theme.accent;
+                drag-name := Text { text: Docks.title(Docks.drag); color: white; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+        dock-menu := ContextMenu {
+            x: root.dock-menu-x;
+            y: root.dock-menu-y;
+            rows: [
+                { id: "0", title: "Move to the left", group: "", shortcut: "" },
+                { id: "1", title: "Move to the bottom", group: "", shortcut: "" },
+                { id: "2", title: "Move to the right", group: "", shortcut: "" },
+                { id: "-", title: "", group: "", shortcut: "" },
+                { id: "reset", title: "Reset panel layout", group: "", shortcut: "" },
+            ];
+            chosen(a) => {
+                if (a == "reset") {
+                    root.action("view.panels_reset");
+                } else {
+                    root.tab-moved(root.dock-menu-tab, a == "0" ? 0 : a == "1" ? 1 : 2, "");
+                }
+            }
         }
 
         // ── Studio chrome: menu bar and ribbon on top, status bar below ───────
