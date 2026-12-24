@@ -93,6 +93,10 @@ fn times_of_one_edit() {
         let options = lab_app::svg::SvgOptions { aspect: Some(1.5), ..(&a.session.doc.svg_export).into() };
         time("  2D: hole grids", &mut || a.session.doc.platforms.iter().for_each(|p| drop(lab_core::compute_holes(p))));
         time("  2D: the page as text", &mut || drop(scene.render(&options)));
+        let wide = lab_app::svg::SvgOptions { beam_style: lab_core::model::BeamStyle::Width, ..options.clone() };
+        time("  2D: the same with beams at their width", &mut || drop(scene.render(&wide)));
+        let svg = scene.render(&wide).svg;
+        time(&format!("  2D: that text ({} kB) as an image", svg.len() / 1000), &mut || drop(slint::Image::load_from_svg_data(svg.as_bytes())));
         let svg = scene.render(&options).svg;
         time(&format!("  2D: the text ({} kB) as an image", svg.len() / 1000), &mut || drop(slint::Image::load_from_svg_data(svg.as_bytes())));
         drop(a);

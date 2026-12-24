@@ -64,9 +64,22 @@ pub struct Settings {
     /// The version whose What's new was last shown ("" before the first run).
     #[serde(default)]
     pub last_seen_version: String,
+    /// The panels of the 3D Layout and of the 2D Diagram.
+    #[serde(default)]
+    pub panels: [PanelLayout; 2],
     /// Live control: AI agents on this PC may drive the app through a named pipe. Off by default.
     #[serde(default)]
     pub allow_agents: bool,
+}
+
+/// Where the panel tabs of a workspace are, for the left, bottom and right dock.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PanelLayout {
+    /// Tab ids in order; all empty: the usual places.
+    pub tabs: [Vec<String>; 3],
+    /// Width, height and width in px; 0: the usual size.
+    pub sizes: [f32; 3],
 }
 
 /// A saved set: roots first (the first is the anchor, at hole (0,0) or the origin), then
@@ -156,6 +169,7 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: 0,
             last_seen_version: String::new(),
+            panels: Default::default(),
             allow_agents: false,
         }
     }

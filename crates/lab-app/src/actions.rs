@@ -15,6 +15,7 @@ const fn a(id: &'static str, title: &'static str, group: &'static str, keywords:
 
 pub const ACTIONS: &[ActionInfo] = &[
     a("file.new", "New Project", "File", "create blank", "Ctrl+N"),
+    a("file.new_diagram", "New 2D Diagram", "File", "create blank drawing sketch schematic without 3d parts", ""),
     a("file.open", "Open…", "File", "load project", "Ctrl+O"),
     a("file.open_demo", "Open Demo Project", "File", "example sample", ""),
     a("file.start_page", "Start Page", "File", "home welcome recent projects", ""),
@@ -70,6 +71,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     a("view.beam_profile", "Beam Profile", "View", "beam diameter width waist aperture distance chart fiber coupling", ""),
     a("edit.aim_mirror", "Aim Mirror at Target", "Edit", "mirror aim point turn reflect target select two", ""),
     a("view.bottom_dock", "Show/Hide Bottom Panel", "View", "dock beam profile problems parts list compare panel", ""),
+    a("view.panels_reset", "Reset Panel Layout", "View", "dock panels tabs move size width height default", ""),
     a("view.preflight", "Setup Preflight", "View", "check issues blocked clipped collision attached table edge back reflection height validate", ""),
     a("help.about", "About & Licenses", "Help", "about version credits licence license slint third party notices", ""),
     a("app.check_updates", "Check for Updates", "Help", "update upgrade new version release install", ""),

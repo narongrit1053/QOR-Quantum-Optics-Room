@@ -504,7 +504,7 @@ fn set_probe(ui: &AppWindow, trace: &Trace) {
 
 /// Outlines the shown path in the setup view while the dock shows the Beam profile tab.
 fn sync(ui: &AppWindow, app: &AppState) {
-    let on = ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE;
+    let on = crate::docks::shown(ui, crate::bottom_dock::PROFILE);
     let request = STATE.with(|s| {
         let mut s = s.borrow_mut();
         if on {
@@ -527,7 +527,7 @@ fn sync(ui: &AppWindow, app: &AppState) {
 
 /// Opens the bottom dock on the Beam profile tab.
 pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
-    crate::bottom_dock::show(ui, crate::bottom_dock::PROFILE);
+    crate::docks::show(ui, crate::bottom_dock::PROFILE);
     let a = app.borrow();
     crate::bottom_dock::fill(ui, &a);
     if a.beams.segments.is_empty() {

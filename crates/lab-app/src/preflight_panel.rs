@@ -8,7 +8,7 @@ use lab_app::preflight::Issue;
 use lab_core::SelectionTarget;
 use lab_ui::{AppWindow, PreflightRow};
 use lab_viewport::{FrameTarget, ViewportRequest};
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::app_state::AppState;
 use crate::controller;
@@ -27,6 +27,7 @@ pub fn fill(ui: &AppWindow, a: &AppState) -> Vec<Issue> {
     let note = note(a);
     let issues = issues(a);
     let rows: Vec<PreflightRow> = issues.iter().map(|i| PreflightRow { kind: i.kind.label().into(), text: i.message.clone().into() }).collect();
+    ui.global::<lab_ui::Docks>().set_problems(rows.len() as i32);
     ui.set_preflight_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_preflight_note(note.into());
     issues
@@ -45,7 +46,7 @@ pub fn note(a: &AppState) -> &'static str {
 
 /// Checks the open document again and shows the Problems tab.
 pub fn open(ui: &AppWindow, app: &Rc<RefCell<AppState>>) {
-    crate::bottom_dock::show(ui, crate::bottom_dock::PROBLEMS);
+    crate::docks::show(ui, crate::bottom_dock::PROBLEMS);
     crate::bottom_dock::fill(ui, &app.borrow());
 }
 

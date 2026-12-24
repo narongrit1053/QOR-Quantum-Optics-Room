@@ -101,7 +101,7 @@ export component StartPage inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: min(parent.width - 80px, 640px);
+        width: min(parent.width - 80px, 740px);
         height: min(parent.height - 80px, 600px);
         background: Theme.panel-bg;
         border-radius: Theme.radius-control;
@@ -143,6 +143,7 @@ export component StartPage inherits Rectangle {
                 spacing: 8px;
                 alignment: start;
                 PillButton { label: "New Project"; primary: true; clicked => { root.action("file.new"); } }
+                PillButton { label: "New 2D Diagram"; clicked => { root.action("file.new_diagram"); } }
                 PillButton { label: "Open…"; clicked => { root.action("file.open"); } }
                 PillButton { label: "Open Demo"; clicked => { root.action("file.open_demo"); } }
                 PillButton { label: "Browse Library"; clicked => { root.action("library.browse"); } }

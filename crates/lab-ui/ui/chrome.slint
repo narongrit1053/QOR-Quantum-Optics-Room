@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { PaletteItem, PresetRow } from "types.slint";
 import { Icon } from "icons.slint";
+import { BeamRatio, Diagram } from "diagram.slint";
 import { Spinner, SegmentedControl } from "components.slint";
 import { ContextMenu } from "context_menu.slint";
 import { ProjectMenu, PresetMenu } from "overlays.slint";
@@ -318,6 +319,7 @@ export component MenuBar inherits Rectangle {
             { id: "view.beam_profile", title: "Beam Profile", group: "", shortcut: "" },
             { id: "view.parts_list", title: "Parts List", group: "", shortcut: "" },
             { id: "view.bottom_dock", title: "Bottom Panel", group: "", shortcut: "" },
+            { id: "view.panels_reset", title: "Reset Panel Layout", group: "", shortcut: "" },
             { id: "file.compare", title: "Compare with…", group: "", shortcut: "" },
             { id: "-", title: "", group: "", shortcut: "" },
             { id: "palette.open", title: "Command Palette", group: "", shortcut: "Ctrl+K" },
@@ -483,6 +485,7 @@ export component Ribbon inherits Rectangle {
     in-out property <int> diagram-tab: 0;
     // Diagram page toggles, for the active state of their buttons.
     in property <bool> diagram-outline;
+    in property <string> diagram-tool;
     in property <bool> diagram-bw;
     in property <bool> diagram-labels;
     in property <bool> diagram-holes;
@@ -653,6 +656,8 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "compare"; label: "Flip"; tip: "Flip (F)"; clicked => { root.action("diagram.flip"); } }
                 RibbonButton { icon: "list"; label: "Label"; tip: "Edit label (F2)"; clicked => { root.action("diagram.label"); } }
                 RibbonButton { icon: "eye"; label: "Hide/Show"; tip: "Hide or show the part in the diagram"; clicked => { root.action("diagram.hide"); } }
+                RibbonButton { icon: "bundle"; label: "Group"; tip: "Group (Ctrl+G)"; enabled: Diagram.sel-kind == 3 && !Diagram.sel-one-group; clicked => { root.action("edit.group"); } }
+                RibbonButton { icon: "ungroup"; label: "Ungroup"; tip: "Ungroup (Ctrl+Shift+G)"; enabled: Diagram.sel-grouped; clicked => { root.action("edit.ungroup"); } }
             }
             RibbonGroup {
                 title: "Beams";
@@ -681,13 +686,20 @@ export component Ribbon inherits Rectangle {
             alignment: start;
             RibbonGroup {
                 title: "Annotate";
-                RibbonButton { icon: "list"; label: "Text"; tip: "Add a text note"; clicked => { root.action("diagram.note.text"); } }
-                RibbonButton { icon: "chevron-right"; label: "Arrow"; tip: "Add an arrow"; clicked => { root.action("diagram.note.arrow"); } }
-                RibbonButton { icon: "measure"; label: "Dimension"; tip: "Add a dimension"; clicked => { root.action("diagram.note.dimension"); } }
+                RibbonButton { icon: "text"; label: "Text"; tip: "Text: click where it goes"; active: root.diagram-tool == "text"; clicked => { root.action("diagram.tool.text"); } }
+                RibbonButton { icon: "arrow"; label: "Arrow"; tip: "Arrow: drag to draw"; active: root.diagram-tool == "arrow"; clicked => { root.action("diagram.tool.arrow"); } }
+                RibbonButton { icon: "measure"; label: "Dimension"; tip: "Dimension: drag to draw"; active: root.diagram-tool == "dimension"; clicked => { root.action("diagram.tool.dimension"); } }
             }
             RibbonGroup {
-                title: "Parts";
+                title: "Shapes";
+                RibbonButton { icon: "rect"; label: "Rectangle"; tip: "Rectangle: drag to draw"; active: root.diagram-tool == "rect"; clicked => { root.action("diagram.tool.rect"); } }
+                RibbonButton { icon: "circle"; label: "Ellipse"; tip: "Ellipse: drag to draw"; active: root.diagram-tool == "ellipse"; clicked => { root.action("diagram.tool.ellipse"); } }
+                RibbonButton { icon: "line"; label: "Line"; tip: "Line: drag to draw"; active: root.diagram-tool == "line"; clicked => { root.action("diagram.tool.line"); } }
+            }
+            RibbonGroup {
+                title: "Optics";
                 last: true;
+                RibbonButton { icon: "beam-width"; label: "Beam"; tip: "Beam: drag to draw. Started on the end of another beam, it goes on from it"; active: root.diagram-tool == "beam"; clicked => { root.action("diagram.tool.beam"); } }
                 RibbonButton { icon: "library"; label: "Symbols"; tip: "Show the symbols palette"; clicked => { root.action("diagram.palette"); } }
             }
         }
@@ -703,6 +715,14 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "circle"; label: "Holes"; tip: "Table holes"; active: root.diagram-holes; clicked => { root.action("diagram.toggle.holes"); } }
                 RibbonButton { icon: "chevron-right"; label: "Arrows"; tip: "Beam arrows"; active: root.diagram-arrows; clicked => { root.action("diagram.toggle.arrows"); } }
                 RibbonButton { icon: "frame"; label: "Crop"; tip: "Crop to the parts"; active: root.diagram-crop; clicked => { root.action("diagram.toggle.crop"); } }
+            }
+            RibbonGroup {
+                title: "Beam width";
+                RibbonButton { icon: "beam-width"; label: "Width"; tip: "Draw the beams of the 3D layout as wide as they are, times the ratio"; active: Diagram.beam-wide; clicked => { root.action("diagram.toggle.beam-style"); } }
+                VerticalLayout {
+                    alignment: center;
+                    BeamRatio { width: 230px; id: "ribbon.beam.ratio"; }
+                }
             }
             RibbonGroup {
                 title: "Pages";

@@ -220,7 +220,7 @@ pub fn note(app: &AppState) -> String {
 /// open Beam profile shows. A frozen beam keeps its laser, so this also works when every mirror has
 /// moved away.
 pub fn path_lasers(ui: &AppWindow, app: &AppState) -> Vec<NodeId> {
-    let profile = ui.get_bottom_open() && ui.get_bottom_tab() == crate::bottom_dock::PROFILE;
+    let profile = crate::docks::shown(ui, crate::bottom_dock::PROFILE);
     if let Some(laser) = profile.then(|| crate::profile_panel::picked_laser(app)).flatten() {
         return vec![laser];
     }

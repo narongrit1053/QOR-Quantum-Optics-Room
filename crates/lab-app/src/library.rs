@@ -663,7 +663,7 @@ pub fn drag(ui: &AppWindow, app: &Rc<RefCell<AppState>>, item: DragItem, kind: i
     // The viewport fills the band between the menu bar/ribbon and the status bar (the sidebar
     // floats over its left part), except in Split, where it starts at `viewport_x`.
     let (vx, vy) = (ui.get_viewport_x(), ui.get_viewport_y());
-    let inside = x > ui.get_sidebar_right()
+    let inside = x > vx
         && x < vx + ui.get_viewport_width()
         && y >= vy
         && y < vy + ui.get_viewport_height();

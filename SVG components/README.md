@@ -4,9 +4,12 @@ Schematic symbols for LabSetup's **Export SVG** (top view). The drawings are ori
 artwork in a flat, optics-paper style. They are not copied from ComponentLibrary, Thorlabs
 or any other vendor catalogue or CAD model.
 
-The 32 symbols here are the 29 approved in Phase 1 (two-block iris, CCD camera, blue fibre
+The first 32 symbols are the 29 approved in Phase 1 (two-block iris, CCD camera, blue fibre
 coupler, three-box isolator, simple top-view photodiode, 0.5 roundness) plus three stretching
 cavity drawings: `cavity-open` (the default), `cavity` (spacer body) and `cavity-open-pzt`.
+
+A further 48 **2D-only symbols** (see below) stand for things that have no 3D part, so a diagram
+can be drawn without placing any 3D model.
 
 ## Export modes
 
@@ -66,7 +69,11 @@ the exe. Rebuild LabSetup after changing anything here.
 
 `manifest.json` (version 2), one entry per symbol:
 
-- `id`, `name`, `family`
+- `id`, `name`, `family`; names are unique, because the app looks symbols up by name
+- `group`: palette heading, one of `Optics`, `Sources`, `Fibre`, `Detectors`, `Electronics`,
+  `Experiment`, `Generic`
+- `glass`: `true` on a see-through 2D-only symbol, where the beam stays visible through it.
+  Closed symbols leave it out; their `class="body"` shapes hide the beam
 - `kinds`: LabSetup part kinds it matches (`"lens"`, `"bs"`, ...)
 - `generators`: parametric generator ids it matches (`"cube"`, `"iris"`, ...)
 - `parts`: exact catalog part ids (`"generic:mirror-1in"`), checked first
@@ -86,6 +93,23 @@ The first symbol in the manifest wins a tie. A `mirror` whose `shape` is `concav
 2. Add an entry to `manifest.json`.
 3. Run `cargo test -p lab-app`: the tests check that every entry has a valid file, that
    `bbox` and `size` agree, and that every symbol is reachable from some part.
+
+### 2D-only symbols
+
+Their `kinds`, `generators` and `parts` are empty, so a 3D part never gets one automatically.
+
+- **Origin:** the entrance or exit face for parts where the beam starts or ends (sources,
+  mirrors, SLM, DMD, detectors), the back face for the objective, the middle for parts the beam
+  passes through, and the box centre for electronics.
+- **Cables** join electronics at the middle of a side. `rf-splitter` also has two outputs on its
+  right side at y = -6 and y = 6.
+- **Fibre ends:** `fibre-splitter` at (-26, 0), (26, -9) and (26, 9); `fibre-coil` at (-28, 0) and
+  (28, 0).
+- **`retroreflector` and `delay-stage`:** the origin is the middle of the entrance face; the beam goes in
+  and comes back at equal distances either side of it.
+- **`mirror-d`:** the origin is 3 mm from the sharp edge, so a second beam can pass beside it.
+- **`shutter`** is drawn open. **`chopper`** has its beam through the top slot.
+- A beam dump is the existing `block` symbol.
 
 ### Cavity (stretching symbol)
 

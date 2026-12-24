@@ -313,7 +313,7 @@ fn refresh_inspector(ui: &AppWindow, app: &AppState, models: &UiModels) {
 pub(crate) fn refresh(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels) {
     app.borrow_mut().update_hole_cache();
     refresh_all(ui, &app.borrow(), models);
-    if ui.get_bottom_open() {
+    if crate::bottom_dock::live(ui) {
         crate::parts_panel::refresh(ui, app);
     }
 }
@@ -490,6 +490,9 @@ fn on_choice_selected(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<U
 }
 
 pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, id: &str) {
+    if crate::diagram::edit_command(ui, app, models, id) {
+        return;
+    }
     match id {
         "edit.undo" => undo_redo(ui, app, models, false),
         "edit.redo" => undo_redo(ui, app, models, true),
@@ -798,8 +801,12 @@ pub(crate) fn run_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &R
         id if id.starts_with("open.url:") => crate::catalog_book::open_url(&id["open.url:".len()..]),
         "help.changelog" => crate::update::show_whats_new(ui),
         "view.preflight" => crate::preflight_panel::open(ui, app),
+        "view.panels_reset" => ui.global::<lab_ui::Docks>().invoke_reset(),
         "view.bottom_dock" => {
             ui.set_bottom_open(!ui.get_bottom_open());
+            if ui.get_bottom_open() && ui.get_dock_h() <= 0.0 && !ui.get_focus_mode() {
+                show_toast(ui, &app.borrow(), "The bottom panel has no tabs: drag one to the bottom edge.", false);
+            }
             if ui.get_bottom_open() {
                 crate::parts_panel::refresh(ui, app);
                 crate::bottom_dock::fill(ui, &app.borrow());
@@ -1032,10 +1039,16 @@ fn refuse(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, id: &s
 }
 
 /// Arrow-key nudge rows for the shortcut sheet (they are not palette actions).
-const NUDGE_KEYS: [(&str, &str); 3] = [
+const NUDGE_KEYS: [(&str, &str); 9] = [
     ("Nudge selection one hole", "Arrows"),
     ("Nudge selection 5 mm", "Shift+Arrows"),
     ("Nudge selection 1 mm", "Alt+Arrows"),
+    ("2D Diagram: select all", "Ctrl+A"),
+    ("2D Diagram: select several", "Drag on empty paper"),
+    ("2D Diagram: add to or take from the selection", "Ctrl+Click"),
+    ("2D Diagram: draw or resize with equal sides, or in 45° steps", "Ctrl+Drag"),
+    ("2D Diagram: draw or resize around the centre", "Shift+Drag"),
+    ("2D Diagram: move the page", "Right or middle drag"),
 ];
 
 fn apply_preference(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &UiModels, change: PreferenceChange) {

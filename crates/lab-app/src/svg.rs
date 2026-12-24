@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use lab_catalog::Catalog;
 use lab_core::glam::{DAffine3, DVec2, DVec3};
-use lab_core::model::{DiagramNote, Document, LabelPos, NodeId, NoteKind, PartExport, Shape, SvgExport, SvgTheme};
+use lab_core::model::{BeamStyle, DiagramNote, Document, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, PartExport, Shape, SvgExport, SvgTheme};
 use lab_core::part::{Geometry, Params, PartDef};
 use lab_optics::Trace;
 
+use crate::svg_beams::{Strip, by_hand, gaussian, radius, sides};
 use crate::svg_symbols::{NONE_ID, Symbol, lens_shape, symbol as symbol_by_id, symbol_for};
 
 /// What the SVG shows besides outlines and beams, and the per-part adjustments of the export.
@@ -28,9 +29,12 @@ pub struct SvgOptions {
     pub crop: bool,
     /// Arrowheads on the beams.
     pub arrows: bool,
+    pub beam_style: BeamStyle,
+    /// How many times wider than real [`BeamStyle::Width`] draws the beams.
+    pub beam_ratio: f64,
     pub parts: Vec<PartExport>,
-    /// Preview only: frame this part with a dashed line.
-    pub selected: Option<NodeId>,
+    /// Preview only: frame these parts with a dashed line.
+    pub selected: Vec<NodeId>,
     /// Preview only: keep this page rectangle `[x, y, w, h]`, so the picture does not rescale mid-drag.
     pub page: Option<[f64; 4]>,
     /// Preview only: width / height of the canvas. The page grows around its centre to this
@@ -40,8 +44,8 @@ pub struct SvgOptions {
     pub dim_stale: bool,
     /// Free text, arrows and dimensions drawn on top.
     pub notes: Vec<DiagramNote>,
-    /// Preview only: frame this note.
-    pub selected_note: Option<usize>,
+    /// Preview only: frame these notes. One that is selected alone gets its handles too.
+    pub selected_notes: Vec<usize>,
     /// The diagram page's area `[x, y, w, h]` (mm); `None` fits the drawing.
     pub area: Option<[f64; 4]>,
     /// Print scale 1 : `scale` of the page; 0 prints the drawing at 1 : 1.
@@ -58,13 +62,15 @@ impl Default for SvgOptions {
             theme: SvgTheme::Light,
             crop: true,
             arrows: false,
+            beam_style: BeamStyle::Line,
+            beam_ratio: 10.0,
             parts: Vec::new(),
-            selected: None,
+            selected: Vec::new(),
             page: None,
             aspect: None,
             dim_stale: false,
             notes: Vec::new(),
-            selected_note: None,
+            selected_notes: Vec::new(),
             area: None,
             scale: 0.0,
         }
@@ -82,6 +88,8 @@ impl From<&SvgExport> for SvgOptions {
             theme: e.theme,
             crop: e.crop,
             arrows: e.arrows,
+            beam_style: e.beam_style,
+            beam_ratio: e.beam_ratio,
             parts: e.parts.clone(),
             notes: e.notes.clone(),
             area: page.and_then(|p| p.area),
@@ -194,6 +202,9 @@ fn part_points(def: &PartDef, node: &lab_core::Node) -> Vec<DVec3> {
     let step = all.len().div_ceil(MAX_POINTS).max(1);
     all.into_iter().step_by(step).collect()
 }
+
+/// The usual size (mm) of a page without 3D parts: what an empty one shows, and what sets its text size.
+const OWN_PAGE: DVec2 = DVec2::new(800.0, 400.0);
 
 /// Two mirror ports closer than this on the table (mm) are one stack, like a periscope, not a cavity.
 const MIN_CAVITY_SPREAD: f64 = 20.0;
@@ -415,6 +426,18 @@ pub struct SvgScene {
     stale: Vec<NodeId>,
     /// The parts each beam starts and ends on: a moved part takes its beam ends along.
     beam_parts: Vec<[Option<NodeId>; 2]>,
+    beam_widths: Vec<BeamWidth>,
+}
+
+/// What the width of a calculated beam follows from.
+struct BeamWidth {
+    /// Gaussian q at the start (Re, Im) and λ·M² (mm).
+    q: (f64, f64),
+    lm2: f64,
+    /// Real length, mm: longer than on the page for a beam that climbs.
+    length: f64,
+    /// The beam it goes on from.
+    from: Option<usize>,
 }
 
 /// A drawn part, for hit-testing in the preview. Page coordinates, y down.
@@ -437,6 +460,10 @@ pub struct Rendered {
     pub hits: Vec<PartHit>,
     /// Box (min, max) of each note, in `options.notes` order.
     pub notes: Vec<(DVec2, DVec2)>,
+    /// Box of each note's text, when it shows one.
+    pub note_labels: Vec<Option<(DVec2, DVec2)>>,
+    /// The width ratio at which the widest calculated beam is easy to see; `None` without beams.
+    pub auto_ratio: Option<f64>,
 }
 
 /// A point of a part's outline after its adjustment: mirrored across the part's own axis
@@ -513,16 +540,19 @@ fn overlap(a: (DVec2, DVec2), b: (DVec2, DVec2), pad: f64) -> bool {
 /// side of its part that is clear: first across the beam (page-up side first), then the other
 /// compass directions, then further out, avoiding the parts, the beams and the tags already
 /// placed. When nothing is clear the least crowded spot wins.
-fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f64) -> Vec<DVec2> {
+/// `more`: other boxes to keep clear of. A beam comes with its half width (0 for a line).
+fn place_tags(items: &[(DVec2, &str, &[DVec2])], more: &[(DVec2, DVec2)], beams: &[(DVec2, DVec2, f64)], u: f64) -> Vec<DVec2> {
     const H: f64 = std::f64::consts::FRAC_1_SQRT_2;
     const DIRS: [(f64, f64); 8] = [(0.0, -1.0), (H, -H), (1.0, 0.0), (H, H), (0.0, 1.0), (-H, H), (-1.0, 0.0), (-H, -H)];
-    const RINGS: [f64; 4] = [0.0, 1.2, 2.4, 3.6];
+    // Beside a wide beam a tag goes further out.
+    let wide = beams.iter().map(|b| b.2).fold(0.0, f64::max) / (3.0 * u);
+    let rings: Vec<f64> = [0.0, 1.2, 2.4, 3.6].into_iter().chain([0.5, 1.0, 1.5].map(|k| 3.6 + k * wide).into_iter().filter(|_| wide > 0.0)).collect();
     let font = TAG_FONT * u;
-    let solids: Vec<_> = items.iter().map(|(.., poly)| box_of(poly)).collect();
+    let solids: Vec<_> = items.iter().map(|(.., poly)| box_of(poly)).chain(more.iter().copied()).collect();
     let mut placed: Vec<(DVec2, DVec2)> = Vec::new();
     let size = 100.0 * u;
     let near_solids = Near::of(size, solids.iter().copied());
-    let near_beams = Near::of(size, beams.iter().map(|(a, b)| (a.min(*b), a.max(*b))));
+    let near_beams = Near::of(size, beams.iter().map(|(a, b, half)| (a.min(*b) - DVec2::splat(*half), a.max(*b) + DVec2::splat(*half))));
     let mut near_placed = Near::new(size);
     let mut out = Vec::new();
     for (i, (axis, text, poly)) in items.iter().enumerate() {
@@ -533,7 +563,7 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
         let mut dirs: Vec<DVec2> = DIRS.iter().map(|d| DVec2::new(d.0, d.1)).collect();
         dirs.sort_by(|a, b| b.dot(pref).total_cmp(&a.dot(pref)));
         let mut best: Option<(usize, DVec2)> = None;
-        'search: for ring in RINGS {
+        'search: for &ring in &rings {
             for dir in &dirs {
                 let reach = poly.iter().map(|v| (*v - c).dot(*dir)).fold(0.0, f64::max);
                 let half = dir.x.abs() * size.x / 2.0 + dir.y.abs() * size.y / 2.0;
@@ -541,8 +571,15 @@ fn place_tags(items: &[(DVec2, &str, &[DVec2])], beams: &[(DVec2, DVec2)], u: f6
                 let tag = (at - size / 2.0, at + size / 2.0);
                 // What is further than this from the tag cannot touch it, with any of the gaps below.
                 let around = (tag.0 - DVec2::splat(2.0 * u), tag.1 + DVec2::splat(2.0 * u));
-                let crowd = near_solids.near(around).into_iter().filter(|&j| j != i && overlap(tag, solids[j], 1.5 * u)).count()
-                    + near_beams.near(around).into_iter().filter(|&j| clip_line(beams[j].0, beams[j].1, tag.0 - DVec2::splat(1.6 * u), tag.1 + DVec2::splat(1.6 * u)).is_some()).count()
+                let mut crowd = near_solids.near(around).into_iter().filter(|&j| j != i && overlap(tag, solids[j], 1.5 * u)).count();
+                // Already no better than a place found before.
+                if best.is_some_and(|(n, _)| crowd >= n) {
+                    continue;
+                }
+                crowd += near_beams.near(around).into_iter().filter(|&j| {
+                        let gap = DVec2::splat(1.6 * u + beams[j].2);
+                        clip_line(beams[j].0, beams[j].1, tag.0 - gap, tag.1 + gap).is_some()
+                    }).count()
                     + near_placed.near(around).into_iter().filter(|&j| overlap(tag, placed[j], u)).count();
                 if crowd == 0 {
                     best = Some((0, at));
@@ -580,11 +617,6 @@ fn black_and_white(inner: &str) -> String {
     out + rest
 }
 
-/// Light can be seen in the part: a beam behind its symbol shows through. Other symbols hide it.
-fn is_glass(symbol: &str) -> bool {
-    ["cube-", "lens-", "plate-", "cavity-open"].iter().any(|s| symbol.starts_with(s)) || matches!(symbol, "prism" | "box-cell" | "aperture")
-}
-
 /// The solid shape of a symbol: its bodies without a colour of their own.
 fn silhouette(drawing: &str) -> String {
     let mut out = String::new();
@@ -597,6 +629,26 @@ fn silhouette(drawing: &str) -> String {
         }
         out.push_str(rest);
         out.push('>');
+    }
+    out
+}
+
+/// The words of a symbol, as outlines.
+const WORDS: &str = "<path class=\"solid label\"";
+
+/// The drawing of a symbol that is mirrored across its axis and then turned by `turn` degrees, with
+/// its words mirrored once more about their middle: they read as usual, and are not upside down.
+fn readable(drawing: &str, turn: f64) -> String {
+    let mirror = if turn.to_radians().cos() < -1e-6 { DVec2::new(-1.0, 1.0) } else { DVec2::new(1.0, -1.0) };
+    let mut parts = drawing.split(WORDS);
+    let mut out = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        // "M1 2 L3 4 Q5 6 7 8 Z": pairs of numbers.
+        let d = part.split(" d=\"").nth(1).and_then(|d| d.split('"').next()).unwrap_or("");
+        let numbers: Vec<f64> = d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace()).filter_map(|n| n.parse().ok()).collect();
+        let (lo, hi) = box_of(&numbers.chunks_exact(2).map(|p| DVec2::new(p[0], p[1])).collect::<Vec<_>>());
+        let by = (lo + hi) / 2.0 * (DVec2::ONE - mirror);
+        let _ = write!(out, "{WORDS} transform=\"translate({:.3} {:.3}) scale({} {})\"{part}", by.x, by.y, mirror.x, mirror.y);
     }
     out
 }
@@ -640,6 +692,161 @@ fn beam_look(nm: f64, rank: usize, theme: SvgTheme) -> (String, &'static [f64]) 
         }
         SvgTheme::BlackWhite => ("#000000".into(), DASHES[rank % DASHES.len()]),
     }
+}
+
+/// The text a note shows: a dimension without its own shows its length.
+fn note_text(n: &DiagramNote) -> String {
+    if n.kind == NoteKind::Dimension && n.text.is_empty() {
+        return format!("{:.0} mm", DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2)));
+    }
+    if n.is_symbol() && n.text.is_empty() && symbol_by_id(&n.symbol).is_none() {
+        return if n.symbol.is_empty() { "?".into() } else { n.symbol.clone() };
+    }
+    n.text.clone()
+}
+
+/// The middle of a note's text: in a box, behind an arrow's start, beside a line.
+fn note_label_at(n: &DiagramNote, tag_font: f64) -> DVec2 {
+    let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+    let (d, mid) = ((b - a).normalize_or_zero(), (a + b) / 2.0);
+    match (n.shape, n.kind) {
+        (NoteShape::Symbol, _) => {
+            let (lo, hi) = box_of(&symbol_corners(n));
+            if !labelled_inside(n) { DVec2::new((lo.x + hi.x) / 2.0, hi.y + tag_font * 0.9) } else { (lo + hi) / 2.0 }
+        }
+        (NoteShape::Rect | NoteShape::Ellipse, _) => mid,
+        (NoteShape::None, NoteKind::Text) => a,
+        (NoteShape::None, NoteKind::Arrow) => {
+            // Far enough that a long text does not cover the start of the arrow.
+            let half = tag_size(&n.text, tag_font * n.size) / 2.0;
+            a - d * (d.x.abs() * half.x + d.y.abs() * half.y + tag_font * 0.4)
+        }
+        // Above the line, whichever way it was drawn.
+        _ => {
+            let half = if n.is_beam() { n.d1.max(n.d2).max(n.focus.map_or(0.0, |_| n.focus_d)) / 2.0 } else { 0.0 };
+            mid + if d.x < 0.0 { d.perp() } else { -d.perp() } * (tag_font * 0.8 * n.size + half)
+        }
+    }
+}
+
+/// The text of a symbol goes under it, but into an empty box or circle: it says what the box is.
+/// So does the one of a symbol that does not exist.
+fn labelled_inside(n: &DiagramNote) -> bool {
+    n.is_symbol() && (matches!(n.symbol.as_str(), "blank-box" | "circle-node") || symbol_by_id(&n.symbol).is_none())
+}
+
+/// Text height of a note. The size of a symbol is its scale, not its text's.
+fn note_font(n: &DiagramNote, tag_font: f64) -> f64 {
+    if !n.is_symbol() {
+        return tag_font * n.size;
+    }
+    if !labelled_inside(n) {
+        return tag_font;
+    }
+    // Small enough for the box where the text is, which stays level however the box is turned.
+    let corners = symbol_corners(n);
+    let mid = (corners[0] + corners[2]) / 2.0;
+    let inner = |dir: DVec2| clip_convex(mid - dir * 1e4, mid + dir * 1e4, &corners).map_or(0.0, |(a, b)| (b - a) * 2e4);
+    let letters = tag_size(&note_text(n), 1.0).x.max(1e-9);
+    tag_font.min(0.88 * inner(DVec2::X) / letters).min(0.7 * inner(DVec2::Y)).max(tag_font * 0.35)
+}
+
+/// The corners of a free symbol's box on the page.
+fn symbol_corners(n: &DiagramNote) -> [DVec2; 4] {
+    let [x0, y0, x1, y1] = symbol_by_id(&n.symbol).map_or([-20.0, -12.0, 20.0, 12.0], |s| s.bbox);
+    let (turn, mirror) = (DVec2::from_angle(n.rotation.to_radians()), if n.flip { -1.0 } else { 1.0 });
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| DVec2::new(n.x, n.y) + turn.rotate(DVec2::new(x, y * mirror) * n.size))
+}
+
+/// A beam drawn by hand as a strip, joined to nothing.
+fn hand_strip(n: &DiagramNote) -> Strip {
+    let wide = |d: f64| if d.is_finite() { d.clamp(0.0, 1e4) / 2.0 } else { 0.0 };
+    let focus = n.focus.filter(|f| f.is_finite()).map(|f| (f, wide(n.focus_d)));
+    Strip { a: DVec2::new(n.x, n.y), b: DVec2::new(n.x2, n.y2), half: by_hand(wide(n.d1), wide(n.d2), focus), from: None }
+}
+
+/// One closed line around both sides of a strip.
+fn around([left, right]: &[Vec<DVec2>; 2]) -> Vec<DVec2> {
+    left.iter().chain(right.iter().rev()).copied().collect()
+}
+
+/// The area a free symbol or a beam drawn by hand covers; `None` for other notes.
+pub fn note_area(n: &DiagramNote) -> Option<Vec<DVec2>> {
+    match n.shape {
+        NoteShape::Symbol => Some(symbol_corners(n).to_vec()),
+        NoteShape::Beam => Some(around(&sides(&[hand_strip(n)])[0])),
+        _ => None,
+    }
+}
+
+/// The points a selected note is changed by: where, and whether each moves `x2` (not `x`) and
+/// `y2` (not `y`).
+pub fn note_handles(n: &DiagramNote) -> Vec<(DVec2, bool, bool)> {
+    let ends: &[(bool, bool)] = match n {
+        _ if n.is_text() || n.is_symbol() => &[],
+        _ if n.is_box() => &[(false, false), (true, false), (true, true), (false, true)],
+        _ => &[(false, false), (true, true)],
+    };
+    ends.iter().map(|&(x2, y2)| (DVec2::new(if x2 { n.x2 } else { n.x }, if y2 { n.y2 } else { n.y }), x2, y2)).collect()
+}
+
+/// "#rrggbb", and nothing else: the colour comes from the project file and goes into the drawing.
+pub fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// One note or shape as SVG.
+fn draw_note(n: &DiagramNote, tag_font: f64, u: f64, pal: &Palette, theme: SvgTheme) -> String {
+    let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
+    let color = if theme != SvgTheme::BlackWhite && is_hex_color(&n.color) { n.color.as_str() } else { pal.ink };
+    let d = (b - a).normalize_or_zero();
+    let thick = 0.8 * u * n.width;
+    let line = |p: DVec2, q: DVec2| format!("<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>", p.x, p.y, q.x, q.y);
+    // The ticks and the head stay whole lines when the rest is dashed.
+    let dash = if n.dash { format!(" stroke-dasharray=\"{:.1} {:.1}\"", 4.0 * u * n.width.sqrt(), 3.0 * u * n.width.sqrt()) } else { String::new() };
+    let fill = match n.fill {
+        NoteFill::None => "fill=\"none\"".to_string(),
+        NoteFill::Light => format!("fill=\"{color}\" fill-opacity=\"0.15\""),
+        NoteFill::Solid => format!("fill=\"{color}\""),
+    };
+    let (lo, size) = (a.min(b), (a - b).abs());
+    let drawing = match (n.shape, n.kind) {
+        (NoteShape::Rect, _) => format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" {fill}{dash}/>", lo.x, lo.y, size.x, size.y),
+        (NoteShape::Ellipse, _) => format!("<ellipse cx=\"{:.1}\" cy=\"{:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" {fill}{dash}/>", lo.x + size.x / 2.0, lo.y + size.y / 2.0, size.x / 2.0, size.y / 2.0),
+        (NoteShape::Line, _) => format!("<g{dash}>{}</g>", line(a, b)),
+        // A symbol and a beam are drawn with those of the 3D parts: here is only their text.
+        (NoteShape::None, NoteKind::Text) | (NoteShape::Symbol | NoteShape::Beam, _) => String::new(),
+        (NoteShape::None, NoteKind::Arrow) => {
+            let grow = n.width.max(1.0).sqrt();
+            let (back, wing) = (b - d * 4.0 * u * grow, d.perp() * 2.0 * u * grow);
+            let (p, q) = (back + wing, back - wing);
+            format!("<g{dash}>{}</g><path d=\"M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z\" fill=\"{color}\" stroke=\"none\"/>", line(a, back), b.x, b.y, p.x, p.y, q.x, q.y)
+        }
+        (NoteShape::None, NoteKind::Dimension) => {
+            let tick = d.perp() * 3.0 * u;
+            format!("<g{dash}>{}</g>{}{}", line(a, b), line(a - tick, a + tick), line(b - tick, b + tick))
+        }
+    };
+    let text = note_text(n);
+    let label = if text.is_empty() {
+        String::new()
+    } else {
+        let (at, font) = (note_label_at(n, tag_font), note_font(n, tag_font));
+        // On a solid box the text needs the other end of the grey scale.
+        let on_fill = n.is_box() && n.fill == NoteFill::Solid;
+        let ink = if on_fill { contrast(color) } else { color };
+        format!("<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{font:.1}\" fill=\"{ink}\" stroke=\"none\">{}</text>", at.x, at.y + font * 0.35, escape(&text))
+    };
+    if drawing.is_empty() && label.is_empty() {
+        return String::new();
+    }
+    format!("<g stroke=\"{color}\" stroke-width=\"{thick:.2}\">{drawing}{label}</g>")
+}
+
+/// Black or white, whichever reads better on `color` ("#rrggbb").
+fn contrast(color: &str) -> &'static str {
+    let part = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0) as f64;
+    if 0.299 * part(1) + 0.587 * part(3) + 0.114 * part(5) > 150.0 { "#111111" } else { "#ffffff" }
 }
 
 impl SvgScene {
@@ -854,6 +1061,16 @@ impl SvgScene {
                 [from.or(Some(s.source)), s.hit.as_ref().map(|h| h.0).or(s.blocked)]
             })
             .collect();
+        // Unlike `beam_parts`, the parent is of the same laser: a beam goes on exactly where it ended.
+        let mut ended: HashMap<(NodeId, [u64; 3]), usize> = HashMap::new();
+        let place = |p: DVec3| p.to_array().map(f64::to_bits);
+        let mut beam_widths = Vec::with_capacity(trace.segments.len());
+        for (i, s) in trace.segments.iter().enumerate() {
+            beam_widths.push(BeamWidth { q: s.q_start, lm2: s.lm2, length: s.start.distance(s.end), from: ended.get(&(s.source, place(s.start))).copied() });
+            if s.hit.is_some() {
+                ended.insert((s.source, place(s.end)), i);
+            }
+        }
         // A stack (base, post, mount, optic) follows its optic: linked by node parents, else by a
         // group, else by name ("M1 · mount" holds "M1").
         let mut groups = HashMap::new();
@@ -879,7 +1096,7 @@ impl SvgScene {
                 .or_else(|| of_name.get(owner?))
                 .copied();
         }
-        Self { name: doc.name.clone(), catalog: None, outlines, holes, hole_r, parts, index, beams, beam_lasers: trace.segments.iter().map(|s| s.source).collect(), stale: Vec::new(), beam_parts }
+        Self { name: doc.name.clone(), catalog: None, outlines, holes, hole_r, parts, index, beams, beam_lasers: trace.segments.iter().map(|s| s.source).collect(), stale: Vec::new(), beam_parts, beam_widths }
     }
 
     /// Marks the beams of these lasers as out of date: [`SvgOptions::dim_stale`] draws them faint.
@@ -927,6 +1144,12 @@ impl SvgScene {
     /// The tag a part gets (`M1`, `PBS`, ...), empty for parts that are not on the optical path.
     pub fn part_tag(&self, id: NodeId) -> Option<&str> {
         self.part(id).map(|p| p.tag.as_str())
+    }
+
+    /// The point a part turns about in the drawing, and the direction (radians) of the axis it is
+    /// mirrored across, both without its adjustment.
+    pub fn part_pivot(&self, id: NodeId, symbols: bool) -> Option<(DVec2, f64)> {
+        self.part(id).map(|p| (if symbols && p.symbol.is_some() { p.origin } else { p.pivot }, p.angle))
     }
 
     /// Where the part's symbol is anchored, ignoring its adjustment: its optical port (page mm).
@@ -1016,7 +1239,11 @@ impl SvgScene {
         // thousands of mm) must not set the page size, so it is clipped to this box plus a margin.
         let crop = options.crop && shown.iter().any(|(p, ..)| p.optical);
         let bounds = |pts: &mut dyn Iterator<Item = DVec2>| pts.fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)));
-        let outline_pts = self.outlines.iter().flatten().copied().filter(|_| !crop);
+        // A page of its own: no optics of the 3D layout, only what was drawn here (or nothing yet).
+        // The table is not part of that drawing.
+        let own_page = options.crop && !crop && self.beams.is_empty() && (!options.notes.is_empty() || (self.outlines.is_empty() && shown.is_empty()));
+        let outlines: &[Vec<DVec2>] = if own_page { &[] } else { &self.outlines };
+        let outline_pts = outlines.iter().flatten().copied().filter(|_| !crop);
         let drawn = outline_pts.chain(shown.iter().filter(|(p, ..)| p.optical || !crop).flat_map(|(_, _, poly)| poly.iter().copied()));
         // Beams follow the parts they start and end on.
         let shift = |id: Option<NodeId>| id.and_then(|id| adjusted.get(&id)).map_or(DVec2::ZERO, |a| DVec2::new(a.dx, a.dy));
@@ -1034,23 +1261,71 @@ impl SvgScene {
                 (min, max) = (DVec2::splat(-500.0), DVec2::splat(500.0));
             }
         }
-        let extent = (max - min).max_element().max(1.0);
+        if own_page {
+            // Text without its size, which depends on the size of the drawing.
+            let area = |n: &DiagramNote| note_area(n).unwrap_or_else(|| if n.is_text() { vec![DVec2::new(n.x, n.y)] } else { vec![DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2)] });
+            (min, max) = bounds(&mut drawn.clone().chain(options.notes.iter().flat_map(area)));
+            // On screen there is always room to draw, and the page does not jump with every new object.
+            if options.aspect.is_some() || min.x > max.x {
+                (min, max) = (min.min(-OWN_PAGE / 2.0), max.max(OWN_PAGE / 2.0));
+            }
+        }
+        let extent = (max - min).max_element().max(if own_page { OWN_PAGE.x } else { 1.0 });
         let margin = extent * options.margin_pct.clamp(0.0, 40.0) / 100.0;
         let (clip_lo, clip_hi) = (min - DVec2::splat(margin), max + DVec2::splat(margin));
-        // (start, end, wavelength nm, faint)
-        let beam: Vec<(DVec2, DVec2, f64, bool)> = moved
+        // (start, end, wavelength nm, faint), and the number of each beam in `self.beams`.
+        let (beam, beam_of): (Vec<(DVec2, DVec2, f64, bool)>, Vec<usize>) = moved
             .iter()
             .zip(&self.beam_lasers)
-            .filter_map(|(&(a, b, nm, open), laser)| {
+            .enumerate()
+            .filter_map(|(i, (&(a, b, nm, open), laser))| {
                 let (a, b) = if open { clip_line(a, b, clip_lo, clip_hi)? } else { (a, b) };
-                Some((a, b, nm, faint(laser)))
+                Some(((a, b, nm, faint(laser)), i))
             })
-            .collect();
+            .unzip();
         // `u` is 1 up to a 1.2 m layout and grows with it: tags, lines and arrows keep a fixed
         // real size (mm) on small layouts and stay legible on big ones.
         let u = (extent / 1200.0).max(1.0);
         let tag_font = TAG_FONT * u;
         let (font, stroke) = (extent / 70.0, extent / 900.0);
+
+        // Beams as wide as they are. What is left of a beam after the clipping, as real mm from its start.
+        let span = |k: usize| {
+            let (i, whole) = (beam_of[k], moved[beam_of[k]]);
+            let (page, real) = (whole.0.distance(whole.1).max(1e-9), self.beam_widths[i].length);
+            (whole.0.distance(beam[k].0) / page * real, whole.0.distance(beam[k].1) / page * real)
+        };
+        let widest = (0..beam.len())
+            .flat_map(|k| {
+                let (w, (z0, z1)) = (&self.beam_widths[beam_of[k]], span(k));
+                [z0, z1].map(|z| 2.0 * radius(w.q, w.lm2, z))
+            })
+            .filter(|w| w.is_finite())
+            .fold(0.0, f64::max);
+        let auto_ratio = (widest > 0.0).then(|| nice_length(extent * 0.03 / widest).clamp(1.0, 200.0));
+        let ratio = if options.beam_ratio.is_finite() { options.beam_ratio.clamp(1.0, 200.0) } else { 10.0 };
+        // Never thinner than a beam drawn as a line.
+        let least = |half: Vec<(f64, f64)>| half.into_iter().map(|(t, h)| (t, h.max(0.8 * u))).collect::<Vec<_>>();
+        let strips: Vec<Strip> = if options.beam_style == BeamStyle::Width {
+            let place: HashMap<usize, usize> = beam_of.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+            (0..beam.len())
+                .map(|k| {
+                    let (w, (z0, z1)) = (&self.beam_widths[beam_of[k]], span(k));
+                    let half = gaussian(w.q, w.lm2, z0, z1).into_iter().map(|(t, r)| (t, r * ratio)).collect();
+                    Strip { a: beam[k].0, b: beam[k].1, half: least(half), from: w.from.and_then(|i| place.get(&i).copied()) }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let strip_sides = sides(&strips);
+        // Beams drawn by hand: one that starts where another ends goes on from it.
+        let by_hand: Vec<usize> = (0..options.notes.len()).filter(|&i| options.notes[i].is_beam()).collect();
+        let mut hand: Vec<Strip> = by_hand.iter().map(|&i| hand_strip(&options.notes[i])).map(|s| Strip { half: least(s.half), ..s }).collect();
+        for i in 0..hand.len() {
+            hand[i].from = (0..hand.len()).find(|&j| j != i && hand[j].b.distance(hand[i].a) < 1e-3);
+        }
+        let hand_sides = sides(&hand);
 
         // Tags: the part's own label text or its automatic tag, placed automatically or on the
         // side the user chose, then moved by the part's manual offset.
@@ -1061,10 +1336,13 @@ impl SvgScene {
             Vec::new()
         };
         let items: Vec<(DVec2, &str, &[DVec2])> = tagged.iter().map(|(p, _, poly, text)| (DVec2::from_angle(p.angle), text.as_str(), *poly)).collect();
-        let segments: Vec<(DVec2, DVec2)> = beam.iter().map(|b| (b.0, b.1)).collect();
+        let pieces = |s: &Strip| s.half.windows(2).map(|p| (s.a.lerp(s.b, p[0].0), s.a.lerp(s.b, p[1].0), p[0].1.max(p[1].1))).collect::<Vec<_>>();
+        let lines = beam.iter().filter(|_| strips.is_empty()).map(|b| (b.0, b.1, 0.0));
+        let segments: Vec<(DVec2, DVec2, f64)> = lines.chain(strips.iter().chain(&hand).flat_map(pieces)).collect();
+        let free_symbols: Vec<(DVec2, DVec2)> = options.notes.iter().filter(|n| n.is_symbol()).map(|n| box_of(&symbol_corners(n))).collect();
         let tags: Vec<(NodeId, &str, DVec2)> = tagged
             .iter()
-            .zip(place_tags(&items, &segments, u))
+            .zip(place_tags(&items, &free_symbols, &segments, u))
             .map(|((p, a, poly, text), auto)| {
                 let (lo, hi) = box_of(poly);
                 let (mid, half) = ((lo + hi) / 2.0, tag_size(text, tag_font) / 2.0 + DVec2::splat(2.0 * u));
@@ -1086,35 +1364,57 @@ impl SvgScene {
             let (lo, hi) = tag_box(text, *at);
             (min, max) = (min.min(lo), max.max(hi));
         }
-        // Notes: a text's box, or the box around an arrow's or a dimension's ends and its text.
-        let note_text = |n: &DiagramNote| match n.kind {
-            NoteKind::Dimension if n.text.is_empty() => format!("{:.0} mm", DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2))),
-            _ => n.text.clone(),
-        };
-        let note_boxes: Vec<(DVec2, DVec2)> = options
+        // Wide beams reach further than their middle. Of one that ends in free space, what is
+        // beside the drawing does not make the page larger.
+        let (inner_lo, inner_hi) = (clip_lo + DVec2::splat(margin), clip_hi - DVec2::splat(margin));
+        for (s, i) in strips.iter().zip(&beam_of) {
+            let n = (s.b - s.a).normalize_or_zero().perp().abs();
+            for (t, h) in &s.half {
+                let at = s.a.lerp(s.b, *t);
+                if !moved[*i].3 || (at.cmpge(inner_lo).all() && at.cmple(inner_hi).all()) {
+                    (min, max) = (min.min(at - n * *h), max.max(at + n * *h));
+                }
+            }
+        }
+        // Notes: the box of each one's text, and the box around it all.
+        let note_labels: Vec<Option<(DVec2, DVec2)>> = options
             .notes
             .iter()
             .map(|n| {
+                let text = note_text(n);
+                let half = tag_size(&text, note_font(n, tag_font)) / 2.0;
+                let at = note_label_at(n, tag_font);
+                (!text.is_empty()).then_some((at - half, at + half))
+            })
+            .collect();
+        let note_boxes: Vec<(DVec2, DVec2)> = options
+            .notes
+            .iter()
+            .zip(&note_labels)
+            .map(|(n, label)| {
                 let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
-                match n.kind {
-                    NoteKind::Text => tag_box(&n.text, a),
-                    NoteKind::Arrow | NoteKind::Dimension => {
-                        let pad = DVec2::splat(tag_font);
-                        let (lo, hi) = (a.min(b) - pad, a.max(b) + pad);
-                        let label = if n.kind == NoteKind::Arrow { tag_box(&n.text, a - (b - a).normalize_or_zero() * tag_font) } else { tag_box(&note_text(n), (a + b) / 2.0) };
-                        (lo.min(label.0), hi.max(label.1))
-                    }
-                }
+                let b = if n.is_text() { a } else { b };
+                let pad = DVec2::splat(if n.is_box() || n.is_text() { u * n.width } else { tag_font * 0.5 });
+                let (lo, hi) = match note_area(n).filter(|area| !area.is_empty()) {
+                    Some(area) => box_of(&area),
+                    None => (a.min(b) - pad, a.max(b) + pad),
+                };
+                label.map_or((lo, hi), |l| (lo.min(l.0), hi.max(l.1)))
             })
             .collect();
         for (lo, hi) in &note_boxes {
             (min, max) = (min.min(*lo), max.max(*hi));
         }
 
-        let legend: BTreeMap<u64, f64> = beam.iter().map(|b| (b.2.round() as u64, b.2)).collect();
+        let nm_by_hand = by_hand.iter().map(|&i| options.notes[i].wavelength);
+        let legend: BTreeMap<u64, f64> = beam.iter().map(|b| b.2).chain(nm_by_hand).map(|nm| (nm.round() as u64, nm)).collect();
         let look = |nm: f64| beam_look(nm, legend.keys().position(|k| *k == nm.round() as u64).unwrap_or(0), options.theme);
         let dash = |d: &[f64]| if d.is_empty() { String::new() } else { format!(" stroke-dasharray=\"{}\"", d.iter().map(|v| format!("{:.1}", v * u)).collect::<Vec<_>>().join(" ")) };
-        let header = font * (3.5 + legend.len() as f64 * 1.6);
+        // So nobody takes the drawing for true to scale.
+        let width_note = (!strips.is_empty() && ratio != 1.0).then(|| format!("Beam width ×{}", (ratio * 100.0).round() / 100.0));
+        // While drawing without 3D parts, room for a first wavelength is there from the start.
+        let rows = (legend.len() + usize::from(width_note.is_some())).max(usize::from(own_page && options.aspect.is_some()));
+        let header = font * (3.5 + rows as f64 * 1.6);
         let footer = font * 4.0;
         let (x0, y0) = (min.x - margin, min.y - margin - header);
         let (w, h) = (max.x - min.x + 2.0 * margin, max.y - min.y + 2.0 * margin + header + footer);
@@ -1127,7 +1427,7 @@ impl SvgScene {
         // so the table's edges do not split it into empty bands.
         let [fx, fy, fw, fh] = fit;
         let corners = [DVec2::new(fx, fy), DVec2::new(fx + fw, fy), DVec2::new(fx + fw, fy + fh), DVec2::new(fx, fy + fh)];
-        let on_table = options.aspect.is_some() && self.outlines.iter().any(|o| inside_convex(&corners, o));
+        let on_table = options.aspect.is_some() && outlines.iter().any(|o| inside_convex(&corners, o));
         let print = if options.scale > 0.0 { options.scale } else { 1.0 };
 
         let mut svg = String::new();
@@ -1163,6 +1463,13 @@ impl SvgScene {
                 }
             }
         }
+        for n in options.notes.iter().filter(|n| n.is_symbol()) {
+            if let Some(sym) = symbol_by_id(&n.symbol).filter(|s| !used.iter().any(|(u, ..)| *u == s.id)) {
+                used.push((sym.id.clone(), sym, None));
+            }
+        }
+        // The drawings with words, which a mirrored symbol does not mirror.
+        let mut worded: HashMap<String, String> = HashMap::new();
         if !used.is_empty() {
             let _ = writeln!(svg, "<defs>");
             for (id, sym, length) in &used {
@@ -1171,19 +1478,22 @@ impl SvgScene {
                     None => sym.inner.to_string(),
                 };
                 let inner = if options.theme == SvgTheme::BlackWhite { black_and_white(&drawing) } else { drawing.clone() };
-                if !is_glass(&sym.id) {
+                if !sym.glass {
                     let _ = writeln!(svg, "<g id=\"back-{id}\" stroke=\"none\">{}</g>", silhouette(&drawing));
                 }
                 let _ = writeln!(svg, "<g id=\"sym-{id}\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inner}</g>");
+                if inner.contains(WORDS) {
+                    worded.insert(id.clone(), inner);
+                }
             }
             let _ = writeln!(svg, "</defs>");
         }
         let _ = writeln!(svg, "<g id=\"platforms\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.2}\">", pal.platform_fill, pal.platform_stroke, stroke * 2.0);
-        for o in self.outlines.iter().filter(|_| !on_table) {
+        for o in outlines.iter().filter(|_| !on_table) {
             let _ = writeln!(svg, "<path d=\"{}\"/>", poly(o));
         }
         let _ = writeln!(svg, "</g>");
-        if options.holes && !self.holes.is_empty() {
+        if options.holes && !own_page && !self.holes.is_empty() {
             let hole_r = self.hole_r;
             let mut d = String::new();
             let (lo, hi) = if preview { (DVec2::new(x0, y0), DVec2::new(x0 + w, y0 + h)) } else { (clip_lo, clip_hi) };
@@ -1201,18 +1511,70 @@ impl SvgScene {
             }
             g + "</g>\n"
         };
+        // Symbol colours are see-through: a housing gets the page behind it, not the beam.
+        let page_at = |at: DVec2| if outlines.iter().any(|o| point_in_convex(at, o)) { pal.platform_fill } else { pal.bg };
+        let use_symbol = |id: &str, sym: &Symbol, at: DVec2, turn: f64, s: f64, flip: bool| {
+            let sy = if flip { -s } else { s };
+            let place = format!("transform=\"translate({:.2} {:.2}) rotate({turn:.2}) scale({s:.4} {sy:.4})\"", at.x, at.y);
+            let back = if sym.glass { String::new() } else { format!("<use href=\"#back-{id}\" {place} fill=\"{}\"/>\n", page_at(at)) };
+            let thick = 0.8 * u / s;
+            match worded.get(id).filter(|_| flip) {
+                Some(inner) => format!("{back}<g {place} fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"{thick:.3}\">{}</g>\n", readable(inner, turn)),
+                None => format!("{back}<use href=\"#sym-{id}\" {place} stroke-width=\"{thick:.3}\"/>\n"),
+            }
+        };
+        let free_symbol = |n: &DiagramNote| match symbol_by_id(&n.symbol) {
+            Some(sym) => use_symbol(&sym.id, sym, DVec2::new(n.x, n.y), n.rotation, n.size.max(1e-3), n.flip),
+            // From a newer version, or a file of someone else.
+            None => format!("<path class=\"unknown\" d=\"{}\" fill=\"{}\" stroke=\"currentColor\" stroke-width=\"{:.2}\"/>\n", poly(&symbol_corners(n)), page_at(DVec2::new(n.x, n.y)), 0.8 * u),
+        };
+        let wide_beam = |edges: &[Vec<DVec2>; 2], nm: f64, faint: &str| {
+            let (colour, pattern) = look(nm);
+            let path = |pts: &mut dyn Iterator<Item = &DVec2>| pts.enumerate().map(|(i, p)| format!("{}{:.2} {:.2}", if i == 0 { "M" } else { "L" }, p.x, p.y)).collect::<Vec<_>>().join(" ");
+            let tint = if options.theme == SvgTheme::BlackWhite { 0.08 } else { 0.28 };
+            format!(
+                "<g{faint}><path d=\"{}Z\" fill=\"{colour}\" fill-opacity=\"{tint}\" stroke=\"none\"/><path d=\"{} {}\" stroke=\"{colour}\" stroke-width=\"{:.2}\"{}/></g>\n",
+                path(&mut around(edges).iter()), path(&mut edges[0].iter()), path(&mut edges[1].iter()), 0.6 * u, dash(pattern)
+            )
+        };
+        let hand_beam = |i: usize| by_hand.iter().position(|&n| n == i).filter(|&k| !hand_sides[k][0].is_empty()).map_or(String::new(), |k| wide_beam(&hand_sides[k], options.notes[i].wavelength, ""));
+        let note_group = |id: &str, behind: bool| {
+            let mut g = String::new();
+            for (i, n) in options.notes.iter().enumerate().filter(|(_, n)| n.behind == behind) {
+                if behind && n.is_symbol() {
+                    let _ = writeln!(g, "<g color=\"{}\">{}</g>", pal.symbol, free_symbol(n));
+                } else if behind && n.is_beam() {
+                    let _ = writeln!(g, "<g fill=\"none\" stroke-linecap=\"round\">{}</g>", hand_beam(i));
+                }
+                let note = draw_note(n, tag_font, u, &pal, options.theme);
+                if !note.is_empty() {
+                    let _ = writeln!(g, "{note}");
+                }
+            }
+            if g.is_empty() { g } else { format!("<g id=\"{id}\" text-anchor=\"middle\">\n{g}</g>\n") }
+        };
+        svg += &note_group("notes-behind", true);
         // Beams pass behind the parts, but over what lies lower than they do.
         svg += &part_group("low-parts", true);
         let _ = writeln!(svg, "<g id=\"beams\" fill=\"none\" stroke-width=\"{:.2}\" stroke-linecap=\"round\">", 1.6 * u);
-        for (a, b, nm, faint) in &beam {
+        for (k, (a, b, nm, faint)) in beam.iter().enumerate() {
             let (colour, pattern) = look(*nm);
             let faint = if *faint { " opacity=\"0.35\"" } else { "" };
+            // A beam straight up or down has no length on the page: it stays a dot.
+            if let Some(edges) = strip_sides.get(k).filter(|e| !e[0].is_empty()) {
+                svg += &wide_beam(edges, *nm, faint);
+                continue;
+            }
             let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{colour}\"{}{faint}/>", a.x, a.y, b.x, b.y, dash(pattern));
+        }
+        for &i in by_hand.iter().filter(|&&i| !options.notes[i].behind) {
+            svg += &hand_beam(i);
         }
         let _ = writeln!(svg, "</g>");
         if options.arrows {
             let _ = writeln!(svg, "<g id=\"arrows\" stroke=\"none\">");
-            for (a, b, nm, _) in beam.iter().filter(|b| b.0.distance(b.1) > 15.0 * u) {
+            let drawn = by_hand.iter().zip(&hand).map(|(&i, s)| (s.a, s.b, options.notes[i].wavelength, false));
+            for (a, b, nm, _) in &beam.iter().copied().chain(drawn).filter(|b| b.0.distance(b.1) > 15.0 * u).collect::<Vec<_>>() {
                 let (mid, d) = ((*a + *b) / 2.0, (*b - *a).normalize());
                 let (tip, back, wing) = (mid + d * 3.0 * u, mid - d * 3.0 * u, d.perp() * 2.4 * u);
                 let _ = writeln!(svg, "<path d=\"{}\" fill=\"{}\"/>", poly(&[tip, back + wing, back - wing]), look(*nm).0);
@@ -1220,21 +1582,14 @@ impl SvgScene {
             let _ = writeln!(svg, "</g>");
         }
         svg += &part_group("parts", false);
-        if !used.is_empty() {
+        if !used.is_empty() || options.notes.iter().any(|n| n.is_symbol()) {
             let _ = writeln!(svg, "<g id=\"symbols\" color=\"{}\">", pal.symbol);
             for (p, a, _) in &shown {
                 let Some(sym) = using(p) else { continue };
-                let s = a.scale;
-                let sy = if a.flip { -s } else { s };
-                let id = def_id(p, sym);
-                let place = format!("transform=\"translate({:.2} {:.2}) rotate({:.2}) scale({s:.4} {sy:.4})\"", p.origin.x + a.dx, p.origin.y + a.dy, p.angle.to_degrees() + a.rotation);
-                // Symbol colours are see-through: a housing gets the page behind it, not the beam.
-                if !is_glass(&sym.id) {
-                    let at = p.origin + DVec2::new(a.dx, a.dy);
-                    let page = if self.outlines.iter().any(|o| point_in_convex(at, o)) { pal.platform_fill } else { pal.bg };
-                    let _ = writeln!(svg, "<use href=\"#back-{id}\" {place} fill=\"{page}\"/>");
-                }
-                let _ = writeln!(svg, "<use href=\"#sym-{id}\" {place} stroke-width=\"{:.3}\"/>", 0.8 * u / s);
+                svg += &use_symbol(&def_id(p, sym), sym, p.origin + DVec2::new(a.dx, a.dy), p.angle.to_degrees() + a.rotation, a.scale, a.flip);
+            }
+            for n in options.notes.iter().filter(|n| n.is_symbol() && !n.behind) {
+                svg += &free_symbol(n);
             }
             let _ = writeln!(svg, "</g>");
         }
@@ -1251,31 +1606,7 @@ impl SvgScene {
             }
             let _ = writeln!(svg, "</g>");
         }
-        if !options.notes.is_empty() {
-            let _ = writeln!(svg, "<g id=\"notes\" font-size=\"{tag_font:.1}\" fill=\"{ink}\" stroke=\"{ink}\" stroke-width=\"{:.2}\" text-anchor=\"middle\">", 0.8 * u, ink = pal.ink);
-            for n in &options.notes {
-                let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
-                let text = |at: DVec2, s: &str| format!("<text x=\"{:.1}\" y=\"{:.1}\" stroke=\"none\">{}</text>", at.x, at.y + tag_font * 0.35, escape(s));
-                let line = |p: DVec2, q: DVec2| format!("<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>", p.x, p.y, q.x, q.y);
-                let d = (b - a).normalize_or_zero();
-                let item = match n.kind {
-                    NoteKind::Text => text(a, &n.text),
-                    NoteKind::Arrow => {
-                        let (back, wing) = (b - d * 4.0 * u, d.perp() * 2.0 * u);
-                        let head = format!("<path d=\"{}\" stroke=\"none\"/>", poly(&[b, back + wing, back - wing]));
-                        let label = if n.text.is_empty() { String::new() } else { text(a - d * tag_font, &n.text) };
-                        line(a, back) + &head + &label
-                    }
-                    NoteKind::Dimension => {
-                        let tick = d.perp() * 3.0 * u;
-                        let mid = (a + b) / 2.0 + d.perp() * -tag_font * 0.8;
-                        line(a, b) + &line(a - tick, a + tick) + &line(b - tick, b + tick) + &text(mid, &note_text(n))
-                    }
-                };
-                let _ = writeln!(svg, "<g>{item}</g>");
-            }
-            let _ = writeln!(svg, "</g>");
-        }
+        svg += &note_group("notes", false);
         // Title and legend above the drawing; scale bar below it.
         let _ = writeln!(svg, "<g id=\"legend\" font-size=\"{font:.1}\" fill=\"{}\">", pal.ink);
         let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" font-weight=\"bold\">{}</text>", min.x, top + font * 2.0, font * 1.4, escape(&self.name));
@@ -1284,6 +1615,10 @@ impl SvgScene {
             let (colour, pattern) = look(*nm);
             let _ = writeln!(svg, "<line x1=\"{:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" stroke=\"{colour}\" stroke-width=\"{:.2}\"{}/>", min.x, min.x + font * 3.0, stroke * 5.0, dash(pattern));
             let _ = writeln!(svg, "<text x=\"{:.1}\" y=\"{:.1}\">{nm:.0} nm</text>", min.x + font * 4.0, y + font * 0.35);
+        }
+        if let Some(note) = width_note {
+            let y = top + font * (3.8 + 1.6 * legend.len() as f64);
+            let _ = writeln!(svg, "<text id=\"beam-width\" x=\"{:.1}\" y=\"{:.1}\">{note}</text>", min.x, y + font * 0.35);
         }
         let _ = writeln!(svg, "</g>");
         let bar = nice_length((max.x - min.x).max(extent * 0.2) * 0.25);
@@ -1304,19 +1639,28 @@ impl SvgScene {
         }
         // What is not drawn cannot be clicked or framed. An optic can, by its label, also under its mount.
         let clickable = || shown.iter().zip(&drawn_parts).filter(|((p, ..), drawn)| **drawn || p.optical).map(|(part, _)| part);
-        // Preview only: frame the selected part.
-        if let Some((_, _, shape)) = options.selected.and_then(|id| clickable().find(|(p, ..)| p.id == id)) {
-            let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(shape), stroke * 3.0, font * 0.5, font * 0.4);
+        // Preview only: frame the selected parts.
+        let frames: String = if options.selected.is_empty() { String::new() } else { clickable().filter(|(p, ..)| options.selected.contains(&p.id)).map(|(_, _, shape)| poly(shape)).collect() };
+        if !frames.is_empty() {
+            let _ = writeln!(svg, "<path id=\"selection\" d=\"{frames}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", stroke * 3.0, font * 0.5, font * 0.4);
         }
-        if let Some((lo, hi)) = options.selected_note.and_then(|i| note_boxes.get(i)) {
-            let r = [*lo, DVec2::new(hi.x, lo.y), *hi, DVec2::new(lo.x, hi.y)];
-            let _ = writeln!(svg, "<path id=\"selection\" d=\"{}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.2}\" stroke-dasharray=\"{:.1} {:.1}\"/>", poly(&r), stroke * 3.0, font * 0.5, font * 0.4);
+        let framed: Vec<usize> = options.selected_notes.iter().copied().filter(|i| *i < note_boxes.len()).collect();
+        if !framed.is_empty() {
+            let boxes: String = framed.iter().map(|&i| note_boxes[i]).map(|(lo, hi)| poly(&[lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)])).collect();
+            // As thin on a zoomed page as on the whole one.
+            let px = w / 1600.0;
+            let _ = writeln!(svg, "<path id=\"selected-notes\" d=\"{boxes}\" fill=\"none\" stroke=\"#0a84ff\" stroke-width=\"{:.3}\" stroke-dasharray=\"{:.2} {:.2}\"/>", 1.5 * px, 6.0 * px, 4.0 * px);
+            let alone = framed.len() == 1 && options.selected.is_empty();
+            for (at, ..) in framed.iter().filter(|_| alone).flat_map(|&i| note_handles(&options.notes[i])) {
+                let (lo, side) = (at - DVec2::splat(4.0 * px), 8.0 * px);
+                let _ = writeln!(svg, "<rect class=\"handle\" x=\"{:.2}\" y=\"{:.2}\" width=\"{side:.2}\" height=\"{side:.2}\" fill=\"#ffffff\" stroke=\"#0a84ff\" stroke-width=\"{:.3}\"/>", lo.x, lo.y, 1.5 * px);
+            }
         }
         svg.push_str("</svg>\n");
 
         let labels: HashMap<NodeId, (DVec2, DVec2)> = tags.iter().map(|(id, text, at)| (*id, tag_box(text, *at))).collect();
         let hits = clickable().map(|(p, _, shape)| PartHit { id: p.id, outline: shape.clone(), label: labels.get(&p.id).copied() }).collect();
-        Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes }
+        Rendered { svg, view_box: [x0, y0, w, h], fit, hits, notes: note_boxes, note_labels, auto_ratio }
     }
 }
 
@@ -1714,7 +2058,7 @@ mod tests {
         doc.nodes.push(clamp);
         let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
         let seen = |doc: &Document| {
-            let r = SvgScene::new(doc, &catalog, &trace).render(&SvgOptions { selected: Some(NodeId(9_999)), ..Default::default() });
+            let r = SvgScene::new(doc, &catalog, &trace).render(&SvgOptions { selected: vec![NodeId(9_999)], ..Default::default() });
             (r.hits.iter().any(|h| h.id == NodeId(9_999)), r.svg.contains("id=\"selection\""))
         };
         assert_eq!(seen(&doc), (false, false), "under the mirror's stack: no outline, no click, no frame");
@@ -1863,7 +2207,7 @@ mod tests {
         let tight = scene.render(&SvgOptions { margin_pct: 0.0, ..Default::default() });
         assert!(wide.view_box[2] > tight.view_box[2]);
         let m1 = id_of(&doc, "M1");
-        let picked = scene.render(&SvgOptions { selected: Some(m1), ..Default::default() });
+        let picked = scene.render(&SvgOptions { selected: vec![m1], ..Default::default() });
         assert!(picked.svg.contains("id=\"selection\"") && !tight.svg.contains("id=\"selection\""));
         let held = scene.render(&SvgOptions { page: Some([0.0, 0.0, 100.0, 50.0]), ..Default::default() });
         assert_eq!(held.view_box, [0.0, 0.0, 100.0, 50.0]);
@@ -1876,7 +2220,7 @@ mod tests {
         let mut e = SvgExport { symbols: true, holes: true, labels: false, margin_pct: 9.0, theme: SvgTheme::Dark, crop: false, arrows: true, ..Default::default() };
         e.part_mut(NodeId(5)).hidden = true;
         let o = SvgOptions::from(&e);
-        assert!(o.symbols && o.holes && !o.labels && o.margin_pct == 9.0 && o.parts.len() == 1 && o.selected.is_none());
+        assert!(o.symbols && o.holes && !o.labels && o.margin_pct == 9.0 && o.parts.len() == 1 && o.selected.is_empty());
         assert!(o.theme == SvgTheme::Dark && !o.crop && o.arrows);
         let d = SvgOptions::default();
         assert!(d.theme == SvgTheme::Light && d.crop && !d.arrows, "light, cropped, no arrows by default");
@@ -2223,11 +2567,11 @@ mod tests {
         // Notes are drawn and hit-tested; a dimension without text shows its length.
         let notes = vec![
             DiagramNote { kind: NoteKind::Text, x: 0.0, y: 0.0, text: "Hello".into(), ..Default::default() },
-            DiagramNote { kind: NoteKind::Arrow, x: 0.0, y: 0.0, x2: 40.0, y2: 0.0, text: "in".into() },
-            DiagramNote { kind: NoteKind::Dimension, x: 0.0, y: 50.0, x2: 120.0, y2: 50.0, text: String::new() },
+            DiagramNote { kind: NoteKind::Arrow, x: 0.0, y: 0.0, x2: 40.0, y2: 0.0, text: "in".into(), ..Default::default() },
+            DiagramNote { kind: NoteKind::Dimension, x: 0.0, y: 50.0, x2: 120.0, y2: 50.0, ..Default::default() },
         ];
-        let r = scene.render(&SvgOptions { notes, selected_note: Some(1), ..Default::default() });
-        assert!(r.svg.contains("id=\"notes\"") && r.svg.contains(">Hello<") && r.svg.contains(">120 mm<") && r.svg.contains("id=\"selection\""));
+        let r = scene.render(&SvgOptions { notes, selected_notes: vec![1], ..Default::default() });
+        assert!(r.svg.contains("id=\"notes\"") && r.svg.contains(">Hello<") && r.svg.contains(">120 mm<") && r.svg.contains("id=\"selected-notes\""));
         assert_eq!(r.notes.len(), 3);
         // A page shows its own area at its print scale.
         let mut e = SvgExport::default();
@@ -2235,5 +2579,306 @@ mod tests {
         let paged = scene.render(&SvgOptions::from(&e));
         assert_eq!(paged.view_box, [0.0, 0.0, 200.0, 100.0]);
         assert!(paged.svg.contains("width=\"100mm\" height=\"50mm\""));
+    }
+
+    #[test]
+    fn shapes_are_drawn_with_their_style() {
+        let (_, scene) = demo_scene();
+        let rect = DiagramNote { shape: NoteShape::Rect, x: 90.0, y: 60.0, x2: 10.0, y2: 20.0, text: "Lock".into(), color: "#1971c2".into(), fill: NoteFill::Light, dash: true, behind: true, ..Default::default() };
+        let solid = DiagramNote { shape: NoteShape::Ellipse, x2: 40.0, y2: 20.0, text: "Hi".into(), color: "#ffe066".into(), fill: NoteFill::Solid, ..Default::default() };
+        let evil = DiagramNote { shape: NoteShape::Line, x2: 40.0, color: "\"/><script>".into(), ..Default::default() };
+        let draw = |theme| scene.render(&SvgOptions { theme, notes: vec![rect.clone(), solid.clone(), evil.clone()], selected_notes: vec![0], ..Default::default() });
+        let r = draw(SvgTheme::Light);
+        // Any two corners give the same box; behind means before the beams, in front after them.
+        assert!(r.svg.contains("<rect x=\"10.0\" y=\"20.0\" width=\"80.0\" height=\"40.0\" fill=\"#1971c2\" fill-opacity=\"0.15\" stroke-dasharray="));
+        let at = |s: &str| r.svg.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(at("notes-behind") < at("id=\"beams\"") && at("id=\"beams\"") < at("id=\"notes\""));
+        assert!(r.svg.contains("fill=\"#111111\" stroke=\"none\">Hi<"), "dark text on a pale fill");
+        assert!(!r.svg.contains("script"));
+        assert_eq!(r.svg.matches("class=\"handle\"").count(), 4);
+        assert_eq!((r.note_labels[0].is_some(), r.note_labels[2]), (true, None));
+        // Black and white has no colour, and an unselected drawing no handles.
+        assert!(!draw(SvgTheme::BlackWhite).svg.contains("#1971c2"));
+        assert!(!scene.render(&SvgOptions { notes: vec![rect], ..Default::default() }).svg.contains("handle"));
+    }
+
+    /// Both edges of every beam drawn at its width, in the order of the beams.
+    fn beam_edges(svg: &str) -> Vec<[Vec<DVec2>; 2]> {
+        let at = svg.find("<g id=\"beams\"").unwrap();
+        let body = &svg[at..];
+        let body = &body[..body.find("\n</g>\n").unwrap()];
+        body.split("fill-opacity=")
+            .skip(1)
+            .map(|g| {
+                let d = g.split("d=\"").nth(1).unwrap().split('"').next().unwrap();
+                let mut sides = d.split('M').skip(1).map(|side| {
+                    side.split('L')
+                        .map(|p| {
+                            let v: Vec<f64> = p.split_whitespace().map(|n| n.parse().unwrap()).collect();
+                            DVec2::new(v[0], v[1])
+                        })
+                        .collect()
+                });
+                [sides.next().unwrap(), sides.next().unwrap()]
+            })
+            .collect()
+    }
+
+    fn wide(ratio: f64) -> SvgOptions {
+        SvgOptions { symbols: true, beam_style: BeamStyle::Width, beam_ratio: ratio, ..Default::default() }
+    }
+
+    /// Beams drawn thin: not one byte differs from before beams had a width and notes could be symbols.
+    #[test]
+    fn beams_as_lines_give_the_drawing_of_older_versions() {
+        let hash = |svg: &str| svg.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let old: SvgExport = serde_json::from_str(r#"{"arrows":true,"beam_style":"line"}"#).unwrap();
+        // Of LabSetup 0.0.26. A change on purpose changes this number.
+        assert_eq!(hash(&demo_svg(SvgOptions::from(&old))), 0x039b_b2b9_fe72_3669);
+        let ratio = demo_svg(SvgOptions { beam_ratio: 50.0, arrows: true, ..Default::default() });
+        assert_eq!(hash(&ratio), 0x039b_b2b9_fe72_3669, "the ratio counts only for beams at their width");
+        assert!(!ratio.contains("beam-width"));
+    }
+
+    /// A beam along +X from its laser at the origin, in a document without parts.
+    fn one_beam(q: (f64, f64), lm2: f64, length: f64) -> SvgScene {
+        let catalog = Catalog::load_builtin().0;
+        let demo = lab_core::sample::demo_document();
+        let mut s = lab_optics::trace_document(&demo, &|p| catalog.get(p).cloned()).segments[0].clone();
+        (s.start, s.end) = (DVec3::ZERO, DVec3::X * length);
+        (s.q_start, s.lm2, s.hit, s.blocked) = (q, lm2, None, Some(NodeId(1)));
+        SvgScene::new(&Document::new("beam"), &catalog, &Trace { segments: vec![s] })
+    }
+
+    #[test]
+    fn a_beam_is_as_wide_as_its_diameter_times_the_ratio() {
+        let (w0, lm2) = (0.2, 780e-6);
+        let zr = std::f64::consts::PI * w0 * w0 / lm2;
+        // The waist is 100 mm from the laser, the end one Rayleigh range after it.
+        let scene = one_beam((-100.0, zr), lm2, 100.0 + zr);
+        let r = scene.render(&wide(50.0));
+        let [left, right] = &beam_edges(&r.svg)[0];
+        let width = |x: f64| {
+            let y = |side: &[DVec2]| side.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs())).unwrap().y;
+            (y(left) - y(right)).abs()
+        };
+        assert!((width(100.0) - 2.0 * w0 * 50.0).abs() < 0.02, "{}", width(100.0));
+        assert!((width(100.0 + zr) - 2.0 * w0 * 2f64.sqrt() * 50.0).abs() < 0.02, "{}", width(100.0 + zr));
+        assert!(r.svg.contains(">Beam width ×50<") && !scene.render(&wide(1.0)).svg.contains("Beam width"));
+        // Real size here is thinner than a line: it stays as wide as the line.
+        let [left, right] = &beam_edges(&scene.render(&wide(1.0)).svg)[0];
+        assert!((left[0].y - right[0].y).abs() >= 1.6 - 1e-9);
+        // The page has room for it, and a ratio out of range is held.
+        let (lo, hi) = box_of(left);
+        assert!(r.view_box[1] < lo.y && r.view_box[1] + r.view_box[3] > hi.y);
+        assert!(scene.render(&wide(f64::NAN)).svg.contains("×10<") && scene.render(&wide(1e9)).svg.contains("×200<"));
+        let auto = r.auto_ratio.unwrap();
+        assert!((1.0..=200.0).contains(&auto) && auto * 2.0 * w0 * 2f64.sqrt() <= 0.03 * (100.0 + zr) + 1e-9);
+    }
+
+    #[test]
+    fn a_focus_is_drawn_where_the_calculation_has_it() {
+        let catalog = Catalog::load_builtin().0;
+        let mut doc = lab_core::sample::demo_document();
+        // A short lens, so its focus comes before the next part.
+        let l1 = id_of(&doc, "L1 (f = 100 mm)");
+        doc.node_mut(l1).unwrap().params.insert("focal_length_mm".into(), lab_core::part::ParamValue::Number(25.0));
+        let trace = lab_optics::trace_document(&doc, &|p| catalog.get(p).cloned());
+        let scene = SvgScene::new(&doc, &catalog, &trace);
+        let edges = beam_edges(&scene.render(&wide(200.0)).svg);
+        assert_eq!(edges.len(), trace.segments.len());
+        let mut seen = 0;
+        for (s, [left, right]) in trace.segments.iter().zip(&edges) {
+            let Some((at, w)) = s.waist.filter(|(p, _)| p.distance(s.start) > 5.0 && p.distance(s.end) > 5.0) else { continue };
+            let at = DVec2::new(at.x, -at.y);
+            let near = |side: &[DVec2]| side.iter().map(|p| (p.distance(at) - w * 200.0).abs()).fold(f64::MAX, f64::min);
+            assert!(near(left) < 0.02 && near(right) < 0.02, "no {w} mm waist at {at}");
+            seen += 1;
+        }
+        assert!(seen > 0, "the demo's lens makes a focus");
+        // Beams that go on from another one share its corners: no gap at the mirrors.
+        let edges = beam_edges(&scene.render(&wide(20.0)).svg);
+        let mut joined = 0;
+        for (i, w) in scene.beam_widths.iter().enumerate() {
+            let Some(p) = w.from else { continue };
+            assert_eq!(trace.segments[p].end, trace.segments[i].start);
+            // At a splitter the part that goes through decides how the beam before it ends.
+            let dir = |i: usize| (scene.beams[i].1 - scene.beams[i].0).normalize();
+            if scene.beam_widths.iter().enumerate().any(|(k, w)| w.from == Some(p) && dir(p).dot(dir(k)) > 0.5) {
+                continue;
+            }
+            for corner in edges[p].iter().map(|side| *side.last().unwrap()) {
+                assert!(edges[i].iter().any(|side| side[0].distance(corner) < 0.03), "a gap after beam {p}");
+            }
+            joined += 1;
+        }
+        assert!(joined >= 2, "the demo has mirrors");
+    }
+
+    /// Themes, stale beams, moved parts and beams into free space work at the beams' width too.
+    #[test]
+    fn wide_beams_keep_what_lines_have() {
+        let (doc, scene) = demo_scene();
+        let bw = scene.render(&SvgOptions { theme: SvgTheme::BlackWhite, ..wide(20.0) }).svg;
+        assert!(bw.match_indices("fill=\"#").all(|(i, _)| ["#ffffff", "#000000"].contains(&&bw[i + 6..i + 13])));
+        let laser = scene.beam_lasers[0];
+        let stale = demo_scene().1.stale(&[laser]).render(&SvgOptions { dim_stale: true, ..wide(20.0) }).svg;
+        assert!(stale.contains("<g opacity=\"0.35\"><path"));
+        let mut m1 = PartExport::new(id_of(&doc, "M1"));
+        m1.dx = 30.0;
+        let (was, now) = (beam_edges(&scene.render(&wide(20.0)).svg), beam_edges(&scene.render(&SvgOptions { parts: vec![m1], ..wide(20.0) }).svg));
+        assert!(was.len() == now.len() && was != now);
+        // 5 m into the room: cut at the page, as wide as it is there.
+        let mut open = one_beam((0.0, 200.0), 780e-6, 5000.0);
+        open.beams[0].3 = true;
+        open.beams.push((DVec2::ZERO, DVec2::new(300.0, 0.0), 780.0, false));
+        open.beam_lasers.push(laser);
+        open.beam_parts.push([None; 2]);
+        open.beam_widths.push(BeamWidth { q: (0.0, 200.0), lm2: 780e-6, length: 300.0, from: None });
+        open.outlines.push(vec![DVec2::new(0.0, -100.0), DVec2::new(300.0, -100.0), DVec2::new(300.0, 100.0), DVec2::new(0.0, 100.0)]);
+        let r = open.render(&wide(20.0));
+        let [left, right] = &beam_edges(&r.svg)[0];
+        let (end, width) = (*left.last().unwrap(), left.last().unwrap().distance(*right.last().unwrap()));
+        assert!(end.x < 400.0, "{end}");
+        let want = 40.0 * radius((0.0, 200.0), 780e-6, end.x);
+        assert!((width - want).abs() < 0.05, "{width} mm, not {want}");
+    }
+
+    #[test]
+    fn labels_keep_clear_of_wide_beams() {
+        let (_, scene) = demo_scene();
+        let r = scene.render(&wide(10.0));
+        let hits = |r: &Rendered| {
+            let edges = beam_edges(&r.svg);
+            r.hits.iter().filter_map(|h| h.label).filter(|(lo, hi)| edges.iter().any(|e| convex_overlap(&around(e), &[*lo, DVec2::new(hi.x, lo.y), *hi, DVec2::new(lo.x, hi.y)]))).count()
+        };
+        assert_eq!(hits(&r), 0);
+    }
+
+    fn free(symbol: &str, x: f64, y: f64) -> DiagramNote {
+        DiagramNote { shape: NoteShape::Symbol, symbol: symbol.into(), x, y, x2: x, y2: y, ..Default::default() }
+    }
+
+    #[test]
+    fn a_drawing_without_parts_fits_what_was_drawn() {
+        let catalog = Catalog::load_builtin().0;
+        let doc = lab_core::presets::default_document();
+        let scene = SvgScene::new(&doc, &catalog, &Trace::default());
+        let beam = DiagramNote { shape: NoteShape::Beam, x: 2000.0, y: 100.0, x2: 2300.0, y2: 100.0, wavelength: 532.0, text: "Pump".into(), ..Default::default() };
+        let notes = vec![free("laser", 2000.0, 100.0), beam, free("mirror", 2300.0, 100.0)];
+        let options = SvgOptions { notes: notes.clone(), arrows: true, holes: true, ..Default::default() };
+        let r = scene.render(&options);
+        let [x, y, w, h] = r.view_box;
+        assert!(x > 1800.0 && x + w < 2500.0 && y > -100.0 && y + h < 300.0, "{:?}", r.view_box);
+        assert!(!r.svg.contains("<path id=\"holes\"") && part_group(&r.svg, "platforms").matches("<path").count() == 0, "no table");
+        for part in [">532 nm<", ">Pump<", "href=\"#sym-mirror\"", "id=\"arrows\"", "id=\"scale\""] {
+            assert!(r.svg.contains(part), "no {part}");
+        }
+        // Behind the closed laser, whose back hides the beam.
+        let at = |s: &str| r.svg.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(at("id=\"beams\"") < at("href=\"#back-laser\""));
+        assert!(!r.svg.contains("Beam width"), "a beam drawn by hand is not calculated");
+        // Its size is the one typed, whatever the ratio.
+        let hand = |o: &SvgOptions| beam_edges(&scene.render(o).svg);
+        assert_eq!(hand(&options), hand(&SvgOptions { beam_style: BeamStyle::Width, beam_ratio: 100.0, ..options.clone() }));
+        assert!((hand(&options)[0][0][0].y - hand(&options)[0][1][0].y).abs() - 8.0 < 1e-9);
+        // On screen the page does not jump when the first beam brings its wavelength.
+        let screen = |notes: Vec<DiagramNote>| SvgScene::new(&Document::new("x"), &catalog, &Trace::default()).render(&SvgOptions { notes, aspect: Some(2.0), ..Default::default() }).view_box;
+        let beam = DiagramNote { shape: NoteShape::Beam, x2: 100.0, ..Default::default() };
+        assert_eq!(screen(Vec::new()), screen(vec![free("laser", 0.0, 0.0), beam]));
+        // The table is there with nothing drawn, and when it is asked for.
+        assert!(part_group(&scene.render(&SvgOptions::default()).svg, "platforms").contains("<path"));
+        assert!(part_group(&scene.render(&SvgOptions { crop: false, ..options }).svg, "platforms").contains("<path"));
+    }
+
+    fn part_group<'a>(svg: &'a str, id: &str) -> &'a str {
+        let at = svg.find(&format!("<g id=\"{id}\"")).unwrap();
+        &svg[at..at + svg[at..].find("</g>").unwrap()]
+    }
+
+    #[test]
+    fn a_blank_box_has_its_text_inside_and_other_symbols_below() {
+        let scene = SvgScene::new(&Document::new("x"), &Catalog::load_builtin().0, &Trace::default());
+        for (id, inside) in [("blank-box", true), ("circle-node", true), ("servo", false), ("summing-junction", false)] {
+            for turn in [0.0, 45.0, 90.0, 180.0] {
+                for theme in [SvgTheme::Light, SvgTheme::Dark, SvgTheme::BlackWhite] {
+                    let n = DiagramNote { rotation: turn, flip: turn == 90.0, text: "Lock box".into(), ..free(id, 50.0, 60.0) };
+                    let r = scene.render(&SvgOptions { theme, notes: vec![n.clone()], ..Default::default() });
+                    let (lo, hi) = r.note_labels[0].unwrap();
+                    let area = note_area(&n).unwrap();
+                    assert_eq!(point_in_convex((lo + hi) / 2.0, &area), inside, "{id} at {turn}");
+                    if id == "blank-box" && turn != 45.0 {
+                        assert!([lo, hi].iter().all(|p| point_in_convex(*p, &area)), "the text leaves the box at {turn}");
+                    }
+                    // Level text in the page's ink, over the symbol.
+                    let at = r.svg.find(&format!("fill=\"{}\" stroke=\"none\">Lock box<", palette(theme).ink)).expect("the text");
+                    assert!(at > r.svg.find("<g id=\"symbols\"").unwrap());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_automatic_ratio_is_round_for_wide_and_thin_beams() {
+        let (lm2, length) = (780e-6, 1000.0);
+        let auto = |w0: f64| {
+            let r = one_beam((0.0, std::f64::consts::PI * w0 * w0 / lm2), lm2, length).render(&wide(10.0));
+            r.auto_ratio.unwrap()
+        };
+        // Diameters of 40, 12, 5, 2.5 and 1 mm on a page a metre wide: about 30 mm, never more.
+        assert_eq!([20.0, 6.0, 2.5, 1.25, 0.5].map(auto), [1.0, 2.0, 5.0, 10.0, 20.0]);
+        // Spreads to 10 mm by the end: what counts is where it is widest.
+        assert_eq!(auto(0.05), 2.0);
+    }
+
+    #[test]
+    fn words_in_a_mirrored_symbol_stay_readable() {
+        for symbol in crate::svg_symbols::symbols().iter().filter(|s| s.inner.contains("label\"")) {
+            assert!(symbol.inner.contains(WORDS), "{}", symbol.id);
+            for (turn, want) in [(0.0, "scale(1 -1)"), (180.0, "scale(-1 1)"), (90.0, "scale(1 -1)")] {
+                let out = readable(symbol.inner, turn);
+                assert!(out.contains(want) && !out.contains("NaN") && !out.contains("inf"), "{} {turn}", symbol.id);
+            }
+        }
+        // About the middle of the words: those of the laser are 8 mm high, around its axis.
+        let laser = symbol_by_id("laser").unwrap();
+        let moved = readable(laser.inner, 180.0);
+        let at = moved.split("transform=\"translate(").nth(1).unwrap().split(' ').next().unwrap().parse::<f64>().unwrap();
+        assert!((-90.0..-60.0).contains(&at), "{at}");
+        // Only a mirrored symbol is drawn on its own.
+        let scene = SvgScene::new(&Document::new("Sketch"), &Catalog::default(), &Trace::default());
+        let draw = |flip| scene.render(&SvgOptions { notes: vec![DiagramNote { flip, ..free("laser", 0.0, 0.0) }], ..Default::default() }).svg;
+        assert!(draw(false).contains("<use href=\"#sym-laser\"") && !draw(false).contains("scale(1 -1)"));
+        assert!(!draw(true).contains("<use href=\"#sym-laser\"") && draw(true).contains("scale(1 -1)"));
+    }
+
+    #[test]
+    fn a_symbol_nobody_knows_is_a_labelled_box() {
+        let scene = SvgScene::new(&Document::new("x"), &Catalog::load_builtin().0, &Trace::default());
+        let mut odd = free("warp<core", 10.0, 20.0);
+        let draw = |n: &DiagramNote| scene.render(&SvgOptions { notes: vec![n.clone()], ..Default::default() });
+        let r = draw(&odd);
+        assert!(r.svg.contains("class=\"unknown\"") && r.svg.contains(">warp&lt;core<") && !r.svg.contains("<use"));
+        assert!(r.notes[0].0.x <= -10.0 && r.notes[0].1.x >= 30.0, "it can be clicked");
+        odd.text = "Core".into();
+        odd.behind = true;
+        assert!(draw(&odd).svg.contains(">Core<") && draw(&odd).svg.contains("class=\"unknown\""));
+    }
+
+    #[test]
+    fn beams_by_hand_join_and_a_label_of_a_part_avoids_free_symbols() {
+        let scene = SvgScene::new(&Document::new("x"), &Catalog::load_builtin().0, &Trace::default());
+        let beam = |x: f64, y: f64, x2: f64, y2: f64| DiagramNote { shape: NoteShape::Beam, x, y, x2, y2, ..Default::default() };
+        let e = beam_edges(&scene.render(&SvgOptions { notes: vec![beam(0.0, 0.0, 100.0, 0.0), beam(100.0, 0.0, 100.0, 100.0)], ..Default::default() }).svg);
+        for corner in e[0].iter().map(|side| *side.last().unwrap()) {
+            assert!(e[1].iter().any(|side| side[0].distance(corner) < 0.02));
+        }
+        let (doc, demo) = demo_scene();
+        let m1 = id_of(&doc, "M1");
+        let label = |notes| demo.render(&SvgOptions { symbols: true, notes, ..Default::default() }).hits.into_iter().find(|h| h.id == m1).unwrap().label.unwrap();
+        let (lo, hi) = label(vec![]);
+        let mid = (lo + hi) / 2.0;
+        let moved = label(vec![free("cube-bs", mid.x, mid.y)]);
+        assert!(!overlap(moved, (mid - DVec2::splat(12.0), mid + DVec2::splat(12.0)), 0.0));
     }
 }

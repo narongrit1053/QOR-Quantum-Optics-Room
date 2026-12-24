@@ -56,16 +56,28 @@ pub struct PartExport {
     /// Label text in place of the automatic tag; empty keeps the tag.
     pub label: String,
     pub label_pos: LabelPos,
+    /// The diagram group it is in, shared by parts and notes; 0 is none.
+    #[serde(skip_serializing_if = "no_group")]
+    pub group: u32,
+}
+
+fn no_group(group: &u32) -> bool {
+    *group == 0
 }
 
 impl PartExport {
     pub fn new(id: NodeId) -> Self {
-        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto }
+        Self { id, dx: 0.0, dy: 0.0, rotation: 0.0, scale: 1.0, hidden: false, label_dx: 0.0, label_dy: 0.0, flip: false, label: String::new(), label_pos: LabelPos::Auto, group: 0 }
     }
 
     /// True when the entry changes nothing (so it can be dropped).
     pub fn is_neutral(&self) -> bool {
         *self == Self::new(self.id)
+    }
+
+    /// True when the part is drawn in another way than the 3D layout gives; being in a group is not.
+    pub fn is_edited(&self) -> bool {
+        !Self { group: 0, ..self.clone() }.is_neutral()
     }
 }
 
@@ -89,19 +101,97 @@ pub enum LabelPos {
     Hidden,
 }
 
-/// A free note on the 2D diagram. Page millimetres, like [`PartExport`].
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A free note or shape on the 2D diagram. Page millimetres, like [`PartExport`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiagramNote {
     pub kind: NoteKind,
-    /// Text position, or the start of an arrow or dimension.
+    /// A drawn shape. Not a [`NoteKind`]: LabSetup 0.0.26 and older refuse a project with a kind
+    /// they do not know, but skip this field (they show the shape's text only).
+    pub shape: NoteShape,
+    /// Text position, the start of a line, arrow or dimension, or a corner of a shape's box.
     pub x: f64,
     pub y: f64,
-    /// End of an arrow (its head) or dimension.
+    /// End of a line, arrow (its head) or dimension, or the opposite corner of the box.
     pub x2: f64,
     pub y2: f64,
     /// Shown text; a dimension with no text shows its length.
     pub text: String,
+    /// "#rrggbb"; empty is the page's ink.
+    pub color: String,
+    pub fill: NoteFill,
+    /// Line width and text size, 1 is normal. The size of a symbol is its scale.
+    pub width: f64,
+    pub size: f64,
+    pub dash: bool,
+    /// Drawn behind the beams and parts instead of on top.
+    pub behind: bool,
+    /// Symbol: its id (one no symbol has is kept, and drawn as a labelled box), its turn (degrees
+    /// clockwise on the page) and whether it is mirrored across its own axis. `x`, `y` is its origin.
+    pub symbol: String,
+    pub rotation: f64,
+    pub flip: bool,
+    /// Beam: wavelength (nm) and its drawn full width (page mm) at the start and at the end. A
+    /// focus is where along the beam it is (0 to 1) and its width there. Drawing sizes, not calculated.
+    pub wavelength: f64,
+    pub d1: f64,
+    pub d2: f64,
+    pub focus: Option<f64>,
+    pub focus_d: f64,
+    /// The diagram group it is in, shared by parts and notes; 0 is none.
+    #[serde(skip_serializing_if = "no_group")]
+    pub group: u32,
+}
+
+impl Default for DiagramNote {
+    fn default() -> Self {
+        Self { kind: NoteKind::Text, shape: NoteShape::None, x: 0.0, y: 0.0, x2: 0.0, y2: 0.0, text: String::new(), color: String::new(), fill: NoteFill::None, width: 1.0, size: 1.0, dash: false, behind: false, symbol: String::new(), rotation: 0.0, flip: false, wavelength: 780.0, d1: 8.0, d2: 8.0, focus: None, focus_d: 1.0, group: 0 }
+    }
+}
+
+impl DiagramNote {
+    /// A rectangle or ellipse, set by two corners.
+    pub fn is_box(&self) -> bool {
+        matches!(self.shape, NoteShape::Rect | NoteShape::Ellipse)
+    }
+
+    /// Only text: no ends or corners.
+    pub fn is_text(&self) -> bool {
+        self.shape == NoteShape::None && self.kind == NoteKind::Text
+    }
+
+    pub fn is_symbol(&self) -> bool {
+        self.shape == NoteShape::Symbol
+    }
+
+    pub fn is_beam(&self) -> bool {
+        self.shape == NoteShape::Beam
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteShape {
+    #[default]
+    None,
+    Rect,
+    Ellipse,
+    Line,
+    /// A symbol that stands for no 3D part.
+    Symbol,
+    /// A beam drawn by hand from `x`, `y` to `x2`, `y2`.
+    Beam,
+}
+
+/// How a box is filled, always in the colour of its line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteFill {
+    #[default]
+    None,
+    /// A see-through tint.
+    Light,
+    Solid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +231,17 @@ pub enum SvgTheme {
     BlackWhite,
 }
 
+/// How calculated beams are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeamStyle {
+    /// A thin line, whatever the beam's size.
+    #[default]
+    Line,
+    /// As wide as the beam (1/e² diameter), times [`SvgExport::beam_ratio`].
+    Width,
+}
+
 /// Settings of the top-view SVG export, saved with the project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -156,6 +257,9 @@ pub struct SvgExport {
     pub crop: bool,
     /// Draw an arrowhead on each beam.
     pub arrows: bool,
+    pub beam_style: BeamStyle,
+    /// How many times wider than real [`BeamStyle::Width`] draws every beam, 1 to 200.
+    pub beam_ratio: f64,
     pub parts: Vec<PartExport>,
     /// Free text, arrows and dimensions of the 2D diagram.
     pub notes: Vec<DiagramNote>,
@@ -167,7 +271,7 @@ pub struct SvgExport {
 
 impl Default for SvgExport {
     fn default() -> Self {
-        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
+        Self { symbols: false, holes: false, labels: true, margin_pct: 4.0, theme: SvgTheme::Light, crop: true, arrows: false, beam_style: BeamStyle::Width, beam_ratio: 10.0, parts: Vec::new(), notes: Vec::new(), pages: Vec::new(), page: 0 }
     }
 }
 
@@ -1127,6 +1231,17 @@ mod svg_export_tests {
         let p = &e.parts[0];
         assert!(!p.flip && p.label.is_empty() && p.label_pos == LabelPos::Auto);
         assert!(e.notes.is_empty() && e.pages.is_empty() && e.page == 0);
+        assert!(e.beam_style == BeamStyle::Width && e.beam_ratio == 10.0);
+    }
+
+    #[test]
+    fn older_versions_can_still_read_a_shape() {
+        let shape = DiagramNote { shape: NoteShape::Ellipse, ..Default::default() };
+        // The kind stays one of the three they know.
+        assert_eq!(serde_json::to_value(&shape).unwrap()["kind"], "text");
+        // And a note of theirs is a plain one here.
+        let old: DiagramNote = serde_json::from_str(r#"{"kind":"arrow","x":1.0,"y":2.0,"x2":3.0,"y2":4.0,"text":"in"}"#).unwrap();
+        assert!(old.width == 1.0 && old.size == 1.0 && old.shape == NoteShape::None && old.color.is_empty());
     }
 
     #[test]
@@ -1134,7 +1249,11 @@ mod svg_export_tests {
         let mut doc = Document::new("diagram");
         let p = doc.svg_export.part_mut(NodeId(4));
         (p.flip, p.label, p.label_pos) = (true, "Pump".into(), LabelPos::Below);
-        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, text: String::new() });
+        doc.svg_export.notes.push(DiagramNote { kind: NoteKind::Dimension, x: 1.0, y: 2.0, x2: 50.0, y2: 2.0, ..Default::default() });
+        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Rect, x2: 9.0, y2: 8.0, color: "#1971c2".into(), fill: NoteFill::Light, width: 2.0, dash: true, behind: true, ..Default::default() });
+        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Symbol, symbol: "from-a-newer-version".into(), rotation: 30.0, flip: true, size: 2.0, ..Default::default() });
+        doc.svg_export.notes.push(DiagramNote { shape: NoteShape::Beam, x2: 90.0, wavelength: 461.0, d1: 6.0, d2: 2.0, focus: Some(0.25), focus_d: 0.5, group: 3, ..Default::default() });
+        (doc.svg_export.beam_style, doc.svg_export.beam_ratio) = (BeamStyle::Line, 25.0);
         doc.svg_export.pages.push(DiagramPage { name: "Detail".into(), area: Some([0.0, 0.0, 100.0, 80.0]), scale: 2.0 });
         doc.svg_export.page = 0;
         let (back, _) = Document::from_json(&doc.to_json().unwrap()).unwrap();

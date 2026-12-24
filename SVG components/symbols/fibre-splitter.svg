@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-28 -11 56 22" width="56mm" height="22mm" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round">
+  <g id="fibre-splitter" class="sym fam-fibre tint-fiber" stroke-opacity="0.85"><rect rx="2" class="body" fill="#2764F4" fill-opacity="0.65" x="-11" y="-7" width="22" height="14"/><path class="detail" stroke="#2764F4" d="M-26 0 L-11 0 M11 -4 C18 -4 17 -9 26 -9 M11 4 C18 4 17 9 26 9"/><path class="detail" d="M-11 0 L-5 0 C2 0 2 -4 11 -4 M-5 0 C2 0 2 4 11 4"/></g>
+</svg>

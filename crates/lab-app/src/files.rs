@@ -103,6 +103,7 @@ fn run_file_action(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiMo
         "file.save_folder" => save_as(ui, app, models, ProjectFormat::Folder, AfterSave::Nothing),
         "file.export_bom" => crate::bom::export(ui, app),
         "file.new" => request(ui, app, models, PendingAction::New),
+        "file.new_diagram" => request(ui, app, models, PendingAction::NewDiagram),
         "file.open" => request(ui, app, models, PendingAction::Open),
         "file.open_demo" => request(ui, app, models, PendingAction::OpenDemo),
         "file.reopen_last" => {
@@ -331,6 +332,16 @@ fn ask_to_save(ui: &AppWindow, app: &Rc<RefCell<AppState>>, action: PendingActio
 fn perform(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, action: PendingAction) {
     match action {
         PendingAction::New => start_over(ui, app, models, Session::new_clean(default_document(), None)),
+        PendingAction::NewDiagram => {
+            // No table either: the page holds only what is drawn on it.
+            let mut doc = lab_core::Document::new("Untitled");
+            doc.room.walls = false;
+            doc.svg_export.symbols = true;
+            start_over(ui, app, models, Session::new_clean(doc, None));
+            crate::diagram::set_workspace(ui, app, true);
+            // What to draw with is there at once.
+            crate::docks::show(ui, "symbols");
+        }
         PendingAction::OpenDemo => start_over(ui, app, models, Session::new_clean(demo_document(), None)),
         PendingAction::Open => open(ui, app, models),
         PendingAction::OpenRecent => {
@@ -892,7 +903,7 @@ fn remember_recent(ui: &AppWindow, app: &Rc<RefCell<AppState>>, location: &Proje
     show_recent(ui, &app.borrow().settings);
 }
 
-fn save_app_settings(app: &Rc<RefCell<AppState>>) {
+pub(crate) fn save_app_settings(app: &Rc<RefCell<AppState>>) {
     let settings = app.borrow().settings.clone();
     if let Err(error) = save_settings(&settings) {
         eprintln!("settings could not be saved: {error}");

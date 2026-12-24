@@ -39,6 +39,7 @@ pub struct PendingSave {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingAction {
     New,
+    NewDiagram,
     Open,
     OpenDemo,
     OpenRecent,

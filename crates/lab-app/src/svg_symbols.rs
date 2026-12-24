@@ -19,7 +19,16 @@ const FILES: &[(&str, &str)] = symbol_files!(
     "plate-filter", "cube-bs", "cube-pbs", "lens-convex", "lens-concave", "lens-plano-convex",
     "lens-plano-concave", "lens-meniscus-convex", "lens-meniscus-concave", "aperture", "block",
     "prism", "grating", "box-aom", "box-eom", "box-crystal", "box-iso", "box-cell", "coupler",
-    "detector-pd", "detector-spcm", "detector-cam", "cavity-open", "cavity", "cavity-open-pzt"
+    "detector-pd", "detector-spcm", "detector-cam", "cavity-open", "cavity", "cavity-open-pzt",
+    // Only for drawing on the 2D diagram: no 3D part gets one of these by itself.
+    "lens-cylindrical", "axicon", "objective", "beam-expander", "retroreflector", "mirror-flip",
+    "mirror-piezo", "mirror-d", "galvo", "slm", "dmd", "faraday-rotator", "shutter", "chopper",
+    "crystal-poled", "delay-stage", "lamp", "optical-amplifier", "laser-fibre", "fibre-splitter",
+    "fibre-coil", "power-meter", "wavemeter", "spectrometer", "beam-profiler", "oscilloscope",
+    "spectrum-analyser", "signal-generator", "rf-amplifier", "rf-mixer", "rf-splitter",
+    "phase-shifter", "low-pass-filter", "servo", "lock-in", "hv-driver", "power-supply",
+    "computer", "vacuum-chamber", "atom-cloud", "ion-trap", "coil-pair", "magnet", "cryostat",
+    "sample", "blank-box", "circle-node", "summing-junction"
 );
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +52,11 @@ struct Entry {
     /// Drawn length along +x of a symbol that stretches (see [`Symbol::length`]).
     #[serde(default)]
     length: Option<f64>,
+    /// Heading of the palette it is listed under.
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    glass: bool,
 }
 
 /// One symbol in real mm. Its origin is the part's optical port, +x is the beam direction and
@@ -63,6 +77,15 @@ pub struct Symbol {
     pub length: Option<f64>,
     /// The drawing inside the root `<svg>`.
     pub inner: &'static str,
+    /// Heading it is listed under in the palette.
+    pub group: String,
+    /// Light can be seen in it: a beam behind it shows through. Other symbols hide it.
+    pub glass: bool,
+}
+
+/// The symbols that were glass before the manifest said so.
+fn is_glass(id: &str) -> bool {
+    ["cube-", "lens-", "plate-", "cavity-open"].iter().any(|s| id.starts_with(s)) || matches!(id, "prism" | "box-cell" | "aperture")
 }
 
 /// All symbols, in manifest order.
@@ -81,6 +104,8 @@ pub fn symbols() -> &'static [Symbol] {
                     reversed: e.beam_axis == "-y",
                     length: e.length,
                     inner: file[start..end].trim(),
+                    group: e.group.unwrap_or_else(|| "Symbols".into()),
+                    glass: e.glass || is_glass(&e.id),
                     id: e.id,
                     name: e.name,
                     kinds: e.kinds,
@@ -123,6 +148,33 @@ impl Symbol {
         }
         out
     }
+}
+
+/// The palette: every group with its symbols whose name, id or group has all words of `search`.
+pub fn palette_groups(search: &str) -> Vec<(&'static str, Vec<&'static Symbol>)> {
+    let words: Vec<String> = search.to_lowercase().split_whitespace().map(Into::into).collect();
+    let mut out: Vec<(&str, Vec<&Symbol>)> = Vec::new();
+    for s in symbols() {
+        let text = format!("{} {} {}", s.name, s.id, s.group).to_lowercase();
+        if !words.iter().all(|w| text.contains(w)) {
+            continue;
+        }
+        match out.iter_mut().find(|(g, _)| *g == s.group) {
+            Some((_, list)) => list.push(s),
+            None => out.push((&s.group, vec![s])),
+        }
+    }
+    out
+}
+
+/// A small picture of the symbol, in dark lines.
+pub fn thumbnail(s: &Symbol) -> String {
+    let [x0, y0, x1, y1] = s.bbox;
+    let line = ((x1 - x0) / 72.0).max((y1 - y0) / 40.0) * 1.2;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" color=\"#333333\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"{line:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{}</svg>",
+        x0 - line, y0 - line, x1 - x0 + 2.0 * line, y1 - y0 + 2.0 * line, s.inner
+    )
 }
 
 pub fn symbol(id: &str) -> Option<&'static Symbol> {
@@ -210,7 +262,7 @@ mod tests {
     #[test]
     fn every_manifest_entry_has_a_valid_file() {
         let manifest: Manifest = serde_json::from_str(MANIFEST).unwrap();
-        assert_eq!(manifest.symbols.len(), 32);
+        assert_eq!(manifest.symbols.len(), 80);
         assert_eq!(symbols().len(), manifest.symbols.len(), "a manifest id has no embedded file");
         for s in symbols() {
             assert!(s.size[0] > 0.0 && s.size[1] > 0.0, "{} has no size", s.id);
@@ -227,9 +279,38 @@ mod tests {
         }
     }
 
+    /// The symbols that stand for no 3D part: all after the 32 first ones.
+    fn only_2d() -> Vec<&'static Symbol> {
+        FILES[32..].iter().map(|(id, _)| symbol(id).unwrap()).collect()
+    }
+
+    #[test]
+    fn no_part_gets_a_2d_only_symbol_by_itself() {
+        let only = only_2d();
+        assert_eq!(only.len(), 48);
+        for s in &only {
+            assert!(s.kinds.is_empty() && s.generators.is_empty() && s.parts.is_empty(), "{} matches 3D parts", s.id);
+        }
+        let shapes = ["convex", "concave", "plano-convex", "plano-concave", "meniscus-convex", "meniscus-concave"].map(Some);
+        for def in lab_catalog::Catalog::load_builtin().0.all() {
+            let generator = match &def.geometry {
+                lab_core::part::Geometry::Parametric { generator, .. } => Some(generator.as_str()),
+                lab_core::part::Geometry::Mesh { .. } => None,
+            };
+            let kinds = def.optical_ports.iter().map(|p| Some(p.kind.as_str())).chain([None, Some("cavity")]);
+            for kind in kinds {
+                for shape in shapes.into_iter().chain([None]) {
+                    if let Some(s) = symbol_for(&def.id, kind, generator, shape) {
+                        assert!(!only.iter().any(|o| o.id == s.id), "{} gets {}", def.id, s.id);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_symbol_is_reachable_from_a_part() {
-        for s in symbols() {
+        for s in symbols().iter().filter(|s| !only_2d().iter().any(|o| o.id == s.id)) {
             // Picked by hand only: the open cavity is what a cavity gets automatically.
             if ["cavity", "cavity-open-pzt"].contains(&s.id.as_str()) {
                 continue;
@@ -311,6 +392,19 @@ mod tests {
         assert_eq!(lens_shape("Lens", None, Some(-30.0)), "concave");
         assert_eq!(lens_shape("Lens", None, None), "convex");
         assert_eq!(lens_shape("Plano-Convex Lens", Some("meniscus-concave"), Some(100.0)), "meniscus-concave");
+    }
+
+    #[test]
+    fn the_palette_lists_every_symbol_once_and_finds_words() {
+        let all = palette_groups("");
+        assert_eq!(all.iter().map(|g| g.1.len()).sum::<usize>(), symbols().len());
+        let found: Vec<&str> = palette_groups(" MIRROR concave ").iter().flat_map(|g| &g.1).map(|s| s.id.as_str()).collect();
+        assert_eq!(found, ["mirror-concave"]);
+        assert!(palette_groups("no such symbol").is_empty());
+        // What the manifest may leave out.
+        let e: Entry = serde_json::from_str(r#"{"id":"x","name":"X","size":[1,1],"bbox":[0,0,1,1],"beam_axis":"+y"}"#).unwrap();
+        assert!(e.group.is_none() && !e.glass);
+        assert!(symbol("lens-convex").unwrap().glass && !symbol("laser").unwrap().glass);
     }
 
     #[test]
