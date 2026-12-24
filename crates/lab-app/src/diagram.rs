@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use lab_app::multi_select::Sel;
 use lab_app::svg::SvgScene;
-use lab_core::model::{DiagramNote, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, SvgTheme};
+use lab_app::svg_symbols::{Symbol, palette_groups, symbol, thumbnail};
+use lab_core::model::{BeamStyle, DiagramNote, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, SvgTheme};
 use lab_core::{Command, SelectionTarget};
-use lab_ui::{AppWindow, Diagram, DiagramIssue, DiagramRow, TableFocus};
+use lab_ui::{AppWindow, Diagram, DiagramIssue, DiagramRow, SymbolGroup, SymbolTile, TableFocus};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::app_state::AppState;
@@ -87,7 +88,8 @@ pub fn ribbon(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>
         "rotate" => "rotate:90".to_string(),
         "reset_all" => "reset-all".into(),
         "label" => {
-            ui.global::<TableFocus>().set_request("diagram.label".into());
+            let field = if ui.global::<Diagram>().get_sel_kind() == 2 { "diagram.note" } else { "diagram.label" };
+            ui.global::<TableFocus>().set_request(field.into());
             return;
         }
         "palette" | "check" => {
@@ -115,6 +117,7 @@ fn run(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, actio
     let action = if none && matches!(action, "hide" | "delete") { "symbol:Auto" } else { action };
     match action {
         "export" => return export(ui, app),
+        _ if action.starts_with("palette:") => return fill_palette(ui, &action["palette:".len()..]),
         _ if action.starts_with("symbol:") => {
             // The symbol is a property of the part (also used by the export panel): an edit of the node.
             sync_selection(ui, app, models);
@@ -136,8 +139,10 @@ fn run(ui: &AppWindow, app: &Rc<RefCell<AppState>>, models: &Rc<UiModels>, actio
             other => other,
         };
         let changed = editor.action(action);
-        show(ui, editor, false);
-        changed
+        // The slider is still moving: only the page, and nothing to store yet.
+        let moving = action.starts_with("beam-ratio-drag:");
+        show(ui, editor, moving);
+        changed && !moving
     };
     if changed {
         commit(ui, app, models);
@@ -260,6 +265,9 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     d.set_holes(draft.holes);
     d.set_arrows(draft.arrows);
     d.set_crop(draft.crop);
+    d.set_beam_wide(draft.beam_style == BeamStyle::Width);
+    d.set_beam_ratio(draft.beam_ratio as f32);
+    d.set_beam_ratio_text(short(draft.beam_ratio).into());
     d.set_tool(editor.tool().into());
     d.set_zoom(format!("{:.0}%", editor.zoom() * 100.0).into());
 
@@ -284,7 +292,13 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         kind: 1,
         id: i as i32,
         name: note_title(n, &n.text).into(),
-        tag: if n.shape == NoteShape::None { "Note" } else { "Shape" }.into(),
+        tag: match n.shape {
+            NoteShape::None => "Note",
+            NoteShape::Symbol => "Sym",
+            NoteShape::Beam => "Beam",
+            _ => "Shape",
+        }
+        .into(),
         selected: editor.selected_note() == Some(i),
         hidden: false,
         edited: false,
@@ -321,6 +335,22 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
         d.set_note_size(n.size as f32);
         d.set_note_dash(n.dash);
         d.set_note_behind(n.behind);
+        d.set_note_is_symbol(n.is_symbol());
+        d.set_note_is_beam(n.is_beam());
+        d.set_note_scale(short(n.size).into());
+        d.set_note_angle(short(n.rotation).into());
+        d.set_note_flip(n.flip);
+        d.set_note_nm(short(n.wavelength).into());
+        d.set_note_d1(short(n.d1).into());
+        d.set_note_d2(short(n.d2).into());
+        d.set_note_focus(n.focus.map_or(String::new(), |f| short(f * 100.0)).into());
+        d.set_note_focus_d(short(n.focus_d).into());
+        d.set_note_profile(match n.focus {
+            Some(_) => 3,
+            None if (n.d1 - n.d2).abs() < 1e-6 => 0,
+            None if n.d1 > n.d2 => 1,
+            None => 2,
+        });
     }
     if let Some(id) = editor.selected() {
         let p = draft.part(id).cloned().unwrap_or_else(|| lab_core::model::PartExport::new(id));
@@ -353,10 +383,31 @@ fn show(ui: &AppWindow, editor: &mut SvgEditor, fast: bool) {
     }
 
     show_issues(ui, editor);
-    if d.get_symbols().row_count() == 0 {
-        let symbols: Vec<slint::SharedString> = lab_app::svg_symbols::symbol_choices().into_iter().map(Into::into).collect();
-        d.set_symbols(ModelRc::new(VecModel::from(symbols)));
+    if d.get_palette().row_count() == 0 && d.get_palette_search().is_empty() {
+        fill_palette(ui, "");
     }
+}
+
+/// Lists the symbols of the palette that match `search`, by group, with their pictures.
+fn fill_palette(ui: &AppWindow, search: &str) {
+    thread_local! {
+        static PICTURES: RefCell<std::collections::HashMap<&'static str, slint::Image>> = RefCell::default();
+    }
+    let picture = |s: &'static Symbol| {
+        PICTURES.with(|p| p.borrow_mut().entry(&s.id).or_insert_with(|| slint::Image::load_from_svg_data(thumbnail(s).as_bytes()).unwrap_or_default()).clone())
+    };
+    let groups = palette_groups(search).into_iter().map(|(title, symbols)| {
+        let tiles: Vec<SymbolTile> = symbols.into_iter().map(|s| SymbolTile { id: s.id.as_str().into(), name: s.name.as_str().into(), image: picture(s) }).collect();
+        SymbolGroup { title: title.to_uppercase().into(), symbols: ModelRc::new(VecModel::from(tiles)) }
+    });
+    let d = ui.global::<Diagram>();
+    d.set_palette_search(search.into());
+    d.set_palette(ModelRc::new(VecModel::from(groups.collect::<Vec<_>>())));
+}
+
+/// A number for a field: at most two decimals.
+fn short(v: f64) -> String {
+    format!("{}", (v * 100.0).round() / 100.0)
 }
 
 fn note_title(note: &DiagramNote, text: &str) -> String {
@@ -364,6 +415,8 @@ fn note_title(note: &DiagramNote, text: &str) -> String {
         (NoteShape::Rect, _) => "Rectangle",
         (NoteShape::Ellipse, _) => "Ellipse",
         (NoteShape::Line, _) => "Line",
+        (NoteShape::Symbol, _) => symbol(&note.symbol).map_or("Unknown symbol", |s| s.name.as_str()),
+        (NoteShape::Beam, _) => "Beam",
         (NoteShape::None, NoteKind::Text) => "Text",
         (NoteShape::None, NoteKind::Arrow) => "Arrow",
         (NoteShape::None, NoteKind::Dimension) => "Dimension",

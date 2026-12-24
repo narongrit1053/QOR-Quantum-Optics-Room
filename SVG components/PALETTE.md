@@ -37,6 +37,23 @@ a label (glass, mod, pol, det, laser, metal).
 New tokens: `tint-mirror` (was metal) and `tint-fiber` (was glass), so reflective optics and fibre
 stand apart from mechanics and lenses.
 
+## 2D-only symbols
+They add no colours. The 48 symbols reuse the tokens above:
+
+| Token | 2D-only symbols |
+|---|---|
+| `tint-metal` | all electronics and generic symbols, instrument cases, housings, stages, vacuum chamber, cryostat, ion trap |
+| `tint-mirror` | mirror-flip, mirror-piezo, mirror-d, galvo, faces of slm and dmd |
+| `tint-glass` | lens-cylindrical, axicon, retroreflector, lenses of beam-expander, windows, south pole of magnet |
+| `tint-fiber` | fibre-splitter, fibre lines, output of laser-fibre |
+| `tint-laser`, `tint-laser-mode` | optical-amplifier, laser-fibre, spot of beam-profiler, atom-cloud, ions, north pole of magnet |
+| `tint-wave` | lamp (warm light, not a laser) |
+| `tint-pol` | faraday-rotator, coil-pair (copper) |
+| `tint-mod` | slm, dmd |
+| `tint-det` | power-meter, wavemeter, spectrometer, beam-profiler, instrument and computer screens |
+| `tint-crystal` | crystal-poled, sample |
+| `tint-pzt` | mirror-piezo |
+
 ## Checks
 - All lines ≥ 3:1 on both themes (old palette failed: wave 2.70, filter 2.98 on dark).
 - All labels ≥ 4.5:1 on both themes (old failed: metal 3.37, det 3.92 on dark).

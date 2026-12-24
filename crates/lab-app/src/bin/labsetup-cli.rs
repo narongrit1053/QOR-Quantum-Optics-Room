@@ -597,6 +597,28 @@ mod tests {
         assert_eq!(back.nodes.len(), doc.nodes.len());
     }
 
+    /// The export has the beams, notes and symbols saved with the project, also without 3D parts.
+    #[test]
+    fn the_export_follows_the_saved_beam_style() {
+        use lab_core::model::{BeamStyle, DiagramNote, NoteShape};
+        let dir = std::env::temp_dir().join(format!("labsetup-cli-svg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let export = |doc: &lab_core::Document| {
+            let (path, out) = (dir.join("a.labsetup"), dir.join("a.svg"));
+            std::fs::write(&path, lab_file::encode_archive(doc).unwrap()).unwrap();
+            assert_eq!(run(Cmd::ExportSvg { path, out: out.clone(), holes: false, labels: true, symbols: false, theme: None, crop: true, arrows: false }), Ok(0));
+            std::fs::read_to_string(out).unwrap()
+        };
+        let mut doc = lab_core::sample::demo_document();
+        assert!(!export(&doc).contains("Beam width"));
+        (doc.svg_export.beam_style, doc.svg_export.beam_ratio) = (BeamStyle::Width, 25.0);
+        assert!(export(&doc).contains(">Beam width ×25<"));
+        let mut sketch = lab_core::Document::new("Sketch");
+        sketch.svg_export.notes.push(DiagramNote { shape: NoteShape::Symbol, symbol: "laser".into(), ..Default::default() });
+        assert!(export(&sketch).contains("href=\"#sym-laser\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn diff_command_compares_two_archives() {
         let dir = std::env::temp_dir().join(format!("labsetup-cli-diff-{}", std::process::id()));

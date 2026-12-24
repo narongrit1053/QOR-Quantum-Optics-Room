@@ -6,9 +6,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to, is_hex_color, note_handles};
+use lab_app::svg::{PartHit, Rendered, SvgOptions, SvgScene, grow_to, is_hex_color, note_area, note_handles};
+use lab_app::svg_symbols;
 use lab_core::glam::DVec2;
-use lab_core::model::{DiagramNote, DiagramPage, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, PartExport, SvgExport, SvgTheme};
+use lab_core::model::{BeamStyle, DiagramNote, DiagramPage, LabelPos, NodeId, NoteFill, NoteKind, NoteShape, PartExport, SvgExport, SvgTheme};
 use lab_ui::{AppWindow, SvgPartRow};
 use slint::{Image, ModelRc, VecModel};
 
@@ -41,6 +42,9 @@ struct NoteDrag {
 
 /// What the next press on the page draws.
 fn tool_note(tool: &str) -> Option<DiagramNote> {
+    if let Some(id) = tool.strip_prefix("symbol:") {
+        return svg_symbols::symbol(id).map(|s| DiagramNote { shape: NoteShape::Symbol, symbol: s.id.clone(), ..Default::default() });
+    }
     let (kind, shape) = match tool {
         "text" => (NoteKind::Text, NoteShape::None),
         "arrow" => (NoteKind::Arrow, NoteShape::None),
@@ -48,6 +52,7 @@ fn tool_note(tool: &str) -> Option<DiagramNote> {
         "line" => (NoteKind::Text, NoteShape::Line),
         "rect" => (NoteKind::Text, NoteShape::Rect),
         "ellipse" => (NoteKind::Text, NoteShape::Ellipse),
+        "beam" => (NoteKind::Text, NoteShape::Beam),
         _ => return None,
     };
     let text = if tool == "text" { "Text".into() } else { String::new() };
@@ -66,6 +71,9 @@ fn snap(from: DVec2, to: DVec2) -> DVec2 {
 
 /// The line a note is drawn along, closed for a box.
 fn note_path(n: &DiagramNote) -> Vec<DVec2> {
+    if let Some(area) = note_area(n) {
+        return area;
+    }
     let (a, b) = (DVec2::new(n.x, n.y), DVec2::new(n.x2, n.y2));
     match n.shape {
         NoteShape::Rect => vec![a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y)],
@@ -186,11 +194,23 @@ impl SvgEditor {
             let n = &self.draft.notes[i];
             let label = self.last.note_labels.get(i).copied().flatten();
             let path = note_path(n);
-            let line = label.is_some_and(|(lo, hi)| at.cmpge(lo).all() && at.cmple(hi).all()) || distance(&path, at) <= slop;
-            let within = n.is_box() && n.fill != NoteFill::None && inside(&path, at);
-            let wins = !n.behind && (line || (within && n.fill == NoteFill::Solid));
+            let on_label = label.is_some_and(|(lo, hi)| at.cmpge(lo).all() && at.cmple(hi).all());
+            let line = on_label || distance(&path, at) <= slop;
+            let within = (n.is_symbol() || n.is_beam() || (n.is_box() && n.fill != NoteFill::None)) && inside(&path, at);
+            // A beam passes behind the symbols, so only its text is on top.
+            let wins = !n.behind && if n.is_beam() { on_label } else { line || (within && (n.is_symbol() || n.fill == NoteFill::Solid)) };
             if above { wins } else { line || within }
         })
+    }
+
+    /// Where a beam's end (or a symbol placed there) goes when it is near the end of another beam
+    /// or the origin of a free symbol. With it the beam that ends there. `skip` is the one that moves.
+    fn joint(&self, skip: usize, at: DVec2, reach: f64) -> Option<(DVec2, Option<usize>)> {
+        let notes = || self.draft.notes.iter().enumerate().filter(move |(i, _)| *i != skip);
+        let ends = notes().filter(|(_, n)| n.is_beam()).map(|(i, n)| (DVec2::new(n.x2, n.y2), Some(i)));
+        let others = notes().filter(|(_, n)| n.is_beam() || n.is_symbol()).map(|(_, n)| (DVec2::new(n.x, n.y), None));
+        // The first of several at one place counts: the end of a beam.
+        ends.chain(others).filter(|(p, _)| p.distance(at) <= reach).min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))
     }
 
     pub fn select(&mut self, id: Option<NodeId>) {
@@ -398,9 +418,16 @@ impl SvgEditor {
         match kind {
             "down" => {
                 let slop = CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
-                if let Some(note) = tool_note(&self.tool) {
+                if let Some(mut note) = tool_note(&self.tool) {
                     self.tool.clear();
-                    self.draft.notes.push(DiagramNote { x: at.x, y: at.y, x2: at.x, y2: at.y, ..note });
+                    let joint = if note.is_beam() || note.is_symbol() { self.joint(usize::MAX, at, 3.0 * slop) } else { None };
+                    let from = joint.map_or(at, |j| j.0);
+                    // A beam that goes on from another one has its size and colour.
+                    if let Some(before) = joint.and_then(|j| j.1).map(|i| &self.draft.notes[i]).filter(|_| note.is_beam()) {
+                        (note.d1, note.d2, note.wavelength) = (before.d2, before.d2, before.wavelength);
+                    }
+                    let to = if note.is_symbol() { from } else { at };
+                    self.draft.notes.push(DiagramNote { x: from.x, y: from.y, x2: to.x, y2: to.y, ..note });
                     self.grab_note(self.draft.notes.len() - 1, at, Some((true, true)), true);
                     return true;
                 }
@@ -434,14 +461,24 @@ impl SvgEditor {
             "move" => {
                 if let Some(d) = &self.note_drag {
                     let delta = at - d.start;
+                    let reach = 3.0 * CLICK_SLOP * self.to_page(x + 1.0, y, w, h).distance(at);
+                    let joint = d.handle.filter(|_| d.original.is_beam()).and_then(|(x2, y2)| {
+                        let o = &d.original;
+                        let end = DVec2::new(if x2 { o.x2 } else { o.x }, if y2 { o.y2 } else { o.y }) + delta;
+                        // Not onto its own other end: that would leave no beam.
+                        let other = DVec2::new(if x2 { o.x } else { o.x2 }, if y2 { o.y } else { o.y2 });
+                        self.joint(d.index, end, reach).map(|j| j.0).filter(|p| p.distance(other) > 1e-6)
+                    });
                     let (i, o, handle) = (d.index, d.original.clone(), d.handle);
                     let n = &mut self.draft.notes[i];
-                    match handle.filter(|_| !n.is_text()) {
+                    match handle.filter(|_| !n.is_text() && !n.is_symbol()) {
                         None => (n.x, n.y, n.x2, n.y2) = (o.x + delta.x, o.y + delta.y, o.x2 + delta.x, o.y2 + delta.y),
                         Some((x2, y2)) => {
                             let from = DVec2::new(if x2 { o.x2 } else { o.x }, if y2 { o.y2 } else { o.y });
                             let mut to = from + delta;
-                            if !n.is_box() {
+                            if let Some(joint) = joint {
+                                to = joint;
+                            } else if !n.is_box() {
                                 to = snap(DVec2::new(if x2 { o.x } else { o.x2 }, if y2 { o.y } else { o.y2 }), to);
                             }
                             *(if x2 { &mut n.x2 } else { &mut n.x }) = to.x;
@@ -482,8 +519,12 @@ impl SvgEditor {
                     let wide = self.last.view_box[2] * 0.08;
                     let n = &mut self.draft.notes[d.index];
                     self.new_text = n.is_text();
-                    // Just a click: a shape of a usual size around it.
-                    if !n.is_text() && DVec2::new(n.x, n.y).distance(DVec2::new(n.x2, n.y2)) <= slop {
+                    let clicked = at.distance(d.start) <= slop;
+                    if clicked && n.is_beam() {
+                        // It starts where the click was, or on the beam it goes on from.
+                        (n.x2, n.y2) = (n.x + 2.0 * wide, n.y);
+                    } else if clicked && !n.is_text() && !n.is_symbol() {
+                        // Just a click: a shape of a usual size around it.
                         let tall = if n.is_box() { wide * 0.6 } else { 0.0 };
                         let c = d.start;
                         (n.x, n.y, n.x2, n.y2) = (c.x - wide, c.y - tall, c.x + wide, c.y + tall);
@@ -522,6 +563,19 @@ impl SvgEditor {
                 self.zoom = 1.0;
             }
             "arrows" => self.draft.arrows = !self.draft.arrows,
+            "beam-style" => {
+                let width = if arg.is_empty() { self.draft.beam_style == BeamStyle::Line } else { arg == "width" };
+                self.draft.beam_style = if width { BeamStyle::Width } else { BeamStyle::Line };
+            }
+            // The slider sends the second one while it moves: not an undo step each.
+            "beam-ratio" | "beam-ratio-drag" => {
+                let Some(ratio) = number(arg.trim().trim_start_matches(['x', '×'])).filter(|r| r.is_finite()) else { return false };
+                self.draft.beam_ratio = ratio.clamp(1.0, 200.0);
+            }
+            "beam-auto" => {
+                let Some(ratio) = self.last.auto_ratio else { return false };
+                (self.draft.beam_style, self.draft.beam_ratio) = (BeamStyle::Width, ratio);
+            }
             "zoom" => match arg {
                 "in" => self.zoom_by(2.0),
                 "out" => self.zoom_by(0.5),
@@ -567,9 +621,30 @@ impl SvgEditor {
                         }
                     }
                     "width" => n.width = number(value).unwrap_or(1.0).clamp(0.25, 10.0),
-                    "size" => n.size = number(value).unwrap_or(1.0).clamp(0.25, 10.0),
+                    "size" => n.size = number(value).unwrap_or(1.0).clamp(if n.is_symbol() { 0.1 } else { 0.25 }, 10.0),
                     "dash" => n.dash = !n.dash,
                     "behind" => n.behind = !n.behind,
+                    "nm" | "d1" | "d2" | "focus" | "focus-d" => {
+                        let Some(v) = number(value.trim()).filter(|v| v.is_finite()) else { return false };
+                        match what {
+                            "nm" => n.wavelength = v.clamp(100.0, 20_000.0),
+                            "d1" => n.d1 = v.clamp(0.0, 1000.0),
+                            "d2" => n.d2 = v.clamp(0.0, 1000.0),
+                            // Shown as a percentage of the way.
+                            "focus" => n.focus = Some(v.clamp(0.0, 100.0) / 100.0),
+                            _ => n.focus_d = v.clamp(0.0, 1000.0),
+                        }
+                    }
+                    "profile" => {
+                        let wide = n.d1.max(n.d2).max(1.0);
+                        n.focus = None;
+                        match value {
+                            "converging" => (n.d1, n.d2) = (wide, wide / 5.0),
+                            "diverging" => (n.d1, n.d2) = (wide / 5.0, wide),
+                            "focus" => (n.d1, n.d2, n.focus, n.focus_d) = (wide, wide, Some(0.5), wide / 8.0),
+                            _ => (n.d1, n.d2) = (wide, wide),
+                        }
+                    }
                     _ => return false,
                 }
             }
@@ -602,6 +677,16 @@ impl SvgEditor {
                 let Ok(id) = arg.parse().map(NodeId) else { return false };
                 let p = self.draft.part_mut(id);
                 (p.label_dx, p.label_dy, p.label_pos) = (0.0, 0.0, LabelPos::Below);
+            }
+            "rotate" | "rot" | "flip" if self.selected_note.is_some() => {
+                let Some(n) = self.selected_note.and_then(|i| self.draft.notes.get_mut(i)).filter(|n| n.is_symbol()) else { return false };
+                match name {
+                    "flip" => n.flip = !n.flip,
+                    _ => {
+                        let Some(turn) = number(arg.trim().trim_end_matches('°')).filter(|v| v.is_finite()) else { return false };
+                        n.rotation = (turn + if name == "rotate" { n.rotation } else { 0.0 }).rem_euclid(360.0);
+                    }
+                }
             }
             "page" => {
                 let (what, value) = arg.split_once(':').unwrap_or((arg, ""));
@@ -1075,6 +1160,128 @@ mod tests {
             e.action(off);
             assert_eq!(e.tool(), "");
         }
+    }
+
+    /// An editor of a project without any 3D part or table, as "New 2D Diagram" makes it.
+    fn blank_editor() -> SvgEditor {
+        let doc = lab_core::Document::new("Sketch");
+        let mut e = SvgEditor::new(SvgScene::new(&doc, &lab_catalog::Catalog::default(), &Default::default()), SvgExport::default());
+        e.set_aspect(4.0 / 3.0);
+        e.render_image(false);
+        e
+    }
+
+    #[test]
+    fn a_free_symbol_is_placed_turned_flipped_and_clicked_exactly() {
+        let mut e = blank_editor();
+        assert!(e.action("tool:symbol:laser"));
+        assert_eq!(e.tool(), "symbol:laser");
+        let at = e.to_page(150.0, 150.0, 400.0, 300.0);
+        drag(&mut e, (150.0, 150.0), (150.0, 150.0));
+        let n = e.draft.notes[0].clone();
+        assert!(n.is_symbol() && n.symbol == "laser" && DVec2::new(n.x, n.y).distance(at) < 1e-6);
+        assert!(e.last.svg.contains("href=\"#sym-laser\"") && e.last.svg.contains("href=\"#back-laser\""));
+        for a in ["rotate:90", "flip", "note-style:size:2", "note-text:Pump", "note-style:behind", "note-style:behind"] {
+            assert!(e.action(a), "{a}");
+        }
+        let n = e.draft.notes[0].clone();
+        assert!(n.rotation == 90.0 && n.flip && n.size == 2.0 && n.text == "Pump");
+        e.render_image(false);
+        assert!(e.last.svg.contains("rotate(90.00) scale(2.0000 -2.0000)") && e.last.svg.contains(">Pump<"));
+        // The laser lies behind its port, 140 mm up the page now: a click there takes it, beside it not.
+        for (x, y, hit) in [(n.x, n.y - 100.0, true), (n.x + 60.0, n.y - 100.0, false), (n.x, n.y + 60.0, false)] {
+            e.action("select-id:");
+            let p = pixel(&e, x, y);
+            click(&mut e, p.0, p.1);
+            assert_eq!(e.selected_note(), hit.then_some(0), "{x} {y}");
+        }
+        e.action("select-note:0");
+        assert!(e.action("note-copy") && e.action("rot:45") && e.action("note-delete"));
+        assert_eq!(e.draft.notes.len(), 1);
+        // Esc puts the symbol away, and one that does not exist is no tool.
+        e.action("tool:symbol:laser");
+        e.action("select-id:");
+        assert_eq!(e.tool(), "");
+        e.action("tool:symbol:nothing");
+        assert_eq!(e.tool(), "");
+    }
+
+    #[test]
+    fn a_beam_goes_on_from_another_one_and_snaps() {
+        let mut e = blank_editor();
+        e.action("tool:beam");
+        drag(&mut e, (60.0, 150.0), (200.0, 153.0));
+        let first = e.draft.notes[0].clone();
+        assert!(first.is_beam() && (first.y - first.y2).abs() < 1e-9, "level");
+        for a in ["nm:532", "d1:12", "d2:4"] {
+            assert!(e.action(&format!("note-style:{a}")), "{a}");
+        }
+        // Started a few pixels beside the end of the first.
+        let end = pixel(&e, first.x2, first.y2);
+        e.action("tool:beam");
+        drag(&mut e, (end.0 + 5.0, end.1 - 4.0), (end.0, end.1 + 80.0));
+        let second = e.draft.notes[1].clone();
+        assert_eq!((second.x, second.y), (first.x2, first.y2));
+        assert!(second.d1 == 4.0 && second.d2 == 4.0 && second.wavelength == 532.0);
+        assert!((second.x2 - second.x).abs() < 1e-9 && second.y2 > second.y, "straight down");
+        // An end goes to the origin of a symbol.
+        e.action("tool:symbol:mirror");
+        drag(&mut e, (320.0, 60.0), (320.0, 60.0));
+        let mirror = e.draft.notes[2].clone();
+        e.action("select-note:1");
+        e.render_image(false);
+        let end = pixel(&e, second.x2, second.y2);
+        drag(&mut e, end, (324.0, 57.0));
+        assert_eq!((e.draft.notes[1].x2, e.draft.notes[1].y2), (mirror.x, mirror.y));
+        // Clicking the symbol there takes the symbol, on the way the beam.
+        e.action("select-id:");
+        click(&mut e, 320.0, 60.0);
+        assert_eq!(e.selected_note(), Some(2));
+        let mid = pixel(&e, (first.x + first.x2) / 2.0, first.y);
+        click(&mut e, mid.0, mid.1);
+        assert_eq!(e.selected_note(), Some(0));
+        for (profile, want) in [("converging", (12.0, 2.4, None)), ("diverging", (2.4, 12.0, None)), ("focus", (12.0, 12.0, Some(0.5))), ("parallel", (12.0, 12.0, None))] {
+            e.action(&format!("note-style:profile:{profile}"));
+            let n = &e.draft.notes[0];
+            assert_eq!((n.d1, n.d2, n.focus), want, "{profile}");
+        }
+        // A click gives a beam of a usual length.
+        e.action("tool:beam");
+        click(&mut e, 100.0, 250.0);
+        let n = e.draft.notes.last().unwrap();
+        assert!(n.x2 > n.x + 20.0 && n.y == n.y2);
+    }
+
+    #[test]
+    fn the_beam_width_is_switched_set_and_picked() {
+        let mut e = demo_editor();
+        assert!(e.action("beam-style") && e.draft.beam_style == BeamStyle::Width);
+        assert!(e.action("beam-ratio:500") && e.draft.beam_ratio == 200.0);
+        assert!(e.action("beam-ratio: x25 ") && e.draft.beam_ratio == 25.0);
+        assert!(!e.action("beam-ratio:wide") && e.draft.beam_ratio == 25.0);
+        e.action("beam-style:line");
+        assert!(e.action("beam-auto") && e.draft.beam_style == BeamStyle::Width);
+        assert!((1.0..=200.0).contains(&e.draft.beam_ratio) && e.draft.beam_ratio != 25.0);
+        assert!(e.final_svg().contains("Beam width ×"));
+        assert!(!blank_editor().action("beam-auto"), "no beams");
+    }
+
+    #[test]
+    fn the_page_without_parts_stays_in_place_while_drawing() {
+        let mut e = blank_editor();
+        let page = e.last.view_box;
+        for (i, tool) in ["symbol:laser", "symbol:mirror", "text"].iter().enumerate() {
+            e.action(&format!("tool:{tool}"));
+            click(&mut e, 120.0 + 60.0 * i as f64, 150.0);
+            assert_eq!(e.last.view_box, page, "{tool}");
+        }
+        // The exported page is only as large as the drawing.
+        let svg = e.final_svg();
+        assert!(!svg.contains("handle") && svg.contains("href=\"#sym-mirror\""));
+        e.set_aspect(0.0);
+        e.action("select-id:");
+        e.render_image(false);
+        assert!(e.last.view_box[2] < page[2]);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 import { Theme } from "theme.slint";
 import { SegmentedControl, PillButton, IconButton } from "components.slint";
-import { TextField } from "fields.slint";
+import { TextField, NumberField } from "fields.slint";
 import { Icon } from "icons.slint";
 
 // A row of the Objects list: kind 0 a part (id is its node id), 1 a note (id is its index).
@@ -24,6 +24,17 @@ export struct DiagramIssue {
     text: string,
     fix: string,
     level: int,
+}
+
+// A symbol of the palette, and a group of them.
+export struct SymbolTile {
+    id: string,
+    name: string,
+    image: image,
+}
+export struct SymbolGroup {
+    title: string,
+    symbols: [SymbolTile],
 }
 
 export global Diagram {
@@ -63,12 +74,34 @@ export global Diagram {
     in-out property <float> note-size;
     in-out property <bool> note-dash;
     in-out property <bool> note-behind;
-    // The drawing tool in use: "" (select), text, arrow, dimension, line, rect or ellipse.
+    // A free symbol: its scale, angle (degrees) and mirroring.
+    in-out property <bool> note-is-symbol;
+    in-out property <string> note-scale;
+    in-out property <string> note-angle;
+    in-out property <bool> note-flip;
+    // A beam drawn by hand: wavelength, widths and focus as text ("" without a focus).
+    in-out property <bool> note-is-beam;
+    in-out property <string> note-nm;
+    in-out property <string> note-d1;
+    in-out property <string> note-d2;
+    in-out property <string> note-focus;
+    in-out property <string> note-focus-d;
+    // 0 parallel, 1 converging, 2 diverging, 3 focus.
+    in-out property <int> note-profile;
+    // Calculated beams are drawn as wide as they are, times the ratio.
+    in-out property <bool> beam-wide;
+    in-out property <float> beam-ratio: 10;
+    in-out property <string> beam-ratio-text;
+    // The drawing tool in use: "" (select), text, arrow, dimension, line, rect, ellipse, beam or
+    // "symbol:<id>".
     in-out property <string> tool;
     in-out property <string> page-name;
     in-out property <string> page-scale;
     in-out property <[DiagramIssue]> issues;
-    in-out property <[string]> symbols;
+    in-out property <[SymbolGroup]> palette;
+    in-out property <string> palette-search;
+    // A click in the palette places a new symbol (true) or changes the selected part's (false).
+    in-out property <bool> palette-add: true;
     in-out property <int> left-tab;
     in-out property <int> bottom-tab;
     callback action(string);
@@ -108,15 +141,78 @@ component Caption inherits Text {
 component Line inherits HorizontalLayout {
     in property <string> label;
     height: 32px;
-    spacing: 8px;
+    spacing: 4px;
     Text {
         text: root.label;
-        width: 70px;
+        width: 74px;
         color: Theme.text-secondary;
         font-size: Theme.font-body;
         vertical-alignment: center;
     }
     @children
+}
+
+// The width ratio of the beams: a slider from 1 to 200 (equal steps are equal factors), a box
+// and a button that picks it.
+export component BeamRatio inherits HorizontalLayout {
+    in property <string> id;
+    spacing: 6px;
+    rail := Rectangle {
+        horizontal-stretch: 1;
+        min-width: 60px;
+        height: 26px;
+        opacity: Diagram.beam-wide ? 1 : 0.45;
+        accessible-role: slider;
+        accessible-label: "Beam width ratio";
+        accessible-value: Diagram.beam-ratio-text;
+        property <float> at: clamp(log(max(1, Diagram.beam-ratio), 10) / 2.30103, 0, 1);
+        property <length> room: self.width - 14px;
+        function set(kind: string) {
+            Diagram.beam-ratio = pow(10, clamp((drag.mouse-x - 7px) / self.room, 0, 1) * 2.30103);
+            Diagram.beam-ratio = Diagram.beam-ratio < 10 ? round(Diagram.beam-ratio * 10) / 10 : round(Diagram.beam-ratio);
+            Diagram.action(kind + Diagram.beam-ratio);
+        }
+        Rectangle {
+            x: 7px;
+            y: 12px;
+            width: rail.room;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.control-hover;
+            Rectangle { x: 0; width: parent.width * rail.at; height: 3px; border-radius: 1.5px; background: Theme.accent; }
+        }
+        Rectangle {
+            x: rail.room * rail.at;
+            y: 6px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Theme.accent;
+        }
+        drag := TouchArea {
+            enabled: Diagram.beam-wide;
+            moved => { if (self.pressed) { rail.set("beam-ratio-drag:"); } }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { rail.set("beam-ratio-drag:"); }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { rail.set("beam-ratio:"); }
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        NumberField {
+            id: root.id;
+            field-width: 58px;
+            unit: "×";
+            enabled: Diagram.beam-wide;
+            value: Diagram.beam-ratio-text;
+            committed(id, text) => { Diagram.action("beam-ratio:" + text); return true; }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        PillButton { label: "Auto"; clicked => { Diagram.action("beam-auto"); } }
+    }
 }
 
 // A layer toggle: an eye and a name.
@@ -393,6 +489,8 @@ export component DiagramLeftDock inherits Rectangle {
 // Right dock: the selected part's symbol placement and label, a note, or the page settings.
 export component DiagramPropsDock inherits Rectangle {
     background: Theme.dock-bg;
+    // A shape or text, with a colour, line and fill of its own.
+    property <bool> styled: !Diagram.note-is-symbol && !Diagram.note-is-beam;
     TouchArea { }
     Rectangle { x: 0; width: 1px; background: Theme.hairline; }
     VerticalLayout {
@@ -511,8 +609,86 @@ export component DiagramPropsDock inherits Rectangle {
                     }
                 }
             }
+            if Diagram.note-is-symbol: VerticalLayout {
+                spacing: 4px;
+                Caption { text: "SYMBOL"; }
+                Line {
+                    label: "Rotation";
+                    SegmentedControl {
+                        horizontal-stretch: 1;
+                        compact: true;
+                        floating: false;
+                        items: ["0°", "90°", "180°", "270°"];
+                        current: Diagram.note-angle == "0" ? 0 : Diagram.note-angle == "90" ? 1 : Diagram.note-angle == "180" ? 2 : Diagram.note-angle == "270" ? 3 : -1;
+                        selected(i) => { Diagram.action("rot:" + (i * 90)); }
+                    }
+                }
+                Line {
+                    label: "Angle";
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        NumberField { id: "diagram.note.angle"; stretch: true; unit: "°"; value: Diagram.note-angle; committed(id, text) => { Diagram.action("rot:" + text); return true; } }
+                    }
+                }
+                Line {
+                    label: "Mirror";
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        PillButton { label: Diagram.note-flip ? "⇋ Flipped" : "⇋ Flip"; primary: Diagram.note-flip; clicked => { Diagram.action("flip"); } }
+                    }
+                }
+                Line {
+                    label: "Scale";
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        NumberField { id: "diagram.note.scale"; stretch: true; unit: "×"; value: Diagram.note-scale; committed(id, text) => { Diagram.action("note-style:size:" + text); return true; } }
+                    }
+                }
+            }
+            if Diagram.note-is-beam: VerticalLayout {
+                spacing: 4px;
+                Caption { text: "BEAM"; }
+                SegmentedControl {
+                    compact: true;
+                    floating: false;
+                    items: ["Parallel", "Converging", "Diverging", "Focus"];
+                    current: Diagram.note-profile;
+                    selected(i) => { Diagram.action("note-style:profile:" + (i == 1 ? "converging" : i == 2 ? "diverging" : i == 3 ? "focus" : "parallel")); }
+                }
+                for f in [
+                    { label: "Wavelength", id: "nm", unit: "nm", focus: false },
+                    { label: "Start width", id: "d1", unit: "mm", focus: false },
+                    { label: "End width", id: "d2", unit: "mm", focus: false },
+                    { label: "Focus at", id: "focus", unit: "%", focus: true },
+                    { label: "Focus width", id: "focus-d", unit: "mm", focus: true },
+                ]: Line {
+                    visible: !f.focus || Diagram.note-profile == 3;
+                    height: self.visible ? 32px : 0px;
+                    label: f.label;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        NumberField {
+                            id: "diagram.note." + f.id;
+                            stretch: true;
+                            unit: f.unit;
+                            value: f.id == "nm" ? Diagram.note-nm : f.id == "d1" ? Diagram.note-d1 : f.id == "d2" ? Diagram.note-d2 : f.id == "focus" ? Diagram.note-focus : Diagram.note-focus-d;
+                            committed(id, text) => { Diagram.action("note-style:" + f.id + ":" + text); return true; }
+                        }
+                    }
+                }
+                Text {
+                    text: "An illustration: the widths are drawn as typed, in mm on the page. They are not calculated.";
+                    color: Theme.text-tertiary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+            }
             Caption { text: "STYLE"; }
-            Line {
+            if root.styled: Line {
                 label: "Colour";
                 for c in [
                     { hex: "", paint: #111111 },
@@ -535,7 +711,7 @@ export component DiagramPropsDock inherits Rectangle {
                     }
                 }
             }
-            Line {
+            if root.styled: Line {
                 label: "Own colour";
                 VerticalLayout {
                     alignment: center;
@@ -560,7 +736,7 @@ export component DiagramPropsDock inherits Rectangle {
                     selected(i) => { Diagram.action("note-style:fill:" + (i == 1 ? "light" : i == 2 ? "solid" : "none")); }
                 }
             }
-            if !Diagram.note-is-text: Line {
+            if root.styled && !Diagram.note-is-text: Line {
                 label: "Line";
                 SegmentedControl {
                     horizontal-stretch: 1;
@@ -571,7 +747,7 @@ export component DiagramPropsDock inherits Rectangle {
                     selected(i) => { Diagram.action("note-style:width:" + (i == 0 ? 1 : i == 1 ? 2 : 4)); }
                 }
             }
-            if !Diagram.note-is-text: Line {
+            if root.styled && !Diagram.note-is-text: Line {
                 label: "Dashed";
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
@@ -579,7 +755,7 @@ export component DiagramPropsDock inherits Rectangle {
                     PillButton { label: Diagram.note-dash ? "On" : "Off"; primary: Diagram.note-dash; clicked => { Diagram.action("note-style:dash"); } }
                 }
             }
-            Line {
+            if !Diagram.note-is-symbol: Line {
                 label: "Text size";
                 SegmentedControl {
                     horizontal-stretch: 1;
@@ -609,7 +785,9 @@ export component DiagramPropsDock inherits Rectangle {
                 Rectangle { }
             }
             Text {
-                text: Diagram.note-is-text ? "Drag it on the page to move it. Arrow keys nudge it, Ctrl+D duplicates."
+                text: Diagram.note-is-symbol ? "Drag it on the page to move it. R rotates, F flips, F2 edits the label, Ctrl+D duplicates."
+                    : Diagram.note-is-beam ? "Drag a white square to move an end: it snaps to other beams, symbols and 45° steps. A new beam started on this one's end goes on from it."
+                    : Diagram.note-is-text ? "Drag it on the page to move it. Arrow keys nudge it, Ctrl+D duplicates."
                     : "Drag its line to move it, or a white square to change its size. Arrow keys nudge it, Ctrl+D duplicates.";
                 color: Theme.text-tertiary;
                 font-size: Theme.font-caption;
@@ -657,10 +835,29 @@ export component DiagramPropsDock inherits Rectangle {
                 PillButton { label: "Use view as area"; clicked => { Diagram.action("page:area"); } }
                 PillButton { label: "Fit"; clicked => { Diagram.action("page:fit"); } }
             }
+            Caption { text: "BEAMS OF THE 3D LAYOUT"; }
+            Line {
+                label: "Draw as";
+                SegmentedControl {
+                    horizontal-stretch: 1;
+                    compact: true;
+                    floating: false;
+                    items: ["Line", "Width"];
+                    current: Diagram.beam-wide ? 1 : 0;
+                    selected(i) => { Diagram.action(i == 1 ? "beam-style:width" : "beam-style:line"); }
+                }
+            }
+            BeamRatio { id: "diagram.beam.ratio"; height: 32px; }
             Text {
-                text: Diagram.tool == "text" ? "Click on the page where the text goes. Esc cancels."
+                text: Diagram.beam-wide ? "Real beam diameter times this ratio, the same for every beam." : "Width shows how beams converge and diverge.";
+                color: Theme.text-tertiary;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Diagram.tool == "text" || Diagram.tool.starts-with("symbol:") ? "Click on the page where it goes. Esc cancels."
                     : Diagram.tool != "" ? "Drag on the page to draw. Esc cancels."
-                    : "Click a part, note or shape on the page to edit it. R rotates, F flips, F2 edits the label. Insert adds text and shapes.";
+                    : "Click a part, note or shape on the page to edit it. R rotates, F flips, F2 edits the label. Insert adds symbols, beams, text and shapes.";
                 color: Diagram.tool != "" ? Theme.accent-text : Theme.text-tertiary;
                 font-size: Theme.font-caption;
                 wrap: word-wrap;
@@ -695,36 +892,123 @@ export component DiagramBottomDock inherits Rectangle {
             vertical-stretch: 1;
             padding: 8px;
             spacing: 6px;
-            Text {
-                text: Diagram.sel-kind == 1 ? "Click a symbol to use it for " + Diagram.sel-name + "." : "Select a part on the page, then click a symbol to use it.";
-                color: Theme.text-secondary;
-                font-size: Theme.font-caption;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    SegmentedControl {
+                        compact: true;
+                        floating: false;
+                        segment-width: 150px;
+                        items: ["Add to page", Diagram.sel-kind == 1 ? "Change " + Diagram.sel-name : "Change part"];
+                        current: Diagram.palette-add ? 0 : 1;
+                        selected(i) => {
+                            Diagram.palette-add = i == 0;
+                            if (i == 1 && Diagram.tool != "") { Diagram.action("select-id:"); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TextField {
+                        id: "diagram.palette.search";
+                        field-width: 170px;
+                        placeholder: "Search symbols…";
+                        value: Diagram.palette-search;
+                        edited(id, text) => { Diagram.action("palette:" + text); }
+                        committed(id, text) => { return true; }
+                    }
+                }
+                if !Diagram.palette-add: VerticalLayout {
+                    alignment: center;
+                    PillButton { label: "Auto"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:Auto"); } }
+                }
+                if !Diagram.palette-add: VerticalLayout {
+                    alignment: center;
+                    PillButton { label: "None"; enabled: Diagram.sel-kind == 1; clicked => { Diagram.action("symbol:None"); } }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: Diagram.palette-add ? (Diagram.tool.starts-with("symbol:") ? "Now click on the page. Esc cancels." : "Pick a symbol, then click on the page to place it.")
+                        : Diagram.sel-kind == 1 ? "Click a symbol to use it for this part." : "Select a part of the 3D layout on the page first.";
+                    color: Diagram.palette-add && Diagram.tool.starts-with("symbol:") ? Theme.accent-text : Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
             sym := Flickable {
                 vertical-stretch: 1;
                 mouse-drag-pan-enabled: false;
-                property <int> cols: max(1, floor(self.width / 112px));
-                content-height: (floor((Diagram.symbols.length + cols - 1) / cols)) * 40px;
-                for name[i] in Diagram.symbols: Rectangle {
-                    x: mod(i, sym.cols) * 112px;
-                    y: floor(i / sym.cols) * 40px;
-                    width: 106px;
-                    height: 34px;
-                    border-radius: Theme.radius-control;
-                    background: s-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-2;
-                    opacity: Diagram.sel-kind == 1 ? 1 : 0.5;
-                    Text {
-                        x: 8px;
-                        width: parent.width - 16px;
-                        text: name;
-                        color: Theme.text;
-                        font-size: Theme.font-caption;
-                        vertical-alignment: center;
-                        overflow: elide;
+                property <int> cols: max(1, floor(self.width / 98px));
+                content-height: groups.preferred-height;
+                groups := VerticalLayout {
+                    width: sym.width;
+                    alignment: start;
+                    if Diagram.palette.length == 0: Text {
+                        text: "No symbol matches the search.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
                     }
-                    s-touch := TouchArea {
-                        enabled: Diagram.sel-kind == 1;
-                        clicked => { Diagram.action("symbol:" + name); }
+                    for group in Diagram.palette: Rectangle {
+                        height: 22px + ceil(group.symbols.length / sym.cols) * 80px;
+                        Text {
+                            x: 0;
+                            y: 0;
+                            height: 20px;
+                            text: group.title;
+                            color: Theme.text-tertiary;
+                            font-size: Theme.font-caption;
+                            font-weight: 600;
+                            letter-spacing: 0.6px;
+                            vertical-alignment: center;
+                        }
+                        for s[i] in group.symbols: Rectangle {
+                            x: mod(i, sym.cols) * 98px;
+                            y: 22px + floor(i / sym.cols) * 80px;
+                            width: 92px;
+                            height: 74px;
+                            border-radius: Theme.radius-control;
+                            background: s-touch.has-hover ? Theme.control-hover : Theme.subtle-bg-2;
+                            border-width: Diagram.tool == "symbol:" + s.id ? 2px : 0px;
+                            border-color: Theme.accent;
+                            opacity: s-touch.enabled ? 1 : 0.5;
+                            accessible-role: button;
+                            accessible-label: s.name;
+                            Rectangle {
+                                x: 4px;
+                                y: 4px;
+                                width: parent.width - 8px;
+                                height: 46px;
+                                border-radius: 4px;
+                                background: Theme.paper;
+                                Image {
+                                    x: 6px;
+                                    y: 3px;
+                                    width: parent.width - 12px;
+                                    height: parent.height - 6px;
+                                    source: s.image;
+                                    image-fit: contain;
+                                }
+                            }
+                            Text {
+                                x: 4px;
+                                y: 52px;
+                                width: parent.width - 8px;
+                                height: 18px;
+                                text: s.name;
+                                color: Theme.text;
+                                font-size: Theme.font-caption;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            s-touch := TouchArea {
+                                enabled: Diagram.palette-add || Diagram.sel-kind == 1;
+                                clicked => { Diagram.action(Diagram.palette-add ? "tool:symbol:" + s.id : "symbol:" + s.name); }
+                            }
+                        }
                     }
                 }
             }

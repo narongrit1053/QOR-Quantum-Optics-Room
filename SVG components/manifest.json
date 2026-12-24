@@ -7,6 +7,7 @@
    "id": "laser",
    "name": "Laser head",
    "family": "source",
+   "group": "Sources",
    "kinds": [
     "source"
    ],
@@ -33,6 +34,7 @@
    "id": "plate-wave",
    "name": "Wave plate",
    "family": "plate",
+   "group": "Optics",
    "kinds": [
     "hwp",
     "qwp",
@@ -61,6 +63,7 @@
    "id": "plate-pol",
    "name": "Linear polarizer",
    "family": "plate",
+   "group": "Optics",
    "kinds": [
     "polarizer"
    ],
@@ -84,6 +87,7 @@
    "id": "plate-filter",
    "name": "Filter",
    "family": "plate",
+   "group": "Optics",
    "kinds": [
     "filter"
    ],
@@ -105,6 +109,7 @@
    "id": "plate-dichroic",
    "name": "Dichroic mirror",
    "family": "plate",
+   "group": "Optics",
    "kinds": [
     "dichroic"
    ],
@@ -128,6 +133,7 @@
    "id": "plate-split",
    "name": "Plate beamsplitter",
    "family": "plate",
+   "group": "Optics",
    "kinds": [
     "bs",
     "splitter"
@@ -150,6 +156,7 @@
    "id": "mirror",
    "name": "Flat mirror",
    "family": "mirror",
+   "group": "Optics",
    "kinds": [
     "mirror"
    ],
@@ -175,6 +182,7 @@
    "id": "cube-bs",
    "name": "Beamsplitter cube",
    "family": "cube",
+   "group": "Optics",
    "kinds": [
     "bs",
     "splitter"
@@ -202,6 +210,7 @@
    "id": "cube-pbs",
    "name": "Polarizing beamsplitter cube",
    "family": "cube",
+   "group": "Optics",
    "kinds": [
     "pbs"
    ],
@@ -226,6 +235,7 @@
    "id": "lens-convex",
    "name": "Lens, biconvex (f > 0)",
    "family": "lens",
+   "group": "Optics",
    "kinds": [
     "lens"
    ],
@@ -253,6 +263,7 @@
    "id": "lens-concave",
    "name": "Lens, biconcave (f < 0)",
    "family": "lens",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -272,6 +283,7 @@
    "id": "lens-plano-convex",
    "name": "Lens, plano-convex (curved side faces the beam)",
    "family": "lens",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -291,6 +303,7 @@
    "id": "lens-plano-concave",
    "name": "Lens, plano-concave (curved side faces the beam)",
    "family": "lens",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -310,6 +323,7 @@
    "id": "lens-meniscus-convex",
    "name": "Lens, positive meniscus",
    "family": "lens",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -329,6 +343,7 @@
    "id": "lens-meniscus-concave",
    "name": "Lens, negative meniscus",
    "family": "lens",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -348,6 +363,7 @@
    "id": "box-aom",
    "name": "Acousto-optic modulator (AOM)",
    "family": "box",
+   "group": "Optics",
    "kinds": [
     "aom"
    ],
@@ -372,6 +388,7 @@
    "id": "box-eom",
    "name": "Electro-optic modulator (EOM)",
    "family": "box",
+   "group": "Optics",
    "kinds": [
     "eom"
    ],
@@ -395,6 +412,7 @@
    "id": "box-iso",
    "name": "Optical (Faraday) isolator",
    "family": "box",
+   "group": "Optics",
    "kinds": [
     "isolator"
    ],
@@ -418,6 +436,7 @@
    "id": "box-crystal",
    "name": "Nonlinear crystal in oven",
    "family": "box",
+   "group": "Optics",
    "kinds": [
     "crystal"
    ],
@@ -443,6 +462,7 @@
    "id": "box-cell",
    "name": "Vapour cell",
    "family": "box",
+   "group": "Experiment",
    "kinds": [
     "cell"
    ],
@@ -464,6 +484,7 @@
    "id": "detector-pd",
    "name": "Photodetector (amplified)",
    "family": "detector",
+   "group": "Detectors",
    "kinds": [
     "detector"
    ],
@@ -487,6 +508,7 @@
    "id": "detector-spcm",
    "name": "Single-photon counter (SPCM)",
    "family": "detector",
+   "group": "Detectors",
    "kinds": [],
    "generators": [
     "spcm"
@@ -510,6 +532,7 @@
    "id": "detector-cam",
    "name": "Camera",
    "family": "detector",
+   "group": "Detectors",
    "kinds": [],
    "generators": [
     "camera"
@@ -531,6 +554,7 @@
    "id": "coupler",
    "name": "Fibre port (collimator)",
    "family": "coupler",
+   "group": "Fibre",
    "kinds": [
     "fiber"
    ],
@@ -556,6 +580,7 @@
    "id": "aperture",
    "name": "Iris diaphragm",
    "family": "aperture",
+   "group": "Optics",
    "kinds": [
     "iris"
    ],
@@ -579,6 +604,7 @@
    "id": "block",
    "name": "Beam block",
    "family": "block",
+   "group": "Optics",
    "kinds": [
     "dump"
    ],
@@ -602,6 +628,7 @@
    "id": "prism",
    "name": "Prism",
    "family": "dispersive",
+   "group": "Optics",
    "kinds": [
     "prism"
    ],
@@ -623,6 +650,7 @@
    "id": "grating",
    "name": "Diffraction grating",
    "family": "dispersive",
+   "group": "Optics",
    "kinds": [
     "grating"
    ],
@@ -644,6 +672,7 @@
    "id": "mirror-concave",
    "name": "Curved (concave) mirror",
    "family": "mirror",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -663,6 +692,7 @@
    "id": "cavity-open",
    "name": "Optical cavity (two mirrors and beam mode)",
    "family": "cavity",
+   "group": "Optics",
    "kinds": [
     "cavity"
    ],
@@ -692,6 +722,7 @@
    "id": "cavity",
    "name": "Optical cavity (spacer body)",
    "family": "cavity",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -717,6 +748,7 @@
    "id": "cavity-open-pzt",
    "name": "Optical cavity (two mirrors, beam mode, PZT)",
    "family": "cavity",
+   "group": "Optics",
    "kinds": [],
    "generators": [],
    "parts": [],
@@ -737,6 +769,980 @@
     "from": 0,
     "to": 100
    }
+  },
+  {
+   "id": "lens-cylindrical",
+   "name": "Cylindrical lens",
+   "family": "lens",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -3,
+    -11,
+    3.64,
+    11
+   ],
+   "size": [
+    6.64,
+    22
+   ],
+   "glass": true
+  },
+  {
+   "id": "axicon",
+   "name": "Axicon",
+   "family": "lens",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -4,
+    -12.7,
+    5.83,
+    12.7
+   ],
+   "size": [
+    9.83,
+    25.4
+   ],
+   "glass": true
+  },
+  {
+   "id": "objective",
+   "name": "Microscope objective",
+   "family": "lens",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -13,
+    44.5,
+    13
+   ],
+   "size": [
+    44.5,
+    26
+   ]
+  },
+  {
+   "id": "beam-expander",
+   "name": "Beam expander (telescope)",
+   "family": "lens",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -28,
+    -15.83,
+    28,
+    15.83
+   ],
+   "size": [
+    56,
+    31.66
+   ],
+   "glass": true
+  },
+  {
+   "id": "retroreflector",
+   "name": "Retroreflector (corner cube)",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -12.7,
+    14.3,
+    12.7
+   ],
+   "size": [
+    14.3,
+    25.4
+   ],
+   "glass": true
+  },
+  {
+   "id": "mirror-flip",
+   "name": "Flip mirror",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -12.7,
+    31,
+    18.2
+   ],
+   "size": [
+    31,
+    30.9
+   ]
+  },
+  {
+   "id": "mirror-piezo",
+   "name": "Piezo mirror",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -12.7,
+    19,
+    12.7
+   ],
+   "size": [
+    19,
+    25.4
+   ]
+  },
+  {
+   "id": "mirror-d",
+   "name": "D-shaped (pick-off) mirror",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -3,
+    6,
+    19
+   ],
+   "size": [
+    6,
+    22
+   ]
+  },
+  {
+   "id": "galvo",
+   "name": "Galvo scanning mirror",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -11,
+    20.5,
+    11
+   ],
+   "size": [
+    20.5,
+    22
+   ]
+  },
+  {
+   "id": "slm",
+   "name": "Spatial light modulator (SLM)",
+   "family": "modulator",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -16,
+    29,
+    16
+   ],
+   "size": [
+    29,
+    32
+   ]
+  },
+  {
+   "id": "dmd",
+   "name": "Digital micromirror device (DMD)",
+   "family": "modulator",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    0,
+    -16,
+    29,
+    16
+   ],
+   "size": [
+    29,
+    32
+   ]
+  },
+  {
+   "id": "faraday-rotator",
+   "name": "Faraday rotator",
+   "family": "box",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -19,
+    -14,
+    19,
+    14
+   ],
+   "size": [
+    38,
+    28
+   ]
+  },
+  {
+   "id": "shutter",
+   "name": "Beam shutter",
+   "family": "aperture",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -2.5,
+    -15,
+    11.6,
+    15
+   ],
+   "size": [
+    14.1,
+    30
+   ],
+   "glass": true
+  },
+  {
+   "id": "chopper",
+   "name": "Optical chopper",
+   "family": "aperture",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -14.5,
+    -5,
+    14.5,
+    24
+   ],
+   "size": [
+    29,
+    29
+   ],
+   "glass": true
+  },
+  {
+   "id": "crystal-poled",
+   "name": "Periodically poled crystal",
+   "family": "box",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -20,
+    -5,
+    20,
+    5
+   ],
+   "size": [
+    40,
+    10
+   ],
+   "glass": true
+  },
+  {
+   "id": "delay-stage",
+   "name": "Optical delay stage",
+   "family": "mirror",
+   "group": "Optics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "-y",
+   "bbox": [
+    -20,
+    -16,
+    34,
+    24
+   ],
+   "size": [
+    54,
+    40
+   ],
+   "glass": true
+  },
+  {
+   "id": "lamp",
+   "name": "Lamp or LED",
+   "family": "source",
+   "group": "Sources",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -30,
+    -14.1,
+    0,
+    14.1
+   ],
+   "size": [
+    30,
+    28.2
+   ]
+  },
+  {
+   "id": "optical-amplifier",
+   "name": "Optical amplifier (TA, EDFA)",
+   "family": "source",
+   "group": "Sources",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -18,
+    -16.4,
+    17.09,
+    16.4
+   ],
+   "size": [
+    35.09,
+    32.8
+   ]
+  },
+  {
+   "id": "laser-fibre",
+   "name": "Fibre laser",
+   "family": "source",
+   "group": "Sources",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -62,
+    -15,
+    0,
+    15
+   ],
+   "size": [
+    62,
+    30
+   ]
+  },
+  {
+   "id": "fibre-splitter",
+   "name": "Fibre splitter or combiner",
+   "family": "fibre",
+   "group": "Fibre",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -26,
+    -9,
+    26,
+    9
+   ],
+   "size": [
+    52,
+    18
+   ]
+  },
+  {
+   "id": "fibre-coil",
+   "name": "Fibre coil",
+   "family": "fibre",
+   "group": "Fibre",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -28,
+    -26,
+    28,
+    4
+   ],
+   "size": [
+    56,
+    30
+   ]
+  },
+  {
+   "id": "power-meter",
+   "name": "Optical power meter",
+   "family": "detector",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -15,
+    37,
+    15
+   ],
+   "size": [
+    37,
+    30
+   ]
+  },
+  {
+   "id": "wavemeter",
+   "name": "Wavemeter",
+   "family": "detector",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -15,
+    37,
+    15
+   ],
+   "size": [
+    37,
+    30
+   ]
+  },
+  {
+   "id": "spectrometer",
+   "name": "Spectrometer",
+   "family": "detector",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -15,
+    43,
+    15
+   ],
+   "size": [
+    43,
+    30
+   ]
+  },
+  {
+   "id": "beam-profiler",
+   "name": "Beam profiler",
+   "family": "detector",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    0,
+    -15,
+    37,
+    15
+   ],
+   "size": [
+    37,
+    30
+   ]
+  },
+  {
+   "id": "oscilloscope",
+   "name": "Oscilloscope",
+   "family": "instrument",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -24,
+    -16,
+    24,
+    16
+   ],
+   "size": [
+    48,
+    32
+   ]
+  },
+  {
+   "id": "spectrum-analyser",
+   "name": "Spectrum analyser",
+   "family": "instrument",
+   "group": "Detectors",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -24,
+    -16,
+    24,
+    16
+   ],
+   "size": [
+    48,
+    32
+   ]
+  },
+  {
+   "id": "signal-generator",
+   "name": "Signal generator (RF, function)",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -14,
+    -12,
+    14,
+    12
+   ],
+   "size": [
+    28,
+    24
+   ]
+  },
+  {
+   "id": "rf-amplifier",
+   "name": "RF amplifier",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -14,
+    -13.63,
+    13.46,
+    13.63
+   ],
+   "size": [
+    27.46,
+    27.26
+   ]
+  },
+  {
+   "id": "rf-mixer",
+   "name": "RF mixer",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -11,
+    -11,
+    11,
+    11
+   ],
+   "size": [
+    22,
+    22
+   ]
+  },
+  {
+   "id": "rf-splitter",
+   "name": "RF splitter or combiner",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -14,
+    -12,
+    14,
+    12
+   ],
+   "size": [
+    28,
+    24
+   ]
+  },
+  {
+   "id": "phase-shifter",
+   "name": "Phase shifter",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -12,
+    -12,
+    12,
+    12
+   ],
+   "size": [
+    24,
+    24
+   ]
+  },
+  {
+   "id": "low-pass-filter",
+   "name": "Low-pass filter",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -14,
+    -12,
+    14,
+    12
+   ],
+   "size": [
+    28,
+    24
+   ]
+  },
+  {
+   "id": "servo",
+   "name": "PID servo",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -16,
+    -12,
+    16,
+    12
+   ],
+   "size": [
+    32,
+    24
+   ]
+  },
+  {
+   "id": "lock-in",
+   "name": "Lock-in amplifier",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -22,
+    -12,
+    22,
+    12
+   ],
+   "size": [
+    44,
+    24
+   ]
+  },
+  {
+   "id": "hv-driver",
+   "name": "High-voltage or piezo driver",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -18,
+    -12,
+    18,
+    12
+   ],
+   "size": [
+    36,
+    24
+   ]
+  },
+  {
+   "id": "power-supply",
+   "name": "DC power supply",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -18,
+    -12,
+    18,
+    12
+   ],
+   "size": [
+    36,
+    24
+   ]
+  },
+  {
+   "id": "computer",
+   "name": "Computer or DAQ",
+   "family": "electronics",
+   "group": "Electronics",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -22,
+    -16,
+    22,
+    16
+   ],
+   "size": [
+    44,
+    32
+   ]
+  },
+  {
+   "id": "vacuum-chamber",
+   "name": "Vacuum chamber",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -42,
+    -42,
+    42,
+    42
+   ],
+   "size": [
+    84,
+    84
+   ],
+   "glass": true
+  },
+  {
+   "id": "atom-cloud",
+   "name": "Atom cloud (MOT)",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -10,
+    -10,
+    10,
+    10
+   ],
+   "size": [
+    20,
+    20
+   ],
+   "glass": true
+  },
+  {
+   "id": "ion-trap",
+   "name": "Ion trap",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -26,
+    -13,
+    26,
+    13
+   ],
+   "size": [
+    52,
+    26
+   ],
+   "glass": true
+  },
+  {
+   "id": "coil-pair",
+   "name": "Coil pair (Helmholtz, anti-Helmholtz)",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -24,
+    -26,
+    24,
+    26
+   ],
+   "size": [
+    48,
+    52
+   ],
+   "glass": true
+  },
+  {
+   "id": "magnet",
+   "name": "Permanent magnet",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -20,
+    -7,
+    20,
+    7
+   ],
+   "size": [
+    40,
+    14
+   ]
+  },
+  {
+   "id": "cryostat",
+   "name": "Cryostat",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -31.5,
+    -30,
+    31.5,
+    30
+   ],
+   "size": [
+    63,
+    60
+   ],
+   "glass": true
+  },
+  {
+   "id": "sample",
+   "name": "Sample",
+   "family": "experiment",
+   "group": "Experiment",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -5.5,
+    -14,
+    5.5,
+    14
+   ],
+   "size": [
+    11,
+    28
+   ],
+   "glass": true
+  },
+  {
+   "id": "blank-box",
+   "name": "Blank box",
+   "family": "generic",
+   "group": "Generic",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -20,
+    -12,
+    20,
+    12
+   ],
+   "size": [
+    40,
+    24
+   ]
+  },
+  {
+   "id": "circle-node",
+   "name": "Circle node",
+   "family": "generic",
+   "group": "Generic",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -8,
+    -8,
+    8,
+    8
+   ],
+   "size": [
+    16,
+    16
+   ]
+  },
+  {
+   "id": "summing-junction",
+   "name": "Summing junction",
+   "family": "generic",
+   "group": "Generic",
+   "kinds": [],
+   "generators": [],
+   "parts": [],
+   "beam_axis": "+y",
+   "bbox": [
+    -9,
+    -9,
+    9,
+    9
+   ],
+   "size": [
+    18,
+    18
+   ]
   }
  ]
 }

@@ -402,6 +402,11 @@ export component ProjectMenu inherits PopupWindow {
                 clicked => { root.action("file.new"); }
             }
             MenuRow {
+                label: "New 2D Diagram";
+                enabled: !root.busy;
+                clicked => { root.action("file.new_diagram"); }
+            }
+            MenuRow {
                 label: "Open…";
                 shortcut: "Ctrl+O";
                 enabled: !root.busy;

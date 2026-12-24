@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Draw on the 2D Diagram.** *Insert* now has Rectangle, Ellipse and Line next to Text, Arrow and Dimension. Choose one and drag on the page to draw it, or click to place it. Drag the white squares of a selected shape to resize it. Under *Diagram properties* set its text, colour, fill, line, dashes, text size and whether it lies in front of or behind the optics. Lines straighten near 0°, 45° and 90°. Arrow keys nudge a shape, Ctrl+D duplicates it, Delete removes it. All of it is saved in the project, exported and undone like any edit.
+- **Draw a 2D diagram without 3D parts.** *New 2D Diagram* on the start page and in the File menu opens an empty page. In the *Symbols* palette pick a symbol and click on the page to place it; it needs no part in the 3D layout. Turn it (R, or any angle), flip it (F), scale, label and duplicate it. The palette shows pictures, has a search box, and still changes the symbol of a selected part under *Change*. The page, on screen and exported, fits what you drew, without the table.
+- **Draw beams by hand.** *Insert > Beam*, then drag. Set the wavelength, the width at both ends and a focus, or choose Parallel, Converging, Diverging or Focus. A beam started on the end of another one goes on from it with its size and colour, and ends snap to symbols and 45° steps. These widths are drawn as typed, not calculated.
+- **Beams as wide as they are.** *Page > Width* draws the calculated beams of the 3D layout at their real 1/e² diameter times a ratio (1 to 200, or *Auto*), so focusing and spreading are easy to see. All beams share the ratio, and the drawing says it: "Beam width ×10". Lines stay the default.
 - **Fixed: a click near a slanted arrow or a dimension selected it** instead of the part under the pointer.
 
 ## v0.0.26

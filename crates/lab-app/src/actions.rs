@@ -15,6 +15,7 @@ const fn a(id: &'static str, title: &'static str, group: &'static str, keywords:
 
 pub const ACTIONS: &[ActionInfo] = &[
     a("file.new", "New Project", "File", "create blank", "Ctrl+N"),
+    a("file.new_diagram", "New 2D Diagram", "File", "create blank drawing sketch schematic without 3d parts", ""),
     a("file.open", "Open…", "File", "load project", "Ctrl+O"),
     a("file.open_demo", "Open Demo Project", "File", "example sample", ""),
     a("file.start_page", "Start Page", "File", "home welcome recent projects", ""),

@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { PaletteItem, PresetRow } from "types.slint";
 import { Icon } from "icons.slint";
+import { BeamRatio, Diagram } from "diagram.slint";
 import { Spinner, SegmentedControl } from "components.slint";
 import { ContextMenu } from "context_menu.slint";
 import { ProjectMenu, PresetMenu } from "overlays.slint";
@@ -693,8 +694,9 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "line"; label: "Line"; tip: "Line: drag to draw"; active: root.diagram-tool == "line"; clicked => { root.action("diagram.tool.line"); } }
             }
             RibbonGroup {
-                title: "Parts";
+                title: "Optics";
                 last: true;
+                RibbonButton { icon: "beam-width"; label: "Beam"; tip: "Beam: drag to draw. Started on the end of another beam, it goes on from it"; active: root.diagram-tool == "beam"; clicked => { root.action("diagram.tool.beam"); } }
                 RibbonButton { icon: "library"; label: "Symbols"; tip: "Show the symbols palette"; clicked => { root.action("diagram.palette"); } }
             }
         }
@@ -710,6 +712,14 @@ export component Ribbon inherits Rectangle {
                 RibbonButton { icon: "circle"; label: "Holes"; tip: "Table holes"; active: root.diagram-holes; clicked => { root.action("diagram.toggle.holes"); } }
                 RibbonButton { icon: "chevron-right"; label: "Arrows"; tip: "Beam arrows"; active: root.diagram-arrows; clicked => { root.action("diagram.toggle.arrows"); } }
                 RibbonButton { icon: "frame"; label: "Crop"; tip: "Crop to the parts"; active: root.diagram-crop; clicked => { root.action("diagram.toggle.crop"); } }
+            }
+            RibbonGroup {
+                title: "Beam width";
+                RibbonButton { icon: "beam-width"; label: "Width"; tip: "Draw the beams of the 3D layout as wide as they are, times the ratio"; active: Diagram.beam-wide; clicked => { root.action("diagram.toggle.beam-style"); } }
+                VerticalLayout {
+                    alignment: center;
+                    BeamRatio { width: 230px; id: "ribbon.beam.ratio"; }
+                }
             }
             RibbonGroup {
                 title: "Pages";
